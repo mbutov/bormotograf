@@ -1,0 +1,120 @@
+"""Звук: выбор устройств, запись потока кадрами, воспроизведение.
+
+Работает через soundcard: PulseAudio/PipeWire на Linux, WASAPI на Windows,
+CoreAudio на macOS. Звук звонка (то, что слышно в наушниках) пишется с
+loopback-устройства выхода; на macOS его нет - нужен BlackHole (см. README).
+
+Устройства задаются частью имени или id: --mic/BORMO_MIC, --speaker/BORMO_SPEAKER.
+На Linux по умолчанию берётся вход, парный выходу по умолчанию (гарнитура),
+а не системный микрофон по умолчанию: им часто оказывается веб-камера.
+"""
+
+import os
+import subprocess
+import sys
+
+import numpy as np
+
+from .stt import FRAME, RATE
+
+
+def _sc():
+    import soundcard
+
+    return soundcard
+
+
+def _match(devices, spec, kind):
+    spec = spec.lower()
+    for device in devices:
+        if spec in device.id.lower() or spec in device.name.lower():
+            return device
+    names = "\n  ".join(f"{d.name} ({d.id})" for d in devices)
+    raise SystemExit(f"нет устройства '{spec}' среди {kind}:\n  {names}")
+
+
+def speaker(spec=None):
+    sc = _sc()
+    spec = spec or os.environ.get("BORMO_SPEAKER")
+    return _match(sc.all_speakers(), spec, "выходов") if spec else sc.default_speaker()
+
+
+def microphone(spec=None):
+    sc = _sc()
+    spec = spec or os.environ.get("BORMO_MIC")
+    mics = sc.all_microphones()
+    if spec:
+        return _match(sc.all_microphones(include_loopback=True), spec, "входов")
+    out = sc.default_speaker().id
+    if out.startswith("alsa_output."):
+        pair = out.replace("alsa_output.", "alsa_input.", 1)
+        for mic in mics:
+            if mic.id == pair:
+                return mic
+    return sc.default_microphone()
+
+
+def loopback(spec=None):
+    """Звук, который играет на выходе (собеседник в звонке)."""
+    sc = _sc()
+    out = speaker(spec)
+    for mic in sc.all_microphones(include_loopback=True):
+        # Linux: <выход>.monitor; Windows: тот же id, что у выхода
+        if mic.isloopback and mic.id in (out.id, out.id + ".monitor"):
+            return mic
+    else:
+        raise SystemExit(
+            f"у выхода '{out.name}' нет loopback-записи; на macOS поставьте BlackHole "
+            "и выведите звук звонка через него (см. README)"
+        )
+
+
+def frames(device, stop):
+    """Кадры по 30 мс (float32, 16 кГц, моно), пока не выставлен stop."""
+    with device.recorder(samplerate=RATE, channels=1, blocksize=FRAME) as rec:
+        while not stop.is_set():
+            data = rec.record(numframes=FRAME)
+            yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)
+
+
+def ssh_frames(host, stop):
+    """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там)."""
+    command = (
+        "XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec --format=s16le "
+        f"--rate={RATE} --channels=1 --latency-msec=30"
+    )
+    proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    size = FRAME * 2
+    try:
+        while not stop.is_set():
+            data = proc.stdout.read(size)
+            if len(data) < size:
+                break
+            yield np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768
+    finally:
+        proc.terminate()
+
+
+def play(audio, rate, spec=None, host=None):
+    """Проигрывает float32-звук здесь или на другой машине по ssh."""
+    if host:
+        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
+        subprocess.run(
+            ["ssh", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"],
+            input=pcm, check=True,
+        )
+        return
+    speaker(spec).play(audio, samplerate=rate)
+
+
+def list_devices():
+    sc = _sc()
+    print("Выходы (--speaker):")
+    for d in sc.all_speakers():
+        print(f"  {d.name}  [{d.id}]")
+    print("Входы (--mic):")
+    for d in sc.all_microphones():
+        print(f"  {d.name}  [{d.id}]")
+    print(f"По умолчанию: выход '{speaker().name}', вход '{microphone().name}'")
+    if sys.platform == "darwin":
+        print("macOS: для записи звонка нужен BlackHole, см. README")

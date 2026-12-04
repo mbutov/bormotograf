@@ -1,0 +1,108 @@
+"""Командная строка: bormo setup | devices | say | chat | live | transcribe | speakers | name | voices."""
+
+import argparse
+import sys
+
+from . import models
+
+
+def main():
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(prog="bormo", description="Распознавание и синтез русской речи")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p = sub.add_parser("setup", help="скачать модели")
+    p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
+    p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
+
+    sub.add_parser("devices", help="список устройств звука")
+
+    p = sub.add_parser("say", help="озвучить текст (аргумент или stdin)")
+    p.add_argument("text", nargs="*")
+    p.add_argument("--engine", choices=("piper", "silero"), default="piper")
+    p.add_argument("--voice", help=f"Piper: {', '.join(models.VOICES)}; Silero: xenia, baya, kseniya, aidar, eugene")
+    p.add_argument("--speed", type=float, default=1.0, help="только Piper, 1.0 - обычная")
+    p.add_argument("--speaker", help="выход: часть имени или id")
+    p.add_argument("--ssh", metavar="ХОСТ", help="играть на другой машине (Linux)")
+    p.add_argument("-o", "--out", help="записать в wav вместо воспроизведения")
+
+    p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
+    p.add_argument("--mic", help="вход: часть имени или id")
+    p.add_argument("--ssh", metavar="ХОСТ", help="микрофон другой машины (Linux)")
+    p.add_argument("-o", "--out", help="дописывать фразы ещё и в файл")
+
+    p = sub.add_parser("live", help="расшифровка звонка: вы и собеседник")
+    p.add_argument("--mic", help="ваш микрофон")
+    p.add_argument("--speaker", help="выход, на котором звучит собеседник")
+    p.add_argument("--me", default="я")
+    p.add_argument("--them", default="собеседник")
+    p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
+
+    p = sub.add_parser("transcribe", help="распознать файлы")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--plain", action="store_true", help="без отметок времени")
+    p.add_argument("--speakers", action="store_true", help="разметить по говорящим, знакомых подписать")
+    p.add_argument("--num-speakers", type=int, default=0, help="число говорящих, если известно")
+    p.add_argument("-o", "--out", help="файл расшифровки (с --speakers по умолчанию <запись>.txt)")
+
+    p = sub.add_parser("speakers", help="говорящие расшифровки: число реплик и примеры")
+    p.add_argument("transcript")
+    p.add_argument("--examples", type=int, default=5)
+
+    p = sub.add_parser("name", help="подставить имена говорящих и запомнить их голоса")
+    p.add_argument("transcript")
+    p.add_argument("pairs", nargs="+", metavar='"Говорящий N=Имя"')
+
+    p = sub.add_parser("voices", help="справочник голосов (только имена)")
+    p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
+
+    args = parser.parse_args()
+    if args.command == "setup":
+        models.gigaam()
+        models.vad()
+        for name in args.voice or [models.DEFAULT_VOICE]:
+            models.voice(name)
+        if args.speakers:
+            models.segmentation()
+            models.embedding()
+        print(f"модели в {models.home()}")
+    elif args.command == "devices":
+        from .audio import list_devices
+
+        list_devices()
+    elif args.command == "say":
+        from .talk import say
+
+        text = " ".join(args.text) or sys.stdin.read()
+        if text.strip():
+            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, args.out)
+    elif args.command == "chat":
+        from .talk import chat
+
+        chat(args.mic, args.ssh, args.out)
+    elif args.command == "live":
+        from .live import live
+
+        live(args.mic, args.speaker, args.me, args.them, args.out)
+    elif args.command == "transcribe":
+        from .transcribe import transcribe
+
+        transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out)
+    elif args.command == "speakers":
+        from .speakers import show
+
+        show(args.transcript, args.examples)
+    elif args.command == "name":
+        from .speakers import name
+
+        name(args.transcript, args.pairs)
+    elif args.command == "voices":
+        from .speakers import list_voices
+
+        list_voices(args.forget)
+
+
+if __name__ == "__main__":
+    main()

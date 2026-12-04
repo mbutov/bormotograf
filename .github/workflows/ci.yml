@@ -1,0 +1,50 @@
+# Проверка пакета и сайт документации (GitHub Pages):
+# https://mbutov.github.io/bormotograf/
+# Сайт: docs/index.adoc в HTML, llms.txt, установщики и скилл для агентов.
+# Публикуется с ветки main, пока репозиторий публичный.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --quiet
+      - run: .venv/bin/bormo --help
+      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers"
+
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: >
+          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/documents" asciidoctor/docker-asciidoctor:1
+          asciidoctor --failure-level WARN -D public docs/index.adoc
+      - run: |
+          cp llms.txt install.sh install.ps1 public/
+          cd skills && python3 -m zipfile -c ../public/bormo-skill.zip bormo
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  pages:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    needs: [test, site]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

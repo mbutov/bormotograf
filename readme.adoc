@@ -1,0 +1,74 @@
+= Бормотограф
+
+* xref:overview[Описание]
+* xref:install[Установка]
+* xref:structure[Структура проекта]
+* xref:development[Разработка]
+* xref:site[Сайт]
+
+[[overview]]
+== Описание
+
+Распознавание и синтез русской речи на своём компьютере, без облака и без
+GPU.
+
+* Голосовой разговор с агентом: вы говорите, агент отвечает текстом и
+  голосом.
+* Расшифровка звонка в реальном времени: ваш микрофон и собеседник
+  раздельно.
+* Записи встреч и голосовые в текст, с разметкой по говорящим и именами
+  знакомых по голосу.
+* Озвучка текста.
+
+Документация: https://mbutov.github.io/bormotograf/
+
+Описание для агентов: https://mbutov.github.io/bormotograf/llms.txt
+
+[[install]]
+== Установка
+
+Linux и macOS:
+
+----
+curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh
+----
+
+Windows (PowerShell):
+
+----
+irm https://mbutov.github.io/bormotograf/install.ps1 | iex
+----
+
+Подробнее, в том числе подключение к агентам, - в документации.
+
+[[structure]]
+== Структура проекта
+
+* `src/bormotograf` - код утилиты `bormo`.
+* `skills/bormo` - скилл для агентов в формате Agent Skills.
+* `docs/index.adoc` - документация, из неё собирается сайт.
+* `llms.txt` - описание утилиты для агентов.
+* `install.sh`, `install.ps1` - установщики, публикуются на сайте.
+* `.github/workflows/ci.yml` - проверка пакета и сборка сайта.
+
+[[development]]
+== Разработка
+
+Нужен https://docs.astral.sh/uv/[uv].
+
+----
+uv sync
+.venv/bin/bormo --help
+----
+
+Установить свою копию как команду: `uv tool install --force .`
+
+[[site]]
+== Сайт
+
+Сайт https://mbutov.github.io/bormotograf/ собирается в GitHub Pages при
+каждом изменении ветки `master`.
+
+* `docs/index.adoc` превращается в `index.html`.
+* Рядом кладутся `llms.txt`, установщики и архив скилла
+  `bormo-skill.zip`.

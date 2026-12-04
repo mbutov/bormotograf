@@ -1,0 +1,57 @@
+"""Расшифровка звонка в реальном времени: `bormo live`.
+
+Пишет раздельно микрофон (вы) и звук выхода (собеседник: Zoom, Meet,
+Teams - любой), режет на фразы и печатает строки "[ЧЧ:ММ:СС кто] текст".
+Звук не сохраняется. Предупреждайте собеседников, что разговор
+расшифровывается.
+"""
+
+import queue
+import sys
+import threading
+from datetime import datetime
+
+from . import audio, stt
+
+
+def live(mic=None, speaker=None, me="я", them="собеседник", out=None):
+    recognize = stt.Recognizer()
+    phrases = queue.Queue()
+    stop = threading.Event()
+
+    def capture(label, device):
+        seg = stt.Segmenter(lambda started, samples: phrases.put((started, label, samples)))
+        for frame in audio.frames(device, stop):
+            seg.push(frame)
+        seg.flush()
+
+    sources = [(them, audio.loopback(speaker)), (me, audio.microphone(mic))]
+    stt.stop_on_term()
+    workers = []
+    for label, device in sources:
+        print(f"# {label}: {device.name}", file=sys.stderr, flush=True)
+        workers.append(threading.Thread(target=capture, args=(label, device)))
+        workers[-1].start()
+
+    file = open(out, "a", encoding="utf-8") if out else None
+    try:
+        while True:
+            try:
+                started, label, samples = phrases.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            text = recognize(samples)
+            if text:
+                line = f"[{datetime.fromtimestamp(started):%H:%M:%S} {label}] {text}"
+                print(line, flush=True)
+                if file:
+                    file.write(line + "\n")
+                    file.flush()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        stop.set()
+        for worker in workers:
+            worker.join(timeout=5)
+        if file:
+            file.close()

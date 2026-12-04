@@ -1,0 +1,112 @@
+"""Модели: где лежат и откуда скачиваются.
+
+Каталог моделей - BORMO_MODELS, иначе кэш пользователя: ~/.cache/bormotograf
+(Linux, macOS) или %LOCALAPPDATA%\\bormotograf (Windows). Модели скачиваются при
+первом использовании или командой `bormo setup`.
+"""
+
+import os
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+
+# Распознавание: GigaAM v4 (MIT), русский и английский, с пунктуацией.
+GIGAAM = "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28"
+# Детектор речи Silero VAD (MIT): отсев шума и нарезка длинных записей.
+VAD = "silero_vad.onnx"
+
+# Разметка по говорящим: сегментация pyannote 3.0 (MIT) и отпечатки голоса
+# CAM++ из 3D-Speaker (Apache 2.0).
+SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0"
+EMBEDDING = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+
+# Голоса Piper для синтеза. Лицензия - по данным, на которых обучен голос.
+VOICES = {
+    "dmitri": ("vits-piper-ru_RU-dmitri-medium", "мужской, данные CC0"),
+    "denis": ("vits-piper-ru_RU-denis-medium", "мужской, данные CC0"),
+    "irina": ("vits-piper-ru_RU-irina-medium", "женский, лицензия данных неизвестна"),
+    "ruslan": ("vits-piper-ru_RU-ruslan-medium", "мужской, CC BY-NC-SA - только некоммерческое"),
+}
+DEFAULT_VOICE = "dmitri"
+
+
+def home():
+    if os.environ.get("BORMO_MODELS"):
+        path = Path(os.environ["BORMO_MODELS"])
+    elif sys.platform == "win32":
+        path = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "bormotograf"
+    else:
+        path = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "bormotograf"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _download(url, target):
+    print(f"скачиваю {url}", file=sys.stderr, flush=True)
+    with urllib.request.urlopen(url) as src, open(target, "wb") as out:
+        total = int(src.headers.get("Content-Length") or 0)
+        done = 0
+        while chunk := src.read(1 << 20):
+            out.write(chunk)
+            done += len(chunk)
+            if total:
+                print(f"\r  {done >> 20} / {total >> 20} МБ", end="", file=sys.stderr, flush=True)
+        print(file=sys.stderr)
+
+
+def _archive(release, name):
+    """Каталог модели из архива релиза sherpa-onnx, скачивает при отсутствии."""
+    path = home() / name
+    if path.is_dir():
+        return path
+    with tempfile.TemporaryDirectory(dir=home()) as tmp:
+        archive = Path(tmp) / f"{name}.tar.bz2"
+        _download(f"{RELEASES}/{release}/{name}.tar.bz2", archive)
+        with tarfile.open(archive) as tar:
+            tar.extractall(tmp, filter="data")
+        (Path(tmp) / name).rename(path)
+    return path
+
+
+def gigaam():
+    return _archive("asr-models", GIGAAM)
+
+
+def vad():
+    path = home() / VAD
+    if not path.is_file():
+        tmp = path.with_suffix(".part")
+        _download(f"{RELEASES}/asr-models/{VAD}", tmp)
+        tmp.rename(path)
+    return path
+
+
+def voice(name):
+    if name not in VOICES:
+        raise SystemExit(f"нет голоса {name}, есть: {', '.join(VOICES)}")
+    return _archive("tts-models", VOICES[name][0])
+
+
+def segmentation():
+    return _archive("speaker-segmentation-models", SEGMENTATION) / "model.onnx"
+
+
+def embedding():
+    path = home() / EMBEDDING
+    if not path.is_file():
+        tmp = path.with_suffix(".part")
+        # "recongition" - так называется релиз в sherpa-onnx
+        _download(f"{RELEASES}/speaker-recongition-models/{EMBEDDING}", tmp)
+        tmp.rename(path)
+    return path
+
+
+def voices():
+    """Отпечатки голосов - биометрия: только здесь, наружу не выводить."""
+    path = home() / "voices"
+    path.mkdir(exist_ok=True)
+    return path

@@ -1,0 +1,28 @@
+[project]
+name = "bormotograf"
+version = "0.1.0"
+description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка звонков и файлов"
+readme = {file = "readme.adoc", content-type = "text/plain"}
+requires-python = ">=3.10"
+dependencies = [
+    # 2.0 без espeak: голоса Piper не синтезируют ("no frontend available")
+    "sherpa-onnx>=1.13.8,<2",
+    # uv не видит эту зависимость sherpa-onnx (динамические метаданные)
+    "sherpa-onnx-core>=1.13.8,<2",
+    "numpy",
+    "soundcard>=0.4.3",
+    "av>=12",
+]
+
+[project.optional-dependencies]
+silero = ["torch", "num2words"]
+
+[project.scripts]
+bormo = "bormotograf.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bormotograf"]
