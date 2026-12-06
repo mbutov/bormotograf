@@ -1,0 +1,54 @@
+# Сайт документации: https://mbutov.github.io/bormotograf/
+# Сборка: uv run --no-project --with zensical==0.1.5 zensical build --strict
+
+[project]
+site_name = "Бормотограф"
+site_description = "Распознавание и синтез русской речи на своём компьютере: голос для агентов, расшифровка звонков и записей"
+site_author = "Maxim Butov"
+site_url = "https://mbutov.github.io/bormotograf/"
+copyright = "Copyright &copy; 2026 Maxim Butov, Apache License 2.0"
+repo_url = "https://github.com/mbutov/bormotograf"
+repo_name = "mbutov/bormotograf"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+site_dir = "site"
+
+[project.theme]
+language = "ru"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.top",
+  "search.highlight",
+  # одно оглавление слева: страницы и их разделы
+  "toc.integrate",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Светлая тема"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Тёмная тема"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Как в системе"
+
+[project.markdown_extensions]
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+# адреса разделов из русских заголовков: #установка, а не #_2
+toc.slugify.object = "pymdownx.slugs.slugify"
+toc.slugify.kwds.case = "lower"
+pymdownx.highlight = {}
+pymdownx.superfences = {}
+pymdownx.magiclink = {}

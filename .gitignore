@@ -5,3 +5,5 @@ dist/
 *.wav
 transcript*.txt
 .idea/
+site/
+.cache/

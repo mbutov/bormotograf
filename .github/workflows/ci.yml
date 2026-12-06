@@ -1,6 +1,6 @@
 # Проверка пакета и сайт документации (GitHub Pages):
 # https://mbutov.github.io/bormotograf/
-# Сайт: документация из docs/ (MkDocs), llms.txt, установщики и скилл для агентов.
+# Сайт: документация из docs/ (Zensical), llms.txt, установщики и скилл для агентов.
 # Публикуется с ветки main, пока репозиторий публичный.
 
 name: ci
@@ -26,15 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - run: uv run --no-project --with "mkdocs-material>=9,<10" mkdocs build --strict -d public
-        env:
-          NO_MKDOCS_2_WARNING: "1"  # Material поддерживается до мая 2027, преемник - Zensical
+      # сайт из docs/ по zensical.toml, в site/
+      - run: uv run --no-project --with zensical==0.1.5 zensical build --strict
       - run: |
-          cp llms.txt install.sh install.ps1 public/
-          cd skills && python3 -m zipfile -c ../public/bormo-skill.zip bormo
+          cp llms.txt install.sh install.ps1 site/
+          cd skills && python3 -m zipfile -c ../site/bormo-skill.zip bormo
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: public
+          path: site
 
   pages:
     if: github.ref == 'refs/heads/main' && !github.event.repository.private
