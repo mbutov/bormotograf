@@ -1,0 +1,11 @@
+{
+  "name": "bormo",
+  "description": "Голос для агента через утилиту bormo: разговор голосом, расшифровка звонков и файлов, озвучка текста. Сама утилита ставится отдельно: uv tool install bormotograf",
+  "author": {
+    "name": "Maxim Butov"
+  },
+  "homepage": "https://mbutov.github.io/bormotograf/",
+  "repository": "https://github.com/mbutov/bormotograf",
+  "license": "Apache-2.0",
+  "keywords": ["speech", "voice", "russian", "stt", "tts", "transcription"]
+}

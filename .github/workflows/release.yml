@@ -1,0 +1,56 @@
+# Выпуск по метке версии X.Y.Z: пакет на PyPI (Trusted Publishing, без
+# токенов) и GitHub Release с пакетами и описанием версии из changes.adoc.
+# На PyPI один раз заводится доверенный издатель: проект bormotograf,
+# репозиторий mbutov/bormotograf, workflow release.yml, окружение pypi.
+
+name: release
+
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Версия пакета совпадает с меткой и описана в changes.adoc
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          [ "$GITHUB_REF_NAME" = "$V" ] || { echo "метка $GITHUB_REF_NAME, версия пакета $V"; exit 1; }
+          grep -qx "== $V" changes.adoc || { echo "нет раздела == $V в changes.adoc"; exit 1; }
+      - run: uv build
+      - name: Описание версии
+        run: awk -v v="== $GITHUB_REF_NAME" '$0 == v {f=1; next} /^== / {f=0} f' changes.adoc > notes.adoc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: |
+            dist/
+            notes.adoc
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.adoc
+        env:
+          GH_TOKEN: ${{ github.token }}
