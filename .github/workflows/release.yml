@@ -1,5 +1,5 @@
 # Выпуск по метке версии X.Y.Z: пакет на PyPI (Trusted Publishing, без
-# токенов) и GitHub Release с пакетами и описанием версии из changes.adoc.
+# токенов) и GitHub Release с пакетами и описанием версии из docs/changes.md.
 # На PyPI один раз заводится доверенный издатель: проект bormotograf,
 # репозиторий mbutov/bormotograf, workflow release.yml, окружение pypi.
 
@@ -15,20 +15,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Версия пакета совпадает с меткой и описана в changes.adoc
+      - name: Версия пакета совпадает с меткой и описана в docs/changes.md
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "метка $GITHUB_REF_NAME, версия пакета $V"; exit 1; }
-          grep -qx "== $V" changes.adoc || { echo "нет раздела == $V в changes.adoc"; exit 1; }
+          grep -qx "## $V" docs/changes.md || { echo "нет раздела ## $V в docs/changes.md"; exit 1; }
       - run: uv build
       - name: Описание версии
-        run: awk -v v="== $GITHUB_REF_NAME" '$0 == v {f=1; next} /^== / {f=0} f' changes.adoc > notes.adoc
+        run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: |
             dist/
-            notes.adoc
+            notes.md
 
   pypi:
     needs: build
@@ -51,6 +51,6 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.adoc
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

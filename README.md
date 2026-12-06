@@ -1,13 +1,14 @@
-= Бормотограф
+# Бормотограф
 
-* xref:overview[Описание]
-* xref:install[Установка]
-* xref:structure[Структура проекта]
-* xref:development[Разработка]
-* xref:site[Сайт]
+* [Описание](#overview)
+* [Установка](#install)
+* [Структура проекта](#structure)
+* [Разработка](#development)
+* [Сайт](#site)
 
-[[overview]]
-== Описание
+<a id="overview"></a>
+
+## Описание
 
 Распознавание и синтез русской речи на своём компьютере, без облака и без
 GPU.
@@ -24,51 +25,55 @@ GPU.
 
 Описание для агентов: https://mbutov.github.io/bormotograf/llms.txt
 
-[[install]]
-== Установка
+<a id="install"></a>
+
+## Установка
 
 Linux и macOS:
 
-----
+```
 curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh
-----
+```
 
 Windows (PowerShell):
 
-----
+```
 irm https://mbutov.github.io/bormotograf/install.ps1 | iex
-----
+```
 
 Подробнее, в том числе подключение к агентам, - в документации.
 
-[[structure]]
-== Структура проекта
+<a id="structure"></a>
+
+## Структура проекта
 
 * `src/bormotograf` - код утилиты `bormo`.
 * `skills/bormo` - скилл для агентов в формате Agent Skills.
-* `docs/index.adoc` - документация, из неё собирается сайт.
+* `docs/index.md` - документация, из неё собирается сайт.
 * `llms.txt` - описание утилиты для агентов.
 * `install.sh`, `install.ps1` - установщики, публикуются на сайте.
 * `.github/workflows/ci.yml` - проверка пакета и сборка сайта.
 
-[[development]]
-== Разработка
+<a id="development"></a>
 
-Нужен https://docs.astral.sh/uv/[uv].
+## Разработка
 
-----
+Нужен [uv](https://docs.astral.sh/uv/).
+
+```
 uv sync
 .venv/bin/bormo --help
-----
+```
 
 Установить свою копию как команду: `uv tool install --force .`
 
-[[site]]
-== Сайт
+<a id="site"></a>
+
+## Сайт
 
 Сайт https://mbutov.github.io/bormotograf/ собирается в GitHub Pages при
 каждом изменении ветки `master`.
 
-* `docs/index.adoc` превращается в `index.html`.
+* `docs/index.md` превращается в `index.html`.
 * Рядом кладутся `llms.txt`, установщики и архив скилла
   `bormo-skill.zip`.

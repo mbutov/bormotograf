@@ -1,9 +1,4 @@
-= Бормотограф: русская речь для агентов и людей
-:toc: left
-:toclevels: 2
-:sectanchors:
-:icons: font
-:source-highlighter: rouge
+# Бормотограф: русская речь для агентов и людей
 
 Распознавание и синтез русской речи на своём компьютере, без облака и без
 GPU.
@@ -18,48 +13,46 @@ GPU.
   знакомых по голосу.
 * Озвучка любого текста.
 
-Агенту достаточно дать ссылку на link:llms.txt[llms.txt]: там всё, что ему
+Агенту достаточно дать ссылку на [llms.txt](llms.txt): там всё, что ему
 нужно знать об утилите.
 
-[[install]]
-== Установка
+<a id="install"></a>
+
+## Установка
 
 Linux и macOS:
 
-[source,bash]
-----
+```bash
 curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh
-----
+```
 
 Windows (PowerShell):
 
-[source,powershell]
-----
+```powershell
 irm https://mbutov.github.io/bormotograf/install.ps1 | iex
-----
+```
 
-Установщик ставит https://docs.astral.sh/uv/[uv], если его нет, затем
+Установщик ставит [uv](https://docs.astral.sh/uv/), если его нет, затем
 утилиту `bormo` и модели (около 320 МБ, один раз).
 Нужен git: утилита ставится из репозитория на GitHub.
 
 Вручную:
 
-[source,bash]
-----
+```bash
 uv tool install git+https://github.com/mbutov/bormotograf
 bormo setup               # модели распознавания и синтеза
 bormo setup --speakers    # и модели разметки по говорящим, около 35 МБ
 bormo devices             # какие устройства звука видны
-----
+```
 
 Модели лежат в `~/.cache/bormotograf` (Windows: `%LOCALAPPDATA%\bormotograf`).
 Другой каталог задаёт переменная `BORMO_MODELS`.
 
-[[commands]]
-== Команды
+<a id="commands"></a>
 
-[source,bash]
-----
+## Команды
+
+```bash
 bormo transcribe запись.m4a встреча.mp4   # [ММ:СС] текст, по фразам
 bormo transcribe --speakers созвон.mp4    # кто что сказал -> созвон.txt
 bormo say "Сборка прошла, тесты зелёные"  # озвучить
@@ -67,7 +60,7 @@ echo "текст" | bormo say --voice denis    # из stdin, другой гол
 bormo say -o ответ.wav "текст"            # в файл вместо динамиков
 bormo chat                                # фразы с микрофона в stdout
 bormo live -o встреча.txt                 # расшифровка звонка
-----
+```
 
 Общие параметры:
 
@@ -82,22 +75,23 @@ bormo live -o встреча.txt                 # расшифровка зво
 гарнитура.
 Системный микрофон по умолчанию не берётся: им бывает веб-камера.
 
-[[agents]]
-== Подключение к агентам
+<a id="agents"></a>
 
-[[agents-skill]]
-=== Скилл
+## Подключение к агентам
+
+<a id="agents-skill"></a>
+
+### Скилл
 
 Скилл `bormo` в формате Agent Skills (`SKILL.md`) понимают Claude Code,
 OpenCode, Codex и другие агенты с поддержкой этого формата.
-Скачать link:bormo-skill.zip[bormo-skill.zip] и распаковать в каталог
+Скачать [bormo-skill.zip](bormo-skill.zip) и распаковать в каталог
 скиллов агента:
 
-[source,bash]
-----
+```bash
 curl -fsSLO https://mbutov.github.io/bormotograf/bormo-skill.zip
 unzip bormo-skill.zip -d ~/.agents/skills/
-----
+```
 
 Каталоги скиллов:
 
@@ -110,23 +104,24 @@ unzip bormo-skill.zip -d ~/.agents/skills/
 Дальше в любой сессии: "давай голосом", "расшифровывай звонок", "кто что
 говорил на созвоне", "распознай этот файл".
 
-[[agents-md]]
-=== Без скилла
+<a id="agents-md"></a>
+
+### Без скилла
 
 Агенту без поддержки скиллов достаточно строки в `AGENTS.md` (глобальном
 или проекта):
 
-[source,markdown]
-----
+```markdown
 Голос: утилита `bormo`, описание для агента -
 https://mbutov.github.io/bormotograf/llms.txt
-----
+```
 
 Агенту без чтения вывода фоновых процессов можно давать файл: `bormo chat
 -o chat.txt`, а он читает новые строки.
 
-[[chat]]
-== Голосовой разговор
+<a id="chat"></a>
+
+## Голосовой разговор
 
 Агент запускает `bormo chat` в фоне и читает фразы из его вывода: одна
 строка - одна фраза.
@@ -137,8 +132,9 @@ https://mbutov.github.io/bormotograf/llms.txt
   Такие фразы отбрасываются, с гарнитурой этой проблемы нет.
 * Голосом агент отвечает коротко, код и таблицы - только текстом.
 
-[[live]]
-== Расшифровка звонка
+<a id="live"></a>
+
+## Расшифровка звонка
 
 `bormo live` пишет два потока: микрофон (`я`) и звук выхода
 (`собеседник`).
@@ -152,29 +148,30 @@ https://mbutov.github.io/bormotograf/llms.txt
 * Агент во время звонка пишет подсказки в отдельный файл, открытый в своём
   окне (`watch -n 1 cat подсказки.md`), а не в терминал: там текст уползает.
 
-[[live-macos]]
-=== macOS
+<a id="live-macos"></a>
+
+### macOS
 
 macOS не умеет записывать звук выхода без виртуального устройства.
 
-* Поставить https://github.com/ExistentialAudio/BlackHole[BlackHole].
+* Поставить [BlackHole](https://github.com/ExistentialAudio/BlackHole).
 * В "Audio MIDI Setup" создать устройство с несколькими выходами: наушники и
   BlackHole.
 * Вывести на него звук звонка и запускать `bormo live --speaker
   BlackHole`.
 * Дать терминалу разрешение на микрофон.
 
-[[speakers]]
-== Кто что сказал
+<a id="speakers"></a>
 
-[source,bash]
-----
+## Кто что сказал
+
+```bash
 bormo transcribe --speakers созвон.mp4    # -> созвон.txt
 bormo speakers созвон.txt                 # говорящие: реплики и примеры
 bormo name созвон.txt "Говорящий 1=Иванов Иван" "Говорящий 2=Петрова Анна"
 bormo voices                              # кого bormo знает по голосу
 bormo voices --forget "Иванов Иван"       # забыть человека
-----
+```
 
 * Строки расшифровки - `[ММ:СС] Кто: текст`.
   Незнакомые подписаны `Говорящий N`.
@@ -194,8 +191,9 @@ bormo voices --forget "Иванов Иван"       # забыть челове�
 отправляются.
 Людей, которых вы размечаете, стоит об этом предупредить.
 
-[[recognition]]
-== Распознавание
+<a id="recognition"></a>
+
+## Распознавание
 
 GigaAM v4 через sherpa-onnx на процессоре: русский и английский, с
 пунктуацией.
@@ -209,25 +207,15 @@ GigaAM v4 через sherpa-onnx на процессоре: русский и а
 
 Замер на 21 фразе собеседования с терминами Java, 6 потоков:
 
-[cols="2,1,4"]
-|===
-| Модель | На фразу | Качество
+| Модель | На фразу | Качество |
+|---|---|---|
+| GigaAM v4 | 0.23 с | лучше всех, английские термины латиницей |
+| GigaAM v3 | 0.27 с | хуже на английском |
+| Whisper medium | 4.65 с | теряет короткие реплики, выдумывает фразы на тишине |
 
-| GigaAM v4
-| 0.23 с
-| лучше всех, английские термины латиницей
+<a id="synthesis"></a>
 
-| GigaAM v3
-| 0.27 с
-| хуже на английском
-
-| Whisper medium
-| 4.65 с
-| теряет короткие реплики, выдумывает фразы на тишине
-|===
-
-[[synthesis]]
-== Синтез
+## Синтез
 
 По умолчанию - голоса Piper через sherpa-onnx, без torch.
 Числа и сокращения Piper читает сам.
@@ -244,15 +232,15 @@ Silero звучит естественнее: голоса `xenia`, `baya`, `kse
 некоммерческого использования.
 Нужен torch, около 700 МБ:
 
-[source,bash]
-----
+```bash
 uv tool install --index https://download.pytorch.org/whl/cpu \
     'bormotograf[silero] @ git+https://github.com/mbutov/bormotograf'
 bormo say --engine silero --voice xenia "текст"
-----
+```
 
-[[licenses]]
-== Лицензии компонентов
+<a id="licenses"></a>
+
+## Лицензии компонентов
 
 * GigaAM - MIT.
 * Silero VAD - MIT.
@@ -260,18 +248,18 @@ bormo say --engine silero --voice xenia "текст"
 * pyannote segmentation 3.0 - MIT.
 * 3D-Speaker CAM++ - Apache 2.0.
 * soundcard, PyAV - BSD.
-* Голоса Piper и Silero TTS - см. xref:synthesis[].
+* Голоса Piper и Silero TTS - см. [Синтез](#synthesis).
 
-[[development]]
-== Разработка
+<a id="development"></a>
+
+## Разработка
 
 Исходники: https://github.com/mbutov/bormotograf
 
-[source,bash]
-----
+```bash
 uv sync
 .venv/bin/bormo transcribe <файл>
-----
+```
 
 * `src/bormotograf/stt.py` - распознавание, нарезка потока на фразы.
 * `src/bormotograf/tts.py` - синтез Piper и Silero.

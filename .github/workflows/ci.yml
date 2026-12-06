@@ -1,6 +1,6 @@
 # Проверка пакета и сайт документации (GitHub Pages):
 # https://mbutov.github.io/bormotograf/
-# Сайт: docs/index.adoc в HTML, llms.txt, установщики и скилл для агентов.
+# Сайт: документация из docs/ (MkDocs), llms.txt, установщики и скилл для агентов.
 # Публикуется с ветки main, пока репозиторий публичный.
 
 name: ci
@@ -25,9 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: >
-          docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:/documents" asciidoctor/docker-asciidoctor:1
-          asciidoctor --failure-level WARN -D public docs/index.adoc
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --no-project --with "mkdocs-material>=9,<10" mkdocs build --strict -d public
+        env:
+          NO_MKDOCS_2_WARNING: "1"  # Material поддерживается до мая 2027, преемник - Zensical
       - run: |
           cp llms.txt install.sh install.ps1 public/
           cd skills && python3 -m zipfile -c ../public/bormo-skill.zip bormo
