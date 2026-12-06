@@ -146,38 +146,18 @@ bormo update                              # обновить утилиту
 
 ### Скилл
 
-Скилл `bormo` в формате Agent Skills (`SKILL.md`) понимают Claude Code,
-OpenCode, Codex и другие агенты с поддержкой этого формата.
-Сама утилита `bormo` ставится отдельно, см. [Установка](#install).
-
-Claude Code - плагин из этого репозитория:
-
-```text
-/plugin install bormo --marketplace mbutov/bormotograf
-```
-
-Или в два шага: `/plugin marketplace add mbutov/bormotograf`, затем
-`/plugin install bormo@bormotograf`.
-Скилл в плагине вызывается как `/bormo:bormo`, но агент берёт его и сам,
-по смыслу просьбы.
-
-Другие агенты (Codex, OpenCode, Cursor и др.) - установщик скиллов:
+Claude Code, Codex, OpenCode, Cursor и другие агенты:
 
 ```bash
-npx skills add mbutov/bormotograf
+npx skills add mbutov/bormotograf -g
 ```
 
-Он сам находит агентов на компьютере и спрашивает, куда ставить; `-g` -
-для всех проектов, а не только текущего.
+Или одним промптом любому агенту - он поставит и утилиту, и скилл:
 
-Вручную - скопировать каталог `skills/bormo` из репозитория в каталог
-скиллов агента:
-
-* `~/.agents/skills/` - общий каталог: его читают Codex, OpenCode и другие
-  агенты формата Agent Skills;
-* `~/.claude/skills/` - Claude Code, удобно сделать его ссылкой на
-  `~/.agents/skills/`;
-* `~/.config/opencode/skills/` - OpenCode, кроме общего каталога.
+```text
+Поставь Бормотограф по https://mbutov.github.io/bormotograf/llms.txt:
+утилиту bormo и скилл для себя, затем проверь bormo devices.
+```
 
 Дальше в любой сессии: "давай голосом", "расшифровывай звонок", "кто что
 говорил на созвоне", "распознай этот файл".

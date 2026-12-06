@@ -10,10 +10,10 @@
   <meta property="og:title" content="{% if page.meta and page.meta.title %}{{ page.meta.title }} - {{ config.site_name }}{% elif not page.url %}{{ config.site_name }}{% else %}{{ page.title | striptags }} - {{ config.site_name }}{% endif %}">
   <meta property="og:description" content="{{ description | e }}">
   <meta property="og:url" content="{{ page.canonical_url }}">
-  <meta property="og:image" content="{{ config.site_url }}assets/social-preview.png">
+  <meta property="og:image" content="{{ config.site_url }}assets/social-preview.jpg">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="{{ config.site_name }}: {{ config.site_description | e }}">
+  <meta property="og:image:alt" content="Писатель-коротышка диктует в бормотограф и печатает на машинке">
   <meta name="twitter:card" content="summary_large_image">
   {#- для агентов: описание утилиты одним файлом -#}
   <link rel="alternate" type="text/plain" title="llms.txt" href="{{ config.site_url }}llms.txt">
@@ -27,7 +27,7 @@
     "alternateName": ["bormotograf", "bormo"],
     "description": "{{ config.site_description }}",
     "url": "{{ config.site_url }}",
-    "image": "{{ config.site_url }}assets/social-preview.png",
+    "image": "{{ config.site_url }}assets/social-preview.jpg",
     "applicationCategory": "UtilitiesApplication",
     "operatingSystem": "Linux, macOS, Windows",
     "inLanguage": "ru",

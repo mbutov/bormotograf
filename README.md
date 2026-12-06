@@ -42,8 +42,14 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Скилл для агентов:
 
-* Claude Code - `/plugin install bormo --marketplace mbutov/bormotograf`;
-* другие агенты - `npx skills add mbutov/bormotograf`.
+* `npx skills add mbutov/bormotograf -g` - Claude Code, Codex, OpenCode,
+  Cursor и другие агенты;
+* или одним промптом любому агенту - он поставит и утилиту, и скилл:
+
+```text
+Поставь Бормотограф по https://mbutov.github.io/bormotograf/llms.txt:
+утилиту bormo и скилл для себя, затем проверь bormo devices.
+```
 
 ## Команды
 

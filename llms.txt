@@ -119,9 +119,8 @@ https://mbutov.github.io/bormotograf/#record-agent
   расшифровка записи по дорожкам, запись вместе с агентом.
 - [Подключение к агентам](https://mbutov.github.io/bormotograf/#agents): скилл
   для Claude Code, OpenCode, Codex и строка для `AGENTS.md`.
-- Скилл для агентов: плагин Claude Code
-  (`/plugin install bormo --marketplace mbutov/bormotograf`) или
-  `npx skills add mbutov/bormotograf` - готовый сценарий голосового
+- Скилл для агентов: `npx skills add mbutov/bormotograf -g` (Claude Code,
+  Codex, OpenCode и др.) - готовый сценарий голосового
   разговора и расшифровки звонка.
 
 ## Исходный код
