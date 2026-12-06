@@ -24,8 +24,9 @@ fi
 echo "ставлю $PACKAGE"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.
+# --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия).
 # </dev/null: при `curl ... | sh` скрипт идёт через stdin, команды не должны его читать
-uv tool install --force --python 3.13 "$PACKAGE" </dev/null
+uv tool install --force --python 3.13 --refresh-package bormotograf "$PACKAGE" </dev/null
 PATH="$(uv tool dir --bin):$PATH"
 
 bormo setup "$@" </dev/null

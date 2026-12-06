@@ -18,7 +18,8 @@ if ((uv help | Out-String) -match "--system-certs") { $env:UV_SYSTEM_CERTS = "1"
 Write-Host "ставлю $package"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.
-uv tool install --force --python 3.13 $package
+# --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия).
+uv tool install --force --python 3.13 --refresh-package bormotograf $package
 $env:Path = "$(uv tool dir --bin);$env:Path"
 
 bormo setup
