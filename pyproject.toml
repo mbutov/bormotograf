@@ -3,6 +3,7 @@ name = "bormotograf"
 version = "0.1.0"
 description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка звонков и файлов"
 readme = {file = "readme.adoc", content-type = "text/plain"}
+license = "Apache-2.0"
 requires-python = ">=3.10"
 dependencies = [
     # 2.0 без espeak: голоса Piper не синтезируют ("no frontend available")
