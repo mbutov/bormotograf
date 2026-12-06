@@ -1,6 +1,7 @@
-"""Командная строка: bormo setup | update | devices | say | chat | live | transcribe | speakers | name | voices."""
+"""Командная строка: bormo setup | devices | say | chat | live | record | transcribe | speakers | name | voices."""
 
 import argparse
+import os
 import sys
 
 from . import models
@@ -24,7 +25,9 @@ def main():
     parser.add_argument("-V", "--version", action="version", version=f"bormotograf {version()}")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    asr_help = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
     p = sub.add_parser("setup", help="скачать модели")
+    p.add_argument("--asr", choices=models.ASR, help=asr_help)
     p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
     p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
 
@@ -43,22 +46,32 @@ def main():
     p.add_argument("-o", "--out", help="записать в wav вместо воспроизведения")
 
     p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
+    p.add_argument("--asr", choices=models.ASR, help=asr_help)
     p.add_argument("--mic", help="вход: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон другой машины (Linux)")
     p.add_argument("-o", "--out", help="дописывать фразы ещё и в файл")
 
     p = sub.add_parser("live", help="расшифровка звонка: вы и собеседник")
+    p.add_argument("--asr", choices=models.ASR, help=asr_help)
     p.add_argument("--mic", help="ваш микрофон")
     p.add_argument("--speaker", help="выход, на котором звучит собеседник")
     p.add_argument("--me", default="я")
     p.add_argument("--them", default="собеседник")
     p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
 
+    p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows)")
+    p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
+    p.add_argument("--stop", action="store_true", help="остановить идущую запись (файл закроется правильно)")
+    p.add_argument("-o", "--out", help="файл записи (по умолчанию call-<дата>.mkv в каталоге из настроек)")
+
     p = sub.add_parser("transcribe", help="распознать файлы")
+    p.add_argument("--asr", choices=models.ASR, help=asr_help)
     p.add_argument("files", nargs="+")
     p.add_argument("--plain", action="store_true", help="без отметок времени")
     p.add_argument("--speakers", action="store_true", help="разметить по говорящим, знакомых подписать")
-    p.add_argument("--num-speakers", type=int, default=0, help="число говорящих, если известно")
+    p.add_argument("--num-speakers", type=int, default=0, help="число говорящих (в записи bormo record - собеседников)")
+    p.add_argument("--me", default="я", help="подпись дорожки микрофона в записи bormo record")
+    p.add_argument("--them", default="собеседник", help="подпись дорожки собеседников без --speakers")
     p.add_argument("-o", "--out", help="файл расшифровки (с --speakers по умолчанию <запись>.txt)")
 
     p = sub.add_parser("speakers", help="говорящие расшифровки: число реплик и примеры")
@@ -73,6 +86,8 @@ def main():
     p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
 
     args = parser.parse_args()
+    if getattr(args, "asr", None):
+        os.environ["BORMO_ASR"] = args.asr
     from . import update
 
     if args.command == "update":
@@ -84,9 +99,8 @@ def main():
         for name in args.voice or [models.DEFAULT_VOICE]:
             models.voice(name)
         if args.speakers:
-            models.segmentation()
             models.embedding()
-        print(f"модели в {models.home()}")
+        print(f"bormotograf {version()}, модели в {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices
 
@@ -105,10 +119,14 @@ def main():
         from .live import live
 
         live(args.mic, args.speaker, args.me, args.them, args.out)
+    elif args.command == "record":
+        from .record import record, request_stop
+
+        sys.exit(request_stop() if args.stop else record(args.setup, args.out))
     elif args.command == "transcribe":
         from .transcribe import transcribe
 
-        transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out)
+        transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
     elif args.command == "speakers":
         from .speakers import show
 

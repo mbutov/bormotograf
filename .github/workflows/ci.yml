@@ -1,6 +1,6 @@
 # Проверка пакета и сайт документации (GitHub Pages):
 # https://mbutov.github.io/bormotograf/
-# Сайт: документация из docs/ (Zensical), llms.txt, установщики и скилл для агентов.
+# Сайт: документация из docs/ (Zensical), llms.txt и установщики.
 # Публикуется с ветки main, пока репозиторий публичный.
 
 name: ci
@@ -21,7 +21,7 @@ jobs:
       - run: .venv/bin/bormo --help
       - run: .venv/bin/bormo --version
       - run: .venv/bin/python -m unittest discover -s tests
-      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers"
+      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update"
 
   site:
     runs-on: ubuntu-latest
@@ -30,9 +30,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       # сайт из docs/ по zensical.toml, в site/
       - run: uv run --no-project --with zensical==0.1.5 zensical build --strict
-      - run: |
-          cp llms.txt install.sh install.ps1 site/
-          cd skills && python3 -m zipfile -c ../site/bormo-skill.zip bormo
+      - run: cp llms.txt install.sh install.ps1 site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

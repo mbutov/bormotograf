@@ -1,0 +1,461 @@
+"""Запись звонка в файл: `bormo record` (Linux и Windows).
+
+Первый запуск спрашивает, что и откуда писать, и может сохранить ответы в
+~/.config/bormo/record.json: дальше запись начинается без вопросов.
+`--setup` - спросить заново.
+
+Пишет системный ffmpeg в один файл Matroska, каждое устройство отдельной
+дорожкой: микрофон, звук выхода (собеседники), по желанию их смесь, видео
+всего рабочего стола или каждого экрана отдельно. Экран пишется в его
+настоящем разрешении: уменьшенный не читается.
+
+Linux: экран - x11grab, звук ffmpeg берёт из PulseAudio/PipeWire сам.
+Windows: экран - gdigrab, а звук выхода ffmpeg записать не может (нет
+loopback WASAPI), поэтому звук пишет soundcard, как в `bormo live`, и
+передаёт ffmpeg сырым потоком по локальному TCP.
+
+Остановить - q, Ctrl+C, `bormo record --stop` или сигнал TERM (Linux),
+файл закрывается правильно.
+"""
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from . import audio
+from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
+
+AUTO = "auto"
+DEFAULTS = {"mic": AUTO, "speaker": AUTO, "mix": True, "video": "none", "screens": [], "fps": 15, "crf": 23}
+WINDOWS = sys.platform == "win32"
+RATE = 48000  # звук soundcard в Windows
+MONITOR = re.compile(r"^\s*\d+: \S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)\s+(\S+)")
+
+
+def config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "bormotograf" / "record.json"
+
+
+def stop_path():
+    return config_path().with_name("record.stop")
+
+
+def videos_dir():
+    """Каталог видео пользователя (XDG), иначе ~/Videos."""
+    dirs = Path.home() / ".config" / "user-dirs.dirs"
+    if dirs.exists():
+        m = re.search(r'^XDG_VIDEOS_DIR="(.+)"', dirs.read_text(encoding="utf-8"), re.M)
+        if m:
+            return Path(m[1].replace("$HOME", str(Path.home())))
+    return Path.home() / "Videos"
+
+
+def screens():
+    """Экраны: [(имя, ширина, высота, x, y)] в настоящих пикселях."""
+    return windows_screens() if WINDOWS else x11_screens()
+
+
+def windows_screens():
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    try:  # размеры в настоящих пикселях, а не уменьшенные масштабом Windows
+        user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))  # PER_MONITOR_AWARE_V2
+    except AttributeError:
+        pass
+
+    class MonitorInfo(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+            ("szDevice", wintypes.WCHAR * 32),
+        ]
+
+    found = []
+
+    def add(monitor, _dc, _rect, _data):
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(info)
+        user32.GetMonitorInfoW(monitor, ctypes.byref(info))
+        r = info.rcMonitor
+        found.append((info.szDevice.lstrip("\\."), r.right - r.left, r.bottom - r.top, r.left, r.top))
+        return True
+
+    callback = ctypes.WINFUNCTYPE(
+        wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC, ctypes.POINTER(wintypes.RECT), wintypes.LPARAM
+    )(add)
+    user32.EnumDisplayMonitors(None, None, callback, 0)
+    return sorted(found)
+
+
+def x11_screens():
+    out = subprocess.run(["xrandr", "--listmonitors"], capture_output=True, text=True, check=True).stdout
+    found = []
+    for line in out.splitlines():
+        m = MONITOR.match(line)
+        if m:
+            w, h, x, y = map(int, m.groups()[:4])
+            found.append((m[5], w, h, x, y))
+    return found
+
+
+def desktop(found):
+    """Весь рабочий стол: (ширина, высота, x, y) рамки вокруг всех экранов."""
+    left = min(s[3] for s in found)
+    top = min(s[4] for s in found)
+    return max(s[3] + s[1] for s in found) - left, max(s[4] + s[2] for s in found) - top, left, top
+
+
+def can_capture_screen():
+    if WINDOWS:
+        return None
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
+        return "экран пишется только в сеансе X11 (в Wayland - OBS Studio или wf-recorder)"
+    if not shutil.which("xrandr"):
+        return "нет xrandr: поставьте пакет xorg-xrandr (Arch) или x11-xserver-utils (Debian, Ubuntu)"
+    return None
+
+
+# --- вопросы ---------------------------------------------------------------
+
+
+def ask(prompt, default=""):
+    answer = input(f"{prompt} [{default}]: " if default != "" else f"{prompt}: ").strip()
+    return answer or str(default)
+
+
+def choose(title, options, current=None):
+    """options - [(значение, подпись)]; по Enter - current или первый вариант."""
+    values = [value for value, _ in options]
+    default = values.index(current) + 1 if current in values else 1
+    print(f"\n{title}")
+    for i, (_, label) in enumerate(options, 1):
+        print(f"  {i}) {label}")
+    while True:
+        answer = ask("номер", default)
+        if answer.isdigit() and 1 <= int(answer) <= len(options):
+            return options[int(answer) - 1][0]
+        print(f"  нужно число от 1 до {len(options)}")
+
+
+YES = {"y", "yes", "д", "да"}
+NO = {"n", "no", "т", "нет"}  # т - n в русской раскладке
+
+
+def yes(prompt, default=True):
+    while True:
+        answer = ask(f"{prompt} (y/n)", "y" if default else "n").lower()
+        if answer in YES:
+            return True
+        if answer in NO:
+            return False
+        print("  нужно y или n")
+
+
+def setup(previous):
+    from soundcard import all_microphones, all_speakers
+
+    print("Настройка записи. Enter - вариант в скобках.")
+    settings = dict(previous)
+    auto_mic = audio.microphone()
+    settings["mic"] = choose(
+        "Ваш микрофон:",
+        [(AUTO, f"как в bormo: вход гарнитуры (сейчас - {auto_mic.name})")]
+        + [(m.id, m.name) for m in all_microphones()]
+        + [(None, "не записывать")],
+        previous["mic"],
+    )
+    settings["speaker"] = choose(
+        "Звук собеседников - то, что играет на выходе:",
+        [(AUTO, f"выход по умолчанию (сейчас - {audio.speaker().name})")]
+        + [(s.id, s.name) for s in all_speakers()]
+        + [(None, "не записывать")],
+        previous["speaker"],
+    )
+    settings["mix"] = bool(settings["mic"] and settings["speaker"]) and yes(
+        "\nДобавить общую дорожку (микрофон и собеседники вместе)?", previous["mix"]
+    )
+
+    problem = can_capture_screen()
+    if problem:
+        print(f"\nЭкран: {problem}. Пишется только звук.")
+        settings["video"] = "none"
+    else:
+        found = screens()
+        width, height, _, _ = desktop(found)
+        names = ", ".join(f"{n} {w}x{h}" for n, w, h, _, _ in found)
+        options = [("none", "только звук"), ("desktop", f"весь рабочий стол одной картинкой, {width}x{height}")]
+        if len(found) > 1:
+            options.append(("screens", f"каждый экран отдельной видеодорожкой ({names})"))
+        options += [(f"screen:{n}", f"только экран {n} {w}x{h}") for n, w, h, _, _ in found]
+        if previous["video"] == "screens" and len(previous["screens"]) == 1:
+            current = f"screen:{previous['screens'][0]}"
+        else:
+            current = previous["video"]
+        video = choose("Видео:", options, current)
+        if video.startswith("screen:"):
+            settings["video"], settings["screens"] = "screens", [video.split(":", 1)[1]]
+        elif video == "screens":
+            settings["video"], settings["screens"] = "screens", [s[0] for s in found]
+        else:
+            settings["video"], settings["screens"] = video, []
+        if settings["video"] != "none":
+            settings["fps"] = int(ask("\nКадров в секунду (для показа экрана хватает 15)", settings["fps"]))
+
+    settings["dir"] = os.path.expanduser(ask("\nКаталог для записей", settings.get("dir") or videos_dir()))
+    if not (settings["mic"] or settings["speaker"] or settings["video"] != "none"):
+        raise SystemExit("нечего записывать: не выбраны ни звук, ни экран")
+    if yes("\nСохранить настройки, чтобы дальше писать без вопросов?", True):
+        path = config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"сохранено в {path}, изменить - bormo record --setup")
+    return settings
+
+
+# --- запись ----------------------------------------------------------------
+
+
+def video_inputs(settings):
+    """Экраны для записи: [(подпись, ширина, высота, x, y)] в настоящем разрешении."""
+    if settings["video"] == "none":
+        return []
+    problem = can_capture_screen()
+    if problem:
+        raise SystemExit(problem)
+    found = screens()
+    if settings["video"] == "desktop":
+        return [("рабочий стол", *desktop(found))]
+    by_name = {s[0]: s for s in found}
+    missing = [n for n in settings["screens"] if n not in by_name]
+    if missing:
+        raise SystemExit(f"нет экранов {', '.join(missing)}, есть {', '.join(by_name)}: bormo record --setup")
+    return [by_name[n] for n in settings["screens"]]
+
+
+def audio_inputs(settings):
+    """Звук: [(подпись, устройство soundcard, имя)]."""
+    found = []
+    if settings["mic"]:
+        mic = audio.microphone(None if settings["mic"] == AUTO else settings["mic"])
+        found.append((MIC_TRACK, mic, mic.name))
+    if settings["speaker"]:
+        out = audio.loopback(None if settings["speaker"] == AUTO else settings["speaker"])
+        found.append((THEM_TRACK, out, out.name))
+    return found
+
+
+def input_queue():
+    """-thread_queue_size у входов: в ffmpeg 9.1 эту опцию у входов убрали."""
+    try:
+        text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True).stdout
+    except OSError:
+        return []
+    return ["-thread_queue_size", "1024"] if "queued packets from the demuxer" in text else []
+
+
+class Feeder:
+    """Windows: звук устройства из soundcard в ffmpeg по локальному TCP.
+
+    ffmpeg подключается к порту как к входу f32le. Отсчёт звука в ffmpeg
+    начинается с первого байта, а устройство открывается позже начала видео,
+    поэтому сначала уходит тишина длиной в эту задержку: звук не отстаёт от
+    экрана. Тишину на выходе soundcard сам заполняет нулями, дорожка
+    непрерывна.
+    """
+
+    started = None  # время первого подключения ffmpeg - около начала видео
+    lock = threading.Lock()
+
+    def __init__(self, device):
+        self.device = device
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.stop = threading.Event()
+        self.error = None
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def url(self):
+        return f"tcp://127.0.0.1:{self.port}"
+
+    def run(self):
+        import warnings
+
+        warnings.filterwarnings("ignore", message="data discontinuity")
+        try:
+            conn, _ = self.server.accept()
+            with Feeder.lock:
+                Feeder.started = Feeder.started or time.monotonic()
+            with conn, self.device.recorder(samplerate=RATE, channels=1, blocksize=1024) as rec:
+                lag = time.monotonic() - Feeder.started
+                conn.sendall(bytes(4 * int(lag * RATE)))
+                while not self.stop.is_set():
+                    conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+        except OSError as e:  # ffmpeg закрыл вход
+            self.error = e
+        finally:
+            self.server.close()
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=2)
+
+
+def command(settings, target, feeders=None):
+    """Команда ffmpeg; в Windows feeders - [Feeder] для звуковых входов."""
+    videos = video_inputs(settings)
+    sounds = audio_inputs(settings)
+    queue = input_queue()
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n"]
+    for _, w, h, x, y in videos:
+        size = f"{w // 2 * 2}x{h // 2 * 2}"  # x264 с yuv420p требует чётных размеров: теряется не больше пикселя
+        if WINDOWS:
+            cmd += queue + ["-f", "gdigrab", "-framerate", str(settings["fps"]), "-offset_x", str(x),
+                            "-offset_y", str(y), "-video_size", size, "-i", "desktop"]
+        else:
+            cmd += queue + ["-f", "x11grab", "-framerate", str(settings["fps"]), "-video_size", size,
+                            "-i", f"{os.environ['DISPLAY']}+{x},{y}"]
+    for i, (_, device, _) in enumerate(sounds):
+        if WINDOWS:
+            cmd += ["-f", "f32le", "-ar", str(RATE), "-ch_layout", "mono", "-i", feeders[i].url()]
+        else:
+            cmd += queue + ["-f", "pulse", "-channels", "1", "-i", device.id]
+    maps, titles = [], []
+    for i, video in enumerate(videos):
+        maps += ["-map", f"{i}:v"]
+        titles += [f"-metadata:s:v:{i}", f"title={video[0]}"]
+    for i, sound in enumerate(sounds):
+        maps += ["-map", f"{len(videos) + i}:a"]
+        titles += [f"-metadata:s:a:{i}", f"title={sound[0]}"]
+    if settings["mix"] and len(sounds) == 2:
+        a, b = len(videos), len(videos) + 1
+        cmd += ["-filter_complex", f"[{a}:a][{b}:a]amix=inputs=2:normalize=0[all]"]
+        maps += ["-map", "[all]"]
+        titles += [f"-metadata:s:a:{len(sounds)}", f"title={MIX_TRACK}"]
+    cmd += maps + titles
+    if videos:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(settings["crf"]), "-pix_fmt", "yuv420p"]
+    if sounds:
+        cmd += ["-c:a", "libopus", "-b:a", "48k"]
+    return cmd + [str(target)], videos, sounds
+
+
+def request_stop():
+    """`bormo record --stop`: попросить идущую запись остановиться."""
+    path = stop_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    print(f"запись остановится в течение секунды ({path})", file=sys.stderr)
+    return 0
+
+
+def key_pressed():
+    """Windows: нажата q. В Linux q читает сам ffmpeg."""
+    import msvcrt
+
+    while msvcrt.kbhit():
+        if msvcrt.getwch().lower() in ("q", "й"):
+            return True
+    return False
+
+
+def wait(proc, feeders):
+    """Ждать конца записи; q, Ctrl+C, TERM и --stop закрывают файл правильно."""
+    asked = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: asked.set())
+    stopped = False
+    while True:
+        try:
+            try:
+                return proc.wait(timeout=0.3)
+            except subprocess.TimeoutExpired:
+                pass
+            if stop_path().exists():
+                stop_path().unlink(missing_ok=True)
+                asked.set()
+            if WINDOWS and sys.stdin.isatty() and key_pressed():
+                asked.set()
+        except KeyboardInterrupt:
+            asked.set()
+            if not WINDOWS:
+                stopped = True  # Ctrl+C ffmpeg получил сам и закрывает файл
+        if asked.is_set() and not stopped:
+            stopped = True
+            if WINDOWS:
+                for feeder in feeders:  # сначала звук: ffmpeg допишет его до конца
+                    feeder.close()
+                try:
+                    proc.stdin.write(b"q")
+                    proc.stdin.close()
+                except OSError:
+                    pass
+            else:
+                proc.send_signal(signal.SIGINT)  # ffmpeg дописывает и закрывает файл
+
+
+def record(reconfigure=False, out=None):
+    if not (sys.platform.startswith("linux") or WINDOWS):
+        raise SystemExit("bormo record пока только для Linux и Windows")
+    if not shutil.which("ffmpeg"):
+        if WINDOWS:
+            raise SystemExit("нет ffmpeg: winget install Gyan.FFmpeg, затем новое окно терминала")
+        raise SystemExit("нет ffmpeg: поставьте пакет ffmpeg (pacman, apt, dnf)")
+    path = config_path()
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if reconfigure or saved is None:
+        if not sys.stdin.isatty():
+            raise SystemExit("настройки записи не сохранены: один раз запустите bormo record в терминале")
+        settings = setup({**DEFAULTS, **(saved or {})})
+    else:
+        settings = {**DEFAULTS, **saved}
+
+    if out:
+        target = Path(out)
+    else:
+        folder = Path(settings.get("dir") or videos_dir())
+        folder.mkdir(parents=True, exist_ok=True)
+        ext = "mka" if settings["video"] == "none" else "mkv"
+        target = folder / f"call-{datetime.now():%Y-%m-%d-%H%M%S}.{ext}"
+    feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS else []
+    cmd, videos, sounds = command(settings, target, feeders)
+
+    print(f"\nЗапись в {target}", file=sys.stderr)
+    for label, w, h, *_ in videos:
+        print(f"  видео: {label} {w}x{h}, {settings['fps']} кадров/с", file=sys.stderr)
+    for label, _, name in sounds:
+        print(f"  звук: {label} - {name}", file=sys.stderr)
+    if settings["mix"] and len(sounds) == 2:
+        print("  звук: вместе", file=sys.stderr)
+    print("Предупредите собеседников о записи. Остановить - q или Ctrl+C.\n", file=sys.stderr, flush=True)
+
+    stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
+    if WINDOWS:
+        # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+    else:
+        proc = subprocess.Popen(cmd)
+    code = wait(proc, feeders)
+    for feeder in feeders:
+        feeder.close()
+    if not target.exists():
+        return code or 1
+    print(
+        f"\nзаписано: {target}\nрасшифровать: bormo transcribe -o {target.stem}.txt {target}"
+        "\n  (несколько собеседников - ещё --speakers)",
+        file=sys.stderr,
+    )
+    return 0 if code in (0, 255) else code  # 255 - остановлен по q/Ctrl+C

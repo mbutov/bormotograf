@@ -6,6 +6,7 @@ Segmenter режет живой поток на фразы по паузам. Д
 """
 
 import os
+import re
 import time
 
 import numpy as np
@@ -43,11 +44,43 @@ def _vad(max_speech=20.0):
     return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=600), config.silero_vad.window_size
 
 
+# Английские междометия, которые GigaAM (модель ru-en) пишет на кашле, вздохах
+# и коротких "угу" слушателей: на дейли это до 15% фраз. Фраза только из них
+# (и частых английских слов, см. COMMON_EN) отбрасывается.
+FILLERS = {"mm", "mhm", "hmm", "mm-hmm", "uh-huh", "uh", "um", "ah", "oh", "ohh", "huh",
+           "okay", "ok", "yeah", "yep", "yup", "hm", "mmm", "you"}
+
+
+# Частые английские слова: из них GigaAM складывает выдуманные фразы на
+# коротких неразборчивых русских репликах ("Thank you", "Let me show",
+# "Which is"). Термины (Kafka, review, ready, QA) сюда не входят.
+COMMON_EN = set("""
+a an the and or but if so as at by for from in into of off on onto out over to up with without
+i me my mine we us our you your he him his she her it its they them their this that these those
+is am are was were be been being do does did done have has had will would shall should can could
+may might must not no yes yep yeah oh ok okay well just only also too very really more most much
+many some any all each every both few other another such what which who whom whose when where why
+how here there now then than again ever never always still yet even back away let lets make made
+take took give gave get got go going went come came see saw look show tell told say said know
+knew think thought want need like love please thank thanks sorry hello hi hey bye good great nice
+right sure fine one two three first last new old big little long little day time way man men
+people thing things something nothing everything fee bush deal whole wait hold mean means
+""".split())
+
+
+def is_filler(text):
+    """Фраза без русских слов и цифр только из междометий и частых английских слов - шум."""
+    if re.search(r"[а-яёА-ЯЁ0-9]", text):
+        return False
+    words = re.findall(r"[a-z]+(?:['-][a-z]+)*", text.lower())
+    return bool(words) and all(w in FILLERS or w in COMMON_EN for w in words)
+
+
 class Recognizer:
-    def __init__(self, num_threads=None):
+    def __init__(self, num_threads=None, model=None):
         import sherpa_onnx
 
-        path = models.gigaam()
+        path = models.gigaam(model)
         self._recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
             encoder=str(path / "encoder.int8.onnx"),
             decoder=str(path / "decoder.onnx"),
@@ -78,7 +111,7 @@ class Recognizer:
         # от 13 окон и уверенность от -0.43, у шума 0 окон и ниже -0.98.
         if text and self._speech_windows(audio) < 3 and np.mean(result.ys_log_probs) < -0.7:
             return ""
-        return text
+        return "" if is_filler(text) else text
 
 
 def split(audio):

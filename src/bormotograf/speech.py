@@ -1,0 +1,674 @@
+"""Текст для синтеза речи: всё, что голос прочитал бы неверно, - словами.
+
+Синтезаторы читают только русские слова: Silero латиницу и цифры пропускает,
+Piper (espeak) читает числа без согласования ("четыре декабря"), сокращения
+по буквам ("тдтп"), а разметку - вслух ("звезда, звезда"). Поэтому перед
+синтезом текст приводится к произносимому виду:
+
+* разметка markdown, эмодзи, ссылки и пути к файлам убираются или
+  сокращаются до имени;
+* сокращения раскрываются: "и т.д." - "и так далее", "руб." - "рублей";
+* даты, время, порядковые, проценты и единицы - словами, с согласованием
+  по роду и падежу: "4 декабря" - "четвёртое декабря", "до 5 минут" -
+  "до пяти минут";
+* аббревиатуры читаются по буквам: "ЖКУ" - "жэкаэу", "API" - "эйпиай";
+* английские слова - русскими буквами: по словарю частых слов ("Kafka" -
+  "кафка") или по правилам чтения.
+"""
+
+import re
+import unicodedata
+
+from num2words import num2words
+
+# --- разметка и символы ----------------------------------------------------
+
+URL = re.compile(r"\b(?:https?://|www\.)[^\s<>\"']+[^\s<>\"'.,;:!?)]", re.I)
+EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
+# путь к файлу: с расширением в конце или от двух косых черт
+PATH = re.compile(r"(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/)+([\w-]+\.[A-Za-z]\w{0,4})\b"
+                  r"|(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/){2,}([\w.-]+)")
+# символы-знаки, которые читаются словами: не путать с эмодзи
+KEEP_SYMBOLS = set("№°₽€$%©")
+MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+CODE_BLOCK = re.compile(r"```.*?```", re.S)
+
+
+def _strip_markup(text):
+    text = CODE_BLOCK.sub(" ", text)
+    text = MD_LINK.sub(r"\1", text)
+    text = re.sub(r"(ссылк\w*)\s*:?\s*" + URL.pattern, r"\1", text, flags=re.I)
+    text = URL.sub("ссылка", text)
+    text = EMAIL.sub(" почта ", text)
+    text = PATH.sub(lambda m: m.group(1) or m.group(2), text)
+    text = text.replace("`", "")
+    text = re.sub(r"(?<!\w)[:;]-?[)(DPp](?!\w)", "", text)      # смайлики
+    text = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "", text)  # хеши коммитов
+    text = re.sub(r"(?<![\w.])\.(?=[A-Za-z]\w*)", "точка ", text)  # .env
+    text = re.sub(r"(?<=\w)_(?=\w)", " ", text)
+    text = re.sub(r"(\*\*|__|\*|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+    # Заголовки и пункты списков - отдельные фразы; строки абзаца, разбитого
+    # переносами, склеиваются.
+    blocks, current = [], []
+    for line in text.splitlines():
+        marker = re.match(r"^\s{0,3}(?:#{1,6}|>|[-*+•]|\d+[.)])\s+", line)
+        if marker or not line.strip():
+            if current:
+                blocks.append(" ".join(current))
+            current = []
+        if line.strip():
+            current.append(line[marker.end():].strip() if marker else line.strip())
+    if current:
+        blocks.append(" ".join(current))
+    if len(blocks) > 1:
+        blocks = [b if re.search(r"[.!?:;,]$", b) else b + "." for b in blocks]
+    text = " ".join(blocks)
+    # эмодзи и прочие пиктограммы
+    text = "".join(ch for ch in text if ch in KEEP_SYMBOLS or
+                   (unicodedata.category(ch) not in ("So", "Cs", "Co") and ch != "\ufe0f"))
+    return text
+
+
+# --- сокращения ------------------------------------------------------------
+
+ABBREVIATIONS = [
+    (r"\bи\s?т\.\s?д\.", "и так далее"),
+    (r"\bи\s?т\.\s?п\.", "и тому подобное"),
+    (r"\bи\s?др\.", "и другие"),
+    (r"\bи\s?пр\.", "и прочее"),
+    (r"\bв\s?т\.\s?ч\.", "в том числе"),
+    (r"\bт\.\s?е\.", "то есть"),
+    (r"\bт\.\s?к\.", "так как"),
+    (r"\bт\.\s?н\.", "так называемый"),
+    (r"\bт\.\s?о\.", "таким образом"),
+    (r"\bт\.\s?д\.", "так далее"),
+    (r"\bсм\.(?=\s+[^\d\s])", "смотри"),
+    (r"\bнапр\.", "например"),
+    (r"\bприм\.", "примечание"),
+    (r"\bстр\.(?=\s*\d)", "страница"),
+    (r"\bрис\.(?=\s*\d)", "рисунок"),
+    (r"\bтабл\.(?=\s*\d)", "таблица"),
+    (r"\bтел\.", "телефон"),
+    (r"\bул\.", "улица"),
+    (r"\bпр-т\b", "проспект"),
+    (r"\bдр\.", "другие"),
+    (r"№\s*", "номер "),
+    (r"\bvs\.?(?=\s)", "против"),
+    (r"\betc\.?", "и так далее"),
+    (r"\be\.g\.", "например"),
+    (r"\bi\.e\.", "то есть"),
+]
+
+# --- числа -----------------------------------------------------------------
+
+MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
+          "сентября", "октября", "ноября", "декабря"]
+MONTH_RE = "|".join(MONTHS)
+
+# падеж числа по предлогу перед ним
+PREPOSITION_CASE = {
+    "от": "genitive", "до": "genitive", "из": "genitive", "без": "genitive", "около": "genitive",
+    "после": "genitive", "кроме": "genitive", "для": "genitive", "у": "genitive", "с": "genitive",
+    "со": "genitive", "свыше": "genitive", "более": "genitive", "менее": "genitive",
+    "к": "dative", "ко": "dative", "согласно": "dative",
+    "о": "prepositional", "об": "prepositional", "при": "prepositional",
+    "через": "accusative", "за": "accusative", "про": "accusative", "спустя": "accusative",
+}
+
+# существительные после числа: (род, одна, две-четыре, пять и больше, дробь)
+UNITS = {
+    "руб": ("m", "рубль", "рубля", "рублей", "рубля"),
+    "р": ("m", "рубль", "рубля", "рублей", "рубля"),
+    "₽": ("m", "рубль", "рубля", "рублей", "рубля"),
+    "коп": ("f", "копейка", "копейки", "копеек", "копейки"),
+    "$": ("m", "доллар", "доллара", "долларов", "доллара"),
+    "€": ("m", "евро", "евро", "евро", "евро"),
+    "%": ("m", "процент", "процента", "процентов", "процента"),
+    "тыс": ("f", "тысяча", "тысячи", "тысяч", "тысячи"),
+    "млн": ("m", "миллион", "миллиона", "миллионов", "миллиона"),
+    "млрд": ("m", "миллиард", "миллиарда", "миллиардов", "миллиарда"),
+    "шт": ("f", "штука", "штуки", "штук", "штуки"),
+    "кг": ("m", "килограмм", "килограмма", "килограммов", "килограмма"),
+    "г": ("m", "грамм", "грамма", "граммов", "грамма"),
+    "км/ч": ("m", "километр в час", "километра в час", "километров в час", "километра в час"),
+    "м/с": ("m", "метр в секунду", "метра в секунду", "метров в секунду", "метра в секунду"),
+    "км": ("m", "километр", "километра", "километров", "километра"),
+    "м": ("m", "метр", "метра", "метров", "метра"),
+    "см": ("m", "сантиметр", "сантиметра", "сантиметров", "сантиметра"),
+    "мм": ("m", "миллиметр", "миллиметра", "миллиметров", "миллиметра"),
+    "ч": ("m", "час", "часа", "часов", "часа"),
+    "мин": ("f", "минута", "минуты", "минут", "минуты"),
+    "сек": ("f", "секунда", "секунды", "секунд", "секунды"),
+    "мс": ("f", "миллисекунда", "миллисекунды", "миллисекунд", "миллисекунды"),
+    "кб": ("m", "килобайт", "килобайта", "килобайт", "килобайта"),
+    "мб": ("m", "мегабайт", "мегабайта", "мегабайт", "мегабайта"),
+    "гб": ("m", "гигабайт", "гигабайта", "гигабайт", "гигабайта"),
+    "тб": ("m", "терабайт", "терабайта", "терабайт", "терабайта"),
+    "°c": ("m", "градус Цельсия", "градуса Цельсия", "градусов Цельсия", "градуса Цельсия"),
+    "°": ("m", "градус", "градуса", "градусов", "градуса"),
+}
+UNIT_RE = "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True))
+
+# существительные женского рода, с которыми число согласуется ("две минуты")
+FEMININE = re.compile(r"(минут|секунд|недел|задач|ошиб|строк|верси|страниц|копе|штук|тысяч|"
+                      r"встреч|запис|причин|проблем|команд|итераци|час(ть|ти|тей)|"
+                      r"книг|машин|компани|систем|функци|таблиц|колонк|услуг|позици|"
+                      r"заявк|сборк|ветк|правк|попытк|минуточк|точк|копи|групп|роли|рол[ьей])",
+                      re.I)
+
+
+def _sentence_end(text, end, matched):
+    """Точка сокращения в конце предложения - ещё и конец предложения: её сохранить."""
+    if matched.endswith(".") and re.match(r"\s*$|\s+[A-ZА-ЯЁ]", text[end:]):
+        return "."
+    return ""
+
+
+def plural(n, one, few, many):
+    n = abs(n)
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def cardinal(value, case="nominative", gender="m"):
+    # винительный при счёте предметов совпадает с именительным, кроме "одну"
+    if case == "accusative" and not (gender == "f" and value % 10 == 1 and value % 100 != 11):
+        case = "nominative"
+    try:
+        words = num2words(value, lang="ru", case=case, gender=gender)
+    except (TypeError, NotImplementedError):
+        words = num2words(value, lang="ru")
+    # "одна тысяча пятьсот" так не говорят: "тысяча пятьсот"
+    return re.sub(r"^(?:одн\w*|один) (тысяч\w*|миллион\w*|миллиард\w*)", r"\1", words)
+
+
+def fraction(value, gender="m"):
+    """1.5 - полтора, 2.5 - два с половиной, иначе - целые и доли."""
+    whole = int(value)
+    if value - whole == 0.5:
+        if whole == 1:
+            return "полторы" if gender == "f" else "полтора"
+        if whole > 1:
+            return f"{cardinal(whole, gender=gender)} с половиной"
+    return cardinal(value)
+
+
+def ordinal(value, case="nominative", gender="m"):
+    try:
+        return num2words(value, lang="ru", to="ordinal", case=case, gender=gender)
+    except (TypeError, NotImplementedError):
+        return num2words(value, lang="ru", to="ordinal")
+
+
+def _case_before(text, pos):
+    m = re.search(r"(\w+)\s*$", text[:pos])
+    return PREPOSITION_CASE.get(m.group(1).lower(), "nominative") if m else "nominative"
+
+
+# Дата в именительном ("сегодня четвёртое декабря") только после этих слов, в
+# начале фразы и после двоеточия или тире; в связном тексте - родительный
+# ("встреча четвёртого декабря").
+NOMINATIVE_DATE = re.compile(r"(?:^|[.!?:\n]|\s[-–—]|\b(?:сегодня|завтра|вчера|послезавтра|позавчера|"
+                             r"это|был|было|будет|наступило|наступит|дата))\s*$", re.I)
+
+
+def _date_case(text, pos):
+    case = _case_before(text, pos)
+    if case != "nominative":
+        return case
+    if re.search(r"\b(по|на|за)\s*$", text[:pos]):
+        return "accusative"
+    return "nominative" if NOMINATIVE_DATE.search(text[:pos]) else "genitive"
+
+
+def _date(day, month, year, case):
+    words = f"{ordinal(day, case, 'n')} {MONTHS[month - 1]}"
+    if year:
+        words += f" {ordinal(year, 'genitive')} года"
+    return words
+
+
+PHONE = re.compile(r"(?<![\w+])(\+?\d{1,3})?[\s(]*\(?\d{3}\)?[\s-]*\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
+
+
+def _phone(m):
+    groups = re.findall(r"\d+", m.group(0))
+    words = [cardinal(int(g)) if not g.startswith("0") else " ".join(cardinal(int(d)) for d in g) for g in groups]
+    return ("плюс " if m.group(0).lstrip().startswith("+") else "") + ", ".join(words)
+
+
+def _numbers(text):
+    text = PHONE.sub(_phone, text)
+    # 1:30:00 - длительность
+    def duration(m):
+        h, mi, sec = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        parts = [f"{cardinal(h)} {plural(h, 'час', 'часа', 'часов')}"] if h else []
+        if mi:
+            parts.append(f"{cardinal(mi, gender='f')} {plural(mi, 'минута', 'минуты', 'минут')}")
+        if sec:
+            parts.append(f"{cardinal(sec, gender='f')} {plural(sec, 'секунда', 'секунды', 'секунд')}")
+        return " ".join(parts) or "ноль секунд"
+
+    text = re.sub(r"\b(\d{1,2}):(\d{2}):(\d{2})\b", duration, text)
+    # даты: 04.12.2026, 04.12
+    def date(m):
+        day, month = int(m.group(1)), int(m.group(2))
+        if not (1 <= day <= 31 and 1 <= month <= 12):
+            return m.group(0)
+        year = m.group(3)
+        year = int(year) + (2000 if year and len(year) == 2 else 0) if year else None
+        tail = " " if m.group(4) else ""
+        return _date(day, month, year, _date_case(text, m.start())) + tail
+
+    text = re.sub(r"\b(\d{1,2})\.(\d{2})(?:\.(\d{4}|\d{2}))?(?!\.?\d)(\s*г\.)?", date, text)
+
+    # 4-10 декабря: "с четвёртого по десятое декабря"
+    def day_range(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        return f"с {ordinal(a, 'genitive', 'n')} по {ordinal(b, 'accusative', 'n')} {m.group(3)}"
+
+    text = re.sub(rf"\b(\d{{1,2}})\s*[-–—]\s*(\d{{1,2}})\s+({MONTH_RE})", day_range, text)
+
+    # 4 декабря: "четвёртое декабря", "до четвёртого декабря"
+    def day_month(m):
+        return f"{ordinal(int(m.group(1)), _date_case(text, m.start()), 'n')} {m.group(2)}"
+
+    text = re.sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
+
+    # годы: 2026 год, в 2026 году, 2026 г.
+    def year(m):
+        value, noun = int(m.group(1)), m.group(2)
+        if noun.startswith("г."):
+            noun = "года" if re.search(rf"({MONTH_RE})\s*$", text[:m.start()]) else "год"
+        case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годом": "instrumental"}.get(noun, "nominative")
+        if noun == "году" and re.search(r"\bк\s*$", text[:m.start()]):
+            case = "dative"
+        return f"{ordinal(value, case)} {noun}"
+
+    text = re.sub(r"\b(\d{3,4})\s*(году|годом|года|год|г\.)(?!\w)", year, text)
+
+    # время 10:30
+    def clock(m):
+        h, mi = int(m.group(1)), int(m.group(2))
+        if h > 24 or mi > 59:
+            return m.group(0)
+        case = _case_before(text, m.start())
+        if mi == 0:
+            if case == "genitive":
+                return f"{cardinal(h, case)} {plural(h, 'часа', 'часов', 'часов')}"
+            if case == "dative":
+                return f"{cardinal(h, case)} {plural(h, 'часу', 'часам', 'часам')}"
+            return f"{cardinal(h)} {plural(h, 'час', 'часа', 'часов')}"
+        if case in ("genitive", "dative"):
+            return f"{cardinal(h, case)} {cardinal(mi, case, 'f')}"
+        return f"{cardinal(h)} {'ноль ' if mi < 10 else ''}{cardinal(mi, gender='f')}"
+
+    text = re.sub(r"\b(\d{1,2}):(\d{2})\b", clock, text)
+
+    # версии 0.3.0, v1.2
+    text = re.sub(r"\bv?(\d+(?:\.\d+){2,})\b",
+                  lambda m: " точка ".join(cardinal(int(x)) for x in m.group(1).split(".")), text)
+
+    # порядковые с окончанием: 1-й, 2-я, 3-е, 5-го, 10-м
+    endings = {"й": ("nominative", "m"), "ый": ("nominative", "m"), "ой": ("genitive", "f"),
+               "я": ("nominative", "f"), "ая": ("nominative", "f"), "е": ("nominative", "n"),
+               "ое": ("nominative", "n"), "го": ("genitive", "m"), "ого": ("genitive", "m"),
+               "му": ("dative", "m"), "ому": ("dative", "m"), "м": ("prepositional", "m"),
+               "ом": ("prepositional", "m"), "ю": ("accusative", "f"), "ую": ("accusative", "f"),
+               "х": ("prepositional", "m"), "ых": ("prepositional", "m"), "ые": ("nominative", "m")}
+
+    def ordinal_suffix(m):
+        case, gender = endings[m.group(2)]
+        if m.group(2) in ("е", "ые") and re.match(r"\s*год", text[m.end():]):
+            return re.sub(r"(ый|ий|ой)$", "ые", ordinal(int(m.group(1))))
+        if m.group(2) in ("х", "ых"):
+            word = ordinal(int(m.group(1)), "nominative", "m")
+            return re.sub(r"(ый|ий|ой)$", "ых", word)
+        return ordinal(int(m.group(1)), case, gender)
+
+    text = re.sub(r"\b(\d+)\s*-\s*(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
+
+    # 15-секундный, 3-дневный: число в родительном, слитно
+    def compound(m):
+        value = int(m.group(1))
+        head = {1: "одно", 100: "сто", 90: "девяносто", 40: "сорока"}.get(value) or \
+            cardinal(value, "genitive").replace(" ", "")
+        return head + m.group(2)
+
+    text = re.sub(r"\b(\d+)-([а-яё]{4,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю))\b", compound, text)
+
+    # диапазоны 2-5 минут: "от двух до пяти минут"
+    def num_range(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        nxt = text[m.end():].lstrip()
+        gender = "f" if FEMININE.match(nxt) else "m"
+        case = _case_before(text, m.start())
+        if case != "nominative":
+            return f"{cardinal(a, case, gender)} - {cardinal(b, case, gender)}"
+        if re.match(r"[а-яё]", nxt) or re.search(r"\b(в|на|по)\s*$", text[:m.start()]):
+            return f"{cardinal(a, gender=gender)} - {cardinal(b, gender=gender)}"
+        return f"от {cardinal(a, 'genitive', gender)} до {cardinal(b, 'genitive', gender)}"
+
+    text = re.sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
+
+    # числа с единицами: 15%, 1500 руб., 2,5 млн руб., -5°C
+    def with_unit(m):
+        sign, raw, unit = m.group(1), m.group(2).replace(" ", "").replace(",", "."), m.group(3)
+        key = unit.lower().rstrip(".")
+        gender, one, few, many, frac = UNITS[key]
+        case = _case_before(text, m.start())
+        value = float(raw) if "." in raw else int(raw)
+        prefix = "минус " if sign else ""
+        dot = _sentence_end(text, m.end(), m.group(0))
+        if isinstance(value, float):
+            return f"{prefix}{fraction(value, gender)} {frac}{dot}"
+        if case != "nominative":
+            return f"{prefix}{cardinal(value, case, gender)} {many if case == 'genitive' else few}{dot}"
+        return f"{prefix}{cardinal(value, gender=gender)} {plural(value, one, few, many)}{dot}"
+
+    text = re.sub(rf"(?<![\w.])(-)?(\d+(?:[  ]\d{{3}})*(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
+                  with_unit, text, flags=re.I)
+
+    # "с" - секунды только в конце фразы: "0.25 с", но не "40 с Кириллом"
+    def seconds(m):
+        raw = m.group(1).replace(",", ".")
+        if "." in raw:
+            return f"{fraction(float(raw), 'f')} секунды"
+        value = int(raw)
+        return f"{cardinal(value, gender='f')} {plural(value, 'секунда', 'секунды', 'секунд')}"
+
+    text = re.sub(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*с(?=\s*[.,;:!?)]|\s*$)", seconds, text)
+    # рубли/миллионы после уже прочитанного числа: "два миллиона руб."
+    text = re.sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
+                  lambda m: f"{m.group(1)} рублей{_sentence_end(m.string, m.end(), m.group(0))}", text)
+
+    # 50/50, 24/7
+    text = re.sub(r"\b(\d+)/(\d+)\b", r"\1 на \2", text)
+    text = re.sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
+    # минус перед числом
+    text = re.sub(r"(?<![\w\d])[-−](\d)", r"минус \1", text)
+
+    # остальные числа: согласование с предлогом и родом следующего слова
+    def number(m):
+        raw = m.group(0).replace(" ", "").replace(" ", "").replace(",", ".")
+        try:
+            value = float(raw) if "." in raw else int(raw)
+        except ValueError:
+            return m.group(0)
+        if isinstance(value, float):
+            return fraction(value, "f" if FEMININE.match(text[m.end():].lstrip()) else "m")
+        case = _case_before(text, m.start())
+        nxt = text[m.end():].lstrip()
+        gender = "f" if FEMININE.match(nxt) else ("n" if re.match(r"(дн|мест|окн|сообщени|задани|событи|раз[^в])", nxt) and value % 10 == 1 else "m")
+        return cardinal(value, case, gender)
+
+    text = re.sub(r"(?<![\w.])\d+(?:[  ]\d{3})+(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
+    return text
+
+
+# --- аббревиатуры и латиница -----------------------------------------------
+
+RU_LETTERS = {
+    "А": "а", "Б": "бэ", "В": "вэ", "Г": "гэ", "Д": "дэ", "Е": "е", "Ё": "ё", "Ж": "жэ", "З": "зэ",
+    "И": "и", "Й": "й", "К": "кэ", "Л": "эл", "М": "эм", "Н": "эн", "О": "о", "П": "пэ", "Р": "эр",
+    "С": "эс", "Т": "тэ", "У": "у", "Ф": "эф", "Х": "ха", "Ц": "цэ", "Ч": "чэ", "Ш": "ша", "Щ": "ща",
+    "Ъ": "", "Ы": "ы", "Ь": "", "Э": "э", "Ю": "ю", "Я": "я",
+}
+EN_LETTERS = {
+    "A": "эй", "B": "би", "C": "си", "D": "ди", "E": "и", "F": "эф", "G": "джи", "H": "эйч", "I": "ай",
+    "J": "джей", "K": "кей", "L": "эл", "M": "эм", "N": "эн", "O": "оу", "P": "пи", "Q": "кью", "R": "ар",
+    "S": "эс", "T": "ти", "U": "ю", "V": "ви", "W": "дабл ю", "X": "икс", "Y": "уай", "Z": "зед",
+}
+RU_VOWELS = set("АЕЁИОУЫЭЮЯ")
+
+# Частые английские слова и названия в рабочей речи - как их говорят по-русски.
+ENGLISH = {
+    "kafka": "кафка", "kubernetes": "кубернетис", "k8s": "кубернетис", "docker": "докер",
+    "gitlab": "гитлаб", "github": "гитхаб", "git": "гит", "jira": "джира", "confluence": "конфлюенс",
+    "postgresql": "постгрес", "postgres": "постгрес", "mysql": "май эс кью эль", "oracle": "оракл",
+    "redis": "редис", "mongodb": "монго ди би", "mongo": "монго", "elasticsearch": "эластик",
+    "elastic": "эластик", "kibana": "кибана", "grafana": "графана", "prometheus": "прометеус",
+    "loki": "локи", "argo": "арго", "helm": "хелм", "nginx": "энджинкс", "linux": "линукс",
+    "windows": "виндоус", "macos": "мак о эс", "android": "андроид", "ios": "ай о эс",
+    "java": "джава", "kotlin": "котлин", "python": "пайтон", "javascript": "джаваскрипт",
+    "typescript": "тайпскрипт", "go": "гоу", "golang": "голанг", "rust": "раст", "scala": "скала",
+    "spring": "спринг", "boot": "бут", "react": "реакт", "angular": "ангуляр", "vue": "вью",
+    "node": "нода", "nodejs": "нода", "gradle": "грэдл", "maven": "мейвен", "npm": "эн пи эм",
+    "json": "джейсон", "yaml": "ямл", "xml": "икс эм эль", "html": "эйч ти эм эль", "css": "си эс эс",
+    "sql": "эс кью эль", "rest": "рест", "graphql": "граф кью эль", "grpc": "джи ар пи си",
+    "http": "эйч ти ти пи", "https": "эйч ти ти пи эс", "url": "ю ар эл", "dns": "ди эн эс",
+    "vpn": "ви пи эн", "ssh": "эс эс эйч", "ssl": "эс эс эль", "tls": "ти эл эс",
+    "ok": "окей", "okay": "окей", "hi": "хай", "hello": "хеллоу", "bye": "бай", "yes": "йес",
+    "no": "ноу", "deadline": "дедлайн", "deploy": "деплой", "release": "релиз", "merge": "мёрдж",
+    "request": "реквест", "pull": "пулл", "push": "пуш", "commit": "коммит", "branch": "бранч",
+    "master": "мастер", "main": "мейн", "develop": "девелоп", "dev": "дев", "prod": "прод",
+    "stage": "стейдж", "staging": "стейджинг", "test": "тест", "tests": "тесты", "review": "ревью",
+    "feature": "фича", "bug": "баг", "fix": "фикс", "hotfix": "хотфикс", "backlog": "бэклог",
+    "sprint": "спринт", "daily": "дейли", "standup": "стендап", "scrum": "скрам", "kanban": "канбан",
+    "team": "тим", "lead": "лид", "teamlead": "тимлид", "frontend": "фронтенд", "backend": "бэкенд",
+    "devops": "девопс", "qa": "кью эй", "ui": "ю ай", "ux": "ю икс", "api": "эй пи ай",
+    "sdk": "эс ди кей", "cli": "си эл ай", "ci": "си ай", "cd": "си ди", "pipeline": "пайплайн",
+    "job": "джоба", "runner": "раннер", "cache": "кэш", "server": "сервер", "client": "клиент",
+    "cloud": "клауд", "service": "сервис", "microservice": "микросервис", "database": "дата бейс",
+    "framework": "фреймворк", "library": "лайбрари", "plugin": "плагин", "token": "токен",
+    "login": "логин", "password": "пароль", "email": "имейл", "mail": "мейл", "chat": "чат",
+    "bot": "бот", "telegram": "телеграм", "slack": "слак", "zoom": "зум", "teams": "тимс",
+    "meet": "мит", "google": "гугл", "yandex": "яндекс", "microsoft": "майкрософт", "apple": "эппл",
+    "openai": "оупен эй ай", "chatgpt": "чат джи пи ти", "gpt": "джи пи ти", "claude": "клод",
+    "anthropic": "антропик", "llm": "эл эл эм", "ai": "эй ай", "copilot": "копайлот",
+    "agent": "агент", "agents": "агенты", "prompt": "промпт", "skill": "скилл",
+    "user": "юзер", "users": "юзеры", "by": "бай", "get": "гет", "set": "сет", "null": "налл",
+    "true": "тру", "false": "фолс", "none": "нан", "list": "лист", "map": "мап", "string": "стринг",
+    "int": "инт", "value": "вэлью", "key": "ки", "name": "нейм", "data": "дата", "file": "файл",
+    "type": "тайп", "class": "класс", "method": "метод", "error": "эррор", "exception": "эксепшн",
+    "timeout": "таймаут", "config": "конфиг", "settings": "сеттингс", "install": "инсталл",
+    "tool": "тул", "run": "ран", "start": "старт", "stop": "стоп", "status": "статус", "check": "чек",
+    "health": "хелс", "ready": "рэди", "done": "дан", "new": "нью", "info": "инфо", "home": "хоум",
+    "page": "пейдж", "view": "вью", "app": "апп", "web": "веб", "site": "сайт", "link": "линк",
+    "open": "оупен", "save": "сейв", "load": "лоуд", "send": "сенд", "read": "рид", "write": "райт",
+    "mode": "мод", "env": "энв", "version": "вёршн", "wifi": "вайфай", "wi": "вай", "fi": "фай",
+    "e": "и", "arm": "арм", "macos": "мак о эс", "say": "сэй", "chat": "чат", "live": "лайв",
+    "record": "рекорд", "transcribe": "транскрайб", "speakers": "спикеры", "voices": "войсы",
+    "cluster": "кластер", "public": "паблик", "publish": "паблиш",
+    "button": "баттон", "number": "намбер", "summary": "саммари", "but": "бат", "cut": "кат",
+    "hub": "хаб", "bus": "бас", "trust": "траст", "just": "джаст", "lunch": "ланч", "puzzle": "пазл",
+    "medium": "медиум", "large": "лардж", "small": "смол", "tiny": "тайни", "base": "бейс",
+    "ru": "ру", "com": "ком", "org": "орг", "net": "нет", "io": "ай о", "dev": "дев",
+    "code": "код", "case": "кейс", "build": "билд", "message": "месседж", "office": "офис",
+    "already": "олреди", "happy": "хэппи", "path": "пас", "flow": "флоу", "workflow": "воркфлоу",
+    "details": "дитейлс", "search": "сёрч", "smoke": "смоук", "title": "тайтл", "fail": "фейл",
+    "failed": "фейлд", "success": "саксесс", "customer": "кастомер", "notes": "ноутс",
+    "bormo": "бормо", "bormotograf": "бормотограф", "piper": "пайпер", "silero": "силеро", "gigaam": "гигаам",
+    "whisper": "виспер", "sherpa": "шерпа", "onnx": "оникс", "uv": "ю ви", "pip": "пип",
+    "readme": "ридми", "todo": "туду", "wiki": "вики", "online": "онлайн", "offline": "офлайн",
+    "update": "апдейт", "upgrade": "апгрейд", "download": "даунлоад", "upload": "аплоад",
+    "debug": "дебаг", "log": "лог", "logs": "логи", "trace": "трейс", "monitoring": "мониторинг",
+    "dashboard": "дашборд", "alert": "алерт", "incident": "инцидент", "support": "саппорт",
+    "manager": "менеджер", "product": "продакт", "project": "проект", "owner": "оунер",
+    "s3": "эс три", "aws": "эй дабл ю эс", "gcp": "джи си пи", "azure": "ажур", "id": "ай ди",
+    "pdf": "пэ дэ эф", "excel": "эксель", "word": "ворд", "powerpoint": "пауэрпоинт",
+    "mvp": "эм ви пи", "cr": "си ар", "etrn": "ЭТрН", "py": "пай", "md": "эм ди", "txt": "тэ икс тэ",
+    "adoc": "эй док", "sh": "эс эйч", "js": "джей эс", "ts": "ти эс",
+}
+
+# Правила чтения английских слов, которых нет в словаре: сначала сочетания букв.
+EN_RULES = [
+    ("tion", "шн"), ("sion", "жн"), ("ough", "оу"), ("igh", "ай"), ("sch", "ск"), ("tch", "ч"),
+    ("yu", "ю"), ("ui", "и"), ("oa", "оу"),
+    ("dge", "дж"), ("sh", "ш"), ("ch", "ч"), ("th", "т"), ("ph", "ф"), ("wh", "в"), ("ck", "к"),
+    ("qu", "кв"), ("ee", "и"), ("ea", "и"), ("oo", "у"), ("ou", "ау"), ("ow", "оу"), ("ai", "ей"),
+    ("ay", "ей"), ("ey", "ей"), ("oi", "ой"), ("oy", "ой"), ("au", "о"), ("aw", "о"), ("er", "ер"),
+    ("ng", "нг"), ("ce", "се"), ("ci", "си"), ("cy", "си"), ("ge", "дже"), ("gi", "джи"),
+    ("a", "а"), ("b", "б"), ("c", "к"), ("d", "д"), ("e", "е"), ("f", "ф"), ("g", "г"), ("h", "х"),
+    ("i", "и"), ("j", "дж"), ("k", "к"), ("l", "л"), ("m", "м"), ("n", "н"), ("o", "о"), ("p", "п"),
+    ("q", "к"), ("r", "р"), ("s", "с"), ("t", "т"), ("u", "у"), ("v", "в"), ("w", "в"), ("x", "кс"),
+    ("y", "и"), ("z", "з"),
+]
+
+
+def _spell(word, letters, sep=""):
+    return sep.join(letters.get(ch, ch) for ch in word.upper())
+
+
+def _pronounceable_ru(word):
+    """Аббревиатура, которую говорят словом (ГОСТ, ВУЗ, ОМОН), а не по буквам (ЖКУ, СФО)."""
+    if len(word) < 3:
+        return False
+    upper = word.upper()
+    first_vowel = next((i for i, ch in enumerate(upper) if ch in RU_VOWELS), None)
+    if first_vowel is None or first_vowel > 1:
+        return False
+    clusters = re.findall(r"[^АЕЁИОУЫЭЮЯ]+", upper)
+    return all(len(c) <= 2 for c in clusters) and sum(ch in RU_VOWELS for ch in upper) * 4 >= len(upper)
+
+
+CONSONANTS = "bcdfghjklmnpqrstvwxz"
+
+
+def _transliterate(word):
+    """Английское слово русскими буквами по упрощённым правилам чтения."""
+    w = word.lower()
+    vowels = len(re.findall(r"[aeiouy]+", re.sub(r"e$", "", w)))  # слоги, без немого e
+    # окончания: -ed (failed, skipped, tested), -age (message), -ice (office)
+    tail = ""
+    m = re.match(rf"^(.*[{CONSONANTS}aeiouy])ed$", w)
+    if m and len(w) > 4:
+        stem = m.group(1)
+        tail = "ед" if stem[-1] in "td" else ("т" if stem[-1] in "pkcfsx" or stem.endswith(("ch", "sh")) else "д")
+        # немое e основы (replace-d, use-d) - только после одной гласной и одной согласной
+        w = stem + ("e" if re.search(rf"(^|[{CONSONANTS}])[aeiou][{CONSONANTS}]$", stem) else "")
+    if vowels > 1 and w.endswith("age"):
+        w, tail = w[:-3], "идж" + tail
+    elif vowels > 1 and w.endswith("ice"):
+        w, tail = w[:-3], "ис" + tail
+    # немое e удлиняет гласную перед одной согласной: case, time, note, cute
+    m = re.search(rf"([aeiou])([{CONSONANTS}])e(s?)$", w)
+    if m and len(w) > 3:
+        long = {"a": "ay", "e": "ee", "i": "igh", "o": "ow", "u": "yu"}[m.group(1)]
+        consonant = {"c": "s", "g": "j"}.get(m.group(2), m.group(2))  # replace, page
+        w = w[:m.start()] + long + consonant + m.group(3)
+    elif w.endswith("e") and len(w) > 3:
+        w = w[:-1]
+    w = re.sub(rf"([{CONSONANTS}])\1", r"\1", w)  # двойные согласные
+    out = []
+    if w.startswith("e"):  # enter, edit: э
+        out.append("э")
+        w = w[1:]
+    i = 0
+    while i < len(w):
+        # u перед двумя согласными или согласной в конце - "а": customer, success, cut
+        if w[i] == "u" and (i == 0 or w[i - 1] not in "aeioq") and \
+                re.match(rf"[{CONSONANTS}]([{CONSONANTS}]|$)", w[i + 1:i + 3]) and not w.startswith("yu", i - 1):
+            out.append("а")
+            i += 1
+            continue
+        for src, dst in EN_RULES:
+            if w.startswith(src, i):
+                out.append(dst)
+                i += len(src)
+                break
+        else:
+            out.append(w[i])
+            i += 1
+    return "".join(out) + tail
+
+
+def _latin(word):
+    low = word.lower()
+    if low in ENGLISH:
+        return ENGLISH[low]
+    # CamelCase и склеенные части: GitLabRunner -> гитлаб раннер
+    parts = re.findall(r"[A-Z]{2,}(?=[A-Z][a-z]|\b|\d)|[A-Z]?[a-z]+|[A-Z]+|\d+", word)
+    if len(parts) > 1:
+        return " ".join(_latin(p) if not p.isdigit() else p for p in parts)
+    if (word.isupper() and len(word) <= 6) or not re.search(r"[aeiouyAEIOUY]", word):
+        return _spell(word, EN_LETTERS, " ")
+    if len(word) == 1:
+        return EN_LETTERS.get(word.upper(), word)
+    return _transliterate(word)
+
+
+def _words(text):
+    # имена файлов: tts.py -> tts точка py
+    text = re.sub(r"\b(\w+)\.([A-Za-z]{1,5})\b(?!\.\w)", r"\1 точка \2", text)
+
+    def latin(m):
+        return _latin(m.group(0))
+
+    text = re.sub(r"[A-Za-z][A-Za-z0-9']*", latin, text)
+
+    def cyrillic_abbr(m):
+        word = m.group(0)
+        if _pronounceable_ru(word):
+            return word.lower()
+        return _spell(word, RU_LETTERS)
+
+    # ЖКУ, МФЦ, ЭТрН: от двух заглавных, все буквы кириллица
+    text = re.sub(r"\b(?=\w*[А-ЯЁ]\w*[А-ЯЁ])[А-ЯЁа-яё]{2,6}\b",
+                  lambda m: cyrillic_abbr(m) if sum(ch.isupper() for ch in m.group(0)) >= 2 and
+                  not m.group(0)[1:].islower() else m.group(0), text)
+    return text
+
+
+ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def _roman(s):
+    total, prev = 0, 0
+    for ch in reversed(s):
+        v = ROMAN[ch]
+        total += -v if v < prev else v
+        prev = max(prev, v)
+    return total
+
+
+def _romans(text):
+    # XIX век, в XX веке
+    def century(m):
+        case = {"век": "nominative", "века": "genitive", "веке": "prepositional", "веком": "instrumental",
+                "веку": "dative"}[m.group(2)]
+        return f"{ordinal(_roman(m.group(1)), case)} {m.group(2)}"
+
+    text = re.sub(r"\b([IVXLC]{1,6})\s+(века|веке|веком|веку|век)\b", century, text)
+    # Пётр I, Николай II
+    text = re.sub(r"\b([А-ЯЁ][а-яё]+)\s+([IVX]{1,4})\b",
+                  lambda m: f"{m.group(1)} {ordinal(_roman(m.group(2)))}", text)
+    return text
+
+
+SYMBOLS = [
+    (r"\s*(?:->|→|=>|⇒)\s*", ", "), (r"\s*(?:<-|←)\s*", ", "), (r"\s&\s", " и "),
+    (r"(?<=\s)\+(?=\s)", "плюс"), (r"(?<=\s)=(?=\s)", "равно"), (r"[~≈]\s*(?=\d)", "примерно "),
+    (r"(?<=\s)×(?=\s)", "на"), (r"\s*\|\s*", ", "), (r"[«»\"“”„]", ""), (r"[()\[\]{}]", ", "),
+    (r"[_*#^<>]", " "), (r"\b(\w)/(\w)\b", r"\1 \2"), (r"(?<=\w)/(?=\w)", " или "), (r"\s+", " "), (r"\s+([,.!?;:])", r"\1"),
+    (r",(\s*,)+", ","), (r"[,;:]+\s*([,;:.!?])", r"\1"), (r"::+", ":"), (r"^[\s,]+", ""),
+]
+
+
+def speakable(text):
+    """Текст, который синтезатор прочитает правильно."""
+    text = _strip_markup(text)
+    for pattern, words in ABBREVIATIONS:
+        # предложение кончается только на "и т.д." и подобных, не на "см." или "т.е."
+        if words.startswith(("и ", "так далее")):
+            text = re.sub(pattern, lambda m, w=words: w + _sentence_end(m.string, m.end(), m.group(0)), text, flags=re.I)
+        else:
+            text = re.sub(pattern, words, text, flags=re.I)
+    text = _romans(text)
+    # A/B: буквы через косую черту читаются подряд
+    text = re.sub(r"\b([A-Za-z])/([A-Za-z])\b", r"\1 \2", text)
+    text = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z]{2})", " ", text)
+    # Т2: одна заглавная кириллическая буква и число - буква по названию
+    text = re.sub(r"\b([А-ЯЁ])(\d+)\b", lambda m: f"{RU_LETTERS[m.group(1)]} {m.group(2)}", text)
+    # ETRN-2263, CR39, Q3: буквы отдельно от цифр; 2FA, 3D
+    text = re.sub(r"\b([23])[DdДд]\b", lambda m: cardinal(int(m.group(1))) + " дэ", text)
+    text = re.sub(r"\b([A-Za-z]+|[А-Яа-яЁё]{2,})-?(\d+)(?=\b|_)", r"\1 \2", text)
+    text = re.sub(r"\b(\d+)([A-Za-z]{1,4})\b", r"\1 \2", text)
+    text = _numbers(text)
+    text = _words(text)
+    for pattern, words in SYMBOLS:
+        text = re.sub(pattern, words, text)
+    return text.strip()

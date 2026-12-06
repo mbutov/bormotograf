@@ -2,26 +2,56 @@
 
 > Распознавание и синтез русской речи на своём компьютере (Linux, macOS,
 > Windows), без облака и GPU. Командная утилита `bormo` для агентов и людей:
-> голосовой разговор с агентом, расшифровка звонков в реальном времени,
+> голосовой разговор с агентом, расшифровка и запись звонков,
 > распознавание аудио- и видеофайлов, озвучка текста.
 
-Установка: `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh` (Windows:
-`irm https://mbutov.github.io/bormotograf/install.ps1 | iex`) или `uv tool install
---python 3.13 bormotograf` (PyPI), затем `bormo setup`
-(модели около 320 МБ в `~/.cache/bormotograf`). Проверка: `bormo --version`,
-`bormo devices`. Обновить - `bormo update`. Раз в сутки при запуске bormo
-проверяет новую версию на PyPI и пишет в stderr строки `# доступна bormotograf
-...` и `# обновить: bormo update`; `BORMO_NO_UPDATE_CHECK=1` - не проверять.
+Установка: `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh`, в
+Windows - `irm https://mbutov.github.io/bormotograf/install.ps1 | iex`.
+Установщик ставит uv, последнюю версию bormotograf с PyPI и модели.
+Определённая версия - `BORMO_VERSION=0.1.0` перед `sh`. Без установщика -
+`uv tool install --python 3.13 bormotograf` (`--python 3.13` - для новейшего
+Python нет готовых пакетов sherpa-onnx), затем `bormo setup`. Обновить -
+`bormo update`.
+Модели около 320 МБ на диске в `~/.cache/bormotograf` (Windows -
+`%LOCALAPPDATA%\bormotograf`, свой каталог - `BORMO_MODELS`), все модели с
+размерами: https://mbutov.github.io/bormotograf/#models. Проверка:
+`bormo --version`, `bormo devices`. Раз в сутки при запуске bormo
+проверяет новую версию и пишет в stderr строки `# доступна bormotograf ...`
+и `# обновить: bormo update`; `BORMO_NO_UPDATE_CHECK=1` - не проверять.
 
 Команды:
 
 - `bormo chat` - слушает микрофон и печатает фразы пользователя построчно
   (`[ЧЧ:ММ:СС] текст`); запускать в фоне и читать вывод, строка = фраза.
 - `bormo say "текст"` - озвучить; запускать в фоне. Ответы играют строго по
-  очереди. `-o файл.wav` - в файл, `--voice dmitri|denis|irina`.
+  очереди. Числа, даты, сокращения, аббревиатуры и английские слова
+  bormo сам переводит в произносимый вид, markdown и ссылки не читает:
+  писать обычный текст, не подстраиваясь под синтез. `-o файл.wav` - в файл,
+  `--voice dmitri|denis|irina`.
 - `bormo live -o файл` - расшифровка звонка: `[ЧЧ:ММ:СС я|собеседник] текст`.
+- `bormo record` - запись звонка в файл (Linux - нужны ffmpeg и xrandr,
+  Windows - ffmpeg, `winget install Gyan.FFmpeg`):
+  дорожки "микрофон", "собеседники", по желанию "вместе"; видео - только
+  звук, весь рабочий стол, каждый экран отдельной дорожкой или один экран,
+  всегда в настоящем разрешении. Файл `call-<дата>-<время>.mkv` (только
+  звук - `.mka`) в каталоге из настроек, `-o` - свой. Первый запуск задаёт
+  вопросы в терминале и может сохранить ответы
+  (`~/.config/bormo/record.json`), дальше пишет сразу; `--setup` -
+  спросить заново. Без сохранённых настроек и без терминала не запускается:
+  попросить пользователя один раз запустить `bormo record --setup` самому.
+  Остановить - `bormo record --stop` (или `q`, Ctrl+C, в Linux - сигнал
+  TERM), файл закрывается правильно.
+  В Wayland пишет только звук. Подробно:
+  https://mbutov.github.io/bormotograf/#record
 - `bormo transcribe файл...` - аудио/видео (ogg, m4a, mp3, wav, mp4, mkv) в
-  текст с отметками `[ММ:СС]`; `--plain` - без отметок.
+  текст с отметками `[ММ:СС]`; `--plain` - без отметок. `--asr ru` (у
+  `transcribe`, `live`, `chat`) - модель только для русского: меньше
+  выдуманных английских слов на созвонах, термины кириллицей.
+- `bormo transcribe -o созвон.txt call-....mkv` - запись `bormo record`
+  распознаётся по дорожкам: `[ММ:СС] я|собеседник: текст` (подписи `--me`,
+  `--them`), эхо собеседника в микрофоне отбрасывается. Собеседников
+  несколько - `--speakers` размечает по голосам только их дорожку
+  (`--num-speakers` - число собеседников без владельца).
 - `bormo transcribe --speakers файл` - разметка по говорящим:
   `[ММ:СС] Кто: текст` в `<файл>.txt`; знакомые подписаны по голосу, прочие -
   `Говорящий N`. Нужен `bormo setup --speakers`. Слились два человека -
@@ -34,6 +64,15 @@
   `--ssh user@host` у `chat` и `say` - микрофон и динамики другой
   Linux-машины.
 
+Звонок с записью и агентом: `bormo record` и `bormo live` запускаются
+одновременно, не мешают друг другу. Агент слушает `live` и пишет подсказки в
+файл, после звонка останавливает запись `bormo record --stop`, `live` -
+сигналом TERM (в Windows - завершает процесс) и делает чистовую
+расшифровку по записи (`bormo transcribe`, при нескольких собеседниках -
+`--speakers`). Голос агента (`bormo say`) слышит только пользователь, в
+звонок он не попадает. Подробно:
+https://mbutov.github.io/bormotograf/#record-agent
+
 Правила для агента:
 
 - Голосом отвечать коротко (2-5 предложений, без кода, таблиц и путей), тот же
@@ -42,10 +81,13 @@
   закончена, ждать продолжения.
 - Строка, повторяющая собственный ответ агента, - эхо из динамиков, не
   отвечать.
-- Перед `bormo live` напомнить пользователю предупредить собеседников о
-  расшифровке; после звонка спросить, удалить ли её.
+- Перед `bormo live` и `bormo record` напомнить пользователю
+  предупредить собеседников о расшифровке или записи; после звонка
+  спросить, удалить ли расшифровку.
 - Подсказки во время звонка писать в отдельный файл, который пользователь
   держит открытым, а не в терминал.
+- Увидев `# доступна bormotograf ...`, один раз сказать пользователю о новой
+  версии и предложить `bormo update`; без его согласия не обновлять.
 - Не открывать устройства, которые пользователь просил не трогать: указывать
   `--mic` явно.
 - Имена говорящих предлагать по содержанию (обращения по имени - отвечает
@@ -59,16 +101,23 @@
 
 - [Документация](https://mbutov.github.io/bormotograf/): установка, команды, устройства по ОС
   (macOS - BlackHole для записи звонка), модели, лицензии голосов.
+- [Журнал изменений](https://mbutov.github.io/bormotograf/changes/): что
+  нового в каждой версии; установленная - `bormo --version`.
+- [Запись звонка](https://mbutov.github.io/bormotograf/#record): `bormo record`,
+  расшифровка записи по дорожкам, запись вместе с агентом.
 - [Подключение к агентам](https://mbutov.github.io/bormotograf/#agents): скилл
   для Claude Code, OpenCode, Codex и строка для `AGENTS.md`.
-- [Скилл для агентов](https://mbutov.github.io/bormotograf/bormo-skill.zip): готовый сценарий
-  голосового разговора и расшифровки звонка.
+- Скилл для агентов: плагин Claude Code
+  (`/plugin install bormo --marketplace mbutov/bormotograf`) или
+  `npx skills add mbutov/bormotograf` - готовый сценарий голосового
+  разговора и расшифровки звонка.
 
 ## Исходный код
 
 - [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py): команды и параметры.
 - [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py): `chat` и `say`, очередь ответов, отсев эха.
 - [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py): расшифровка звонка.
+- [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py): запись звонка через ffmpeg, вопросы и настройки.
 - [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py): распознавание файлов.
 - [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py): разметка по говорящим, справочник
   голосов.
@@ -76,6 +125,7 @@
   фразы.
 - [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/tts.py): синтез Piper и Silero.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py): устройства, запись, воспроизведение.
+- [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py): проверка новой версии и `bormo update`.
 - [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py): где лежат модели и откуда качаются.
 
 ## Optional

@@ -14,14 +14,19 @@ from pathlib import Path
 
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 
-# Распознавание: GigaAM v4 (MIT), русский и английский, с пунктуацией.
-GIGAAM = "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28"
+# Распознавание: GigaAM (MIT), с пунктуацией. По умолчанию v4 - русский и
+# английский, термины латиницей. v3 - только русский: на записях созвонов не
+# выдумывает английских фраз и в слепых сравнениях чуть лучше, но термины пишет
+# кириллицей. Выбор - --asr или BORMO_ASR.
+ASR = {
+    "ru-en": "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28",
+    "ru": "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+}
+DEFAULT_ASR = "ru-en"
 # Детектор речи Silero VAD (MIT): отсев шума и нарезка длинных записей.
 VAD = "silero_vad.onnx"
 
-# Разметка по говорящим: сегментация pyannote 3.0 (MIT) и отпечатки голоса
-# CAM++ из 3D-Speaker (Apache 2.0).
-SEGMENTATION = "sherpa-onnx-pyannote-segmentation-3-0"
+# Разметка по говорящим: отпечатки голоса CAM++ из 3D-Speaker (Apache 2.0).
 EMBEDDING = "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
 
 # Голоса Piper для синтеза. Лицензия - по данным, на которых обучен голос.
@@ -72,8 +77,11 @@ def _archive(release, name):
     return path
 
 
-def gigaam():
-    return _archive("asr-models", GIGAAM)
+def gigaam(name=None):
+    name = name or os.environ.get("BORMO_ASR") or DEFAULT_ASR
+    if name not in ASR:
+        raise SystemExit(f"нет модели распознавания {name}, есть: {', '.join(ASR)}")
+    return _archive("asr-models", ASR[name])
 
 
 def vad():
@@ -89,10 +97,6 @@ def voice(name):
     if name not in VOICES:
         raise SystemExit(f"нет голоса {name}, есть: {', '.join(VOICES)}")
     return _archive("tts-models", VOICES[name][0])
-
-
-def segmentation():
-    return _archive("speaker-segmentation-models", SEGMENTATION) / "model.onnx"
 
 
 def embedding():

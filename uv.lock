@@ -107,12 +107,13 @@ wheels = [
 
 [[package]]
 name = "bormotograf"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "av", version = "17.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "av", version = "19.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "num2words" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -123,7 +124,6 @@ dependencies = [
 
 [package.optional-dependencies]
 silero = [
-    { name = "num2words" },
     { name = "torch", version = "2.14.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
@@ -131,7 +131,7 @@ silero = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=12" },
-    { name = "num2words", marker = "extra == 'silero'" },
+    { name = "num2words", specifier = ">=0.5.14" },
     { name = "numpy" },
     { name = "sherpa-onnx", specifier = ">=1.13.8,<2" },
     { name = "sherpa-onnx-core", specifier = ">=1.13.8,<2" },

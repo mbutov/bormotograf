@@ -11,6 +11,7 @@ import re
 import numpy as np
 
 from . import models
+from .speech import speakable
 from .stt import threads
 
 SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
@@ -51,6 +52,7 @@ class Piper:
         self.rate = self._tts.sample_rate
 
     def __call__(self, text):
+        text = speakable(text)
         parts = [np.array(self._tts.generate(p, sid=0, speed=self.speed).samples, dtype=np.float32) for p in chunks(text)]
         return _join(parts, self.rate)
 
@@ -83,23 +85,6 @@ def _join(parts, rate):
     lead = np.zeros(int(rate * 0.15), dtype=np.float32)
     pause = np.zeros(int(rate * 0.25), dtype=np.float32)
     return np.concatenate([lead] + [x for p in parts for x in (p, pause)])
-
-
-def speakable(text):
-    """Числа словами: Silero сам цифры не читает (Piper читает через espeak)."""
-    try:
-        from num2words import num2words
-    except ImportError:
-        return text
-
-    def number(m):
-        value = m.group(0).replace(",", ".")
-        try:
-            return num2words(float(value) if "." in value else int(value), lang="ru")
-        except (ValueError, OverflowError):
-            return value
-
-    return re.sub(r"\d+(?:[.,]\d+)?", number, text)
 
 
 def engine(name="piper", voice=None, speed=1.0):
