@@ -72,11 +72,11 @@ Python нет готовых пакетов sherpa-onnx), затем `bormo setu
 
 Звонок с записью и агентом: `bormo record` и `bormo live` запускаются
 одновременно, не мешают друг другу. Агент слушает `live` и пишет подсказки в
-консоли (по просьбе - ещё и в файл или голосом через `bormo say`), после звонка останавливает запись `bormo record --stop`, `live` -
-сигналом TERM (в Windows - завершает процесс) и делает чистовую
-расшифровку по записи (`bormo transcribe`, при нескольких собеседниках -
-`--speakers`). Голос агента (`bormo say`) слышит только пользователь, в
-звонок он не попадает. Подробно:
+консоли (по просьбе - ещё и в файл или голосом через `bormo say`), после звонка
+останавливает запись `bormo record --stop`, `live` - сигналом TERM (в Windows -
+завершает процесс) и делает чистовую расшифровку по записи (`bormo transcribe`,
+при нескольких собеседниках - `--speakers`). Голос агента (`bormo say`) слышит
+только пользователь, в звонок он не попадает. Подробно:
 https://mbutov.github.io/bormotograf/#record-agent
 
 Правила для агента:
@@ -108,8 +108,9 @@ https://mbutov.github.io/bormotograf/#record-agent
 
 ## Документация
 
-- [Документация](https://mbutov.github.io/bormotograf/): установка, команды, устройства по ОС
-  (macOS - BlackHole для записи звонка), модели, лицензии голосов.
+- [Документация](https://mbutov.github.io/bormotograf/):
+  установка, команды, устройства по ОС (macOS - BlackHole для записи звонка),
+  модели, лицензии голосов.
 - [Журнал изменений](https://mbutov.github.io/bormotograf/changes/): что
   нового в каждой версии; установленная - `bormo --version`.
 - [Источники](https://mbutov.github.io/bormotograf/sources/): модели,
@@ -125,25 +126,35 @@ https://mbutov.github.io/bormotograf/#record-agent
 
 ## Исходный код
 
-- [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py): команды и параметры.
-- [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py): `chat` и `say`, очередь ответов, отсев эха.
-- [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py): фоновый процесс `bormo serve`: озвучка и распознавание.
-- [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py): расшифровка звонка.
-- [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py): запись звонка через ffmpeg, вопросы и настройки.
-- [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py): распознавание файлов.
-- [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py): разметка по говорящим, справочник
-  голосов.
-- [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stt.py): распознавание GigaAM, отсев шума, нарезка на
-  фразы.
-- [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/tts.py): синтез Piper и Silero.
-- [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py): устройства, запись, воспроизведение.
-- [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py): проверка новой версии и `bormo update`.
-- [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py): где лежат модели и откуда качаются.
+- [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py):
+  команды и параметры.
+- [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py):
+  `chat` и `say`, очередь ответов, отсев эха.
+- [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py):
+  фоновый процесс `bormo serve`: озвучка и распознавание.
+- [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py):
+  расшифровка звонка.
+- [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py):
+  запись звонка через ffmpeg, вопросы и настройки.
+- [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py):
+  распознавание файлов.
+- [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py):
+  разметка по говорящим, справочник голосов.
+- [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stt.py):
+  распознавание GigaAM, отсев шума, нарезка на фразы.
+- [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/tts.py):
+  синтез Piper и Silero.
+- [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py):
+  устройства, запись, воспроизведение.
+- [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py):
+  проверка новой версии и `bormo update`.
+- [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py):
+  где лежат модели и откуда качаются.
 
 ## Optional
 
-- Silero TTS (голоса xenia, baya, kseniya, aidar, eugene): torch и модель
-  ставит первый `bormo say --engine silero` (около 1 ГБ на диске); лицензия моделей CC BY-NC-SA 4.0 - только некоммерческое
-  использование.
+- Silero TTS (голоса xenia, baya, kseniya, aidar, eugene): torch и модель ставит
+  первый `bormo say --engine silero` (около 1 ГБ на диске); лицензия моделей CC
+  BY-NC-SA 4.0 - только некоммерческое использование.
 - Голос `ruslan` - только некоммерческое использование; у `irina` лицензия
   данных неизвестна.
