@@ -1,4 +1,9 @@
-# Бормотограф: русская речь для агентов и людей
+---
+title: "Русская речь для агентов и людей"
+description: "Бормотограф (bormo) - распознавание и синтез русской речи на своём компьютере, без облака и GPU: голосовой разговор с агентом (Claude Code, Codex, OpenCode), расшифровка и запись звонков с разметкой по говорящим, озвучка текста."
+---
+
+# ![бормотограф](assets/wordmark-light.svg#only-light){ height="64" } ![бормотограф](assets/wordmark-dark.svg#only-dark){ height="64" }
 
 Распознавание и синтез русской речи на своём компьютере, без облака и без
 GPU.
@@ -18,7 +23,9 @@ GPU.
 Агенту достаточно дать ссылку на [llms.txt](llms.txt): там всё, что ему
 нужно знать об утилите.
 
-Что изменилось в каждой версии - в [журнале изменений](changes.md).
+Что изменилось в каждой версии - в [Журнал изменений](changes.md).
+Модели, библиотеки, проверенные варианты и похожие проекты -
+[Источники](sources.md).
 
 <a id="install"></a>
 
@@ -94,15 +101,22 @@ bormo update 0.1.0    # или определённую
 ## Команды
 
 ```bash
-bormo transcribe запись.m4a встреча.mp4   # [ММ:СС] текст, по фразам
+bormo transcribe запись.m4a встреча.mp4   # [ЧЧ:ММ:СС] текст, по фразам
 bormo transcribe --speakers созвон.mp4    # кто что сказал -> созвон.txt
 bormo say "Сборка прошла, тесты зелёные"  # озвучить
 echo "текст" | bormo say --voice denis    # из stdin, другой голос
-bormo say -o ответ.wav "текст"            # в файл вместо динамиков
+bormo say -o ответ.ogg "текст"            # в файл: wav, ogg, mp3, m4a
 bormo chat                                # фразы с микрофона в stdout
 bormo live -o встреча.txt                 # расшифровка звонка
 bormo record                              # запись звонка: звук и экраны
+bormo update                              # обновить утилиту
 ```
+
+Отметки времени - всегда `ЧЧ:ММ:СС`, но значат разное:
+
+* у `transcribe` - время от начала файла (`[00:03:15]` - четвёртая минута
+  записи);
+* у `chat` и `live` - время суток, когда прозвучала фраза.
 
 Общие параметры:
 
@@ -176,9 +190,57 @@ https://mbutov.github.io/bormotograf/llms.txt
 Отвечает текстом в терминале и тем же смыслом голосом через `bormo say`.
 
 * Ответы играют строго по очереди и не накладываются.
+* Первый `say` или `chat` запускает фоновый процесс с загруженными
+  моделями: ответы начинают звучать через десятые доли секунды, а `chat`
+  слушает сразу, см. [Фоновый процесс](#say-server).
 * Пока звучит ответ, микрофон может слышать динамики.
   Такие фразы отбрасываются, с гарнитурой этой проблемы нет.
 * Голосом агент отвечает коротко, код и таблицы - только текстом.
+
+<a id="say-server"></a>
+
+### Фоновый процесс
+
+Отдельная команда каждый раз заново загружает библиотеки и модели: голос
+для `say` - около секунды, распознавание для `transcribe` и `chat` - около
+двух, а если система вытеснила их из памяти - 9-13 секунд.
+Поэтому первая такая команда запускает фоновый процесс `bormo serve`, он
+держит модели загруженными, а следующие команды передают запросы ему.
+
+```bash
+bormo serve --status   # запущен ли, сколько запросов в очереди
+bormo serve --stop     # остановить
+```
+
+Что ему передаётся:
+
+* `say` - текст; короткая фраза начинает звучать через 0,15 с вместо 0,9 с,
+  а после простоя - вместо 9 с.
+* `transcribe` - файлы до 5 минут без `--speakers`: голосовое на 5 с
+  распознаётся за 0,4 с вместо 2,2 с.
+  Длинные записи и разметку по говорящим `transcribe` делает сам: там
+  загрузка - доли процента от работы.
+* `chat` - фразы с микрофона: он начинает слушать через 0,2 с, не дожидаясь
+  загрузки модели, и не теряет первых слов.
+
+Устройство:
+
+* Модель распознавания загружается при первом запросе на распознавание:
+  процесс только с голосом занимает около 160 МБ памяти, с распознаванием -
+  около 560 МБ.
+* Озвучка и распознавание идут в разных очередях и не ждут друг друга.
+* Ответы `say` играют по очереди вызовов, следующий синтезируется, пока
+  играет предыдущий.
+  Прерванный до начала воспроизведения `say` не прозвучит.
+* Процесс сам выходит через 30 минут простоя, другое время -
+  `BORMO_SERVE_IDLE` в минутах.
+* После обновления bormo первая команда сама перезапускает процесс новой
+  версии.
+* Процесс слушает только 127.0.0.1, запросы принимает с ключом из
+  `server.json` в каталоге моделей, файл доступен только владельцу.
+  Журнал - `server.log` там же.
+* Не запустился - команды работают сами, как раньше.
+  `BORMO_NO_SERVER=1` - всегда без фонового процесса.
 
 <a id="live"></a>
 
@@ -307,7 +369,7 @@ bormo transcribe --speakers ~/Videos/call-2026-12-04-153000.mkv
 ```
 
 Дорожки "микрофон" и "собеседники" распознаются по отдельности, а фразы
-сводятся в одну расшифровку по времени: `[ММ:СС] Кто: текст`.
+сводятся в одну расшифровку по времени: `[ЧЧ:ММ:СС] Кто: текст`.
 Угадывать говорящего по голосу почти не нужно: в записи и так известно, кто
 говорил в микрофон этого компьютера.
 
@@ -320,8 +382,13 @@ bormo transcribe --speakers ~/Videos/call-2026-12-04-153000.mkv
   `--num-speakers` - число собеседников без вас.
 * Без гарнитуры микрофон слышит динамики, и слова собеседника попадают и в
   вашу дорожку.
-  Фраза с микрофона, которая в то же время (с запасом в секунду) больше чем
-  наполовину повторяет слова собеседника, считается эхом и отбрасывается.
+  Такая фраза отбрасывается как эхо, если её громкость повторяет звук
+  собеседника с задержкой до половины секунды.
+  Слова эха часто распознаются иначе, чем у собеседника, поэтому одного
+  совпадения слов мало, а на ответ "Кирилл, привет" на "Привет" оно
+  срабатывает зря.
+  На записях созвонов с подмешанным эхом осталось 0,2-1,9% эха вместо
+  6-17%, своя речь почти не теряется.
 * Дорожка "вместе" нужна только для прослушивания.
 
 Файлы без дорожек "микрофон" и "собеседники" (записи других программ,
@@ -368,7 +435,7 @@ bormo voices                              # кого bormo знает по го�
 bormo voices --forget "Иванов Иван"       # забыть человека
 ```
 
-* Строки расшифровки - `[ММ:СС] Кто: текст`.
+* Строки расшифровки - `[ЧЧ:ММ:СС] Кто: текст`.
   Незнакомые подписаны `Говорящий N`.
 * `name` подставляет имена и запоминает голоса.
   В следующих записях эти люди подписываются сами.
@@ -392,7 +459,7 @@ bormo voices --forget "Иванов Иван"       # забыть челове�
 эталоном "кто говорит", размеченным по содержанию:
 
 * 94% речи отнесено к своему говорящему (в версии 0.3 с разметкой pyannote -
-  86%), на трёх встречах с заказчиком и техкомандой - 96% (было 91%);
+  86%), на трёх других записях - 96% (было 91%);
 * подпись по справочнику, который пополняется после каждой записи, как при
   обычной работе с `bormo name`: 80% речи подписано верно, 3% ошибочно,
   остальное - "Говорящий N", в основном люди, которых справочник ещё не знает
@@ -415,9 +482,10 @@ bormo voices --forget "Иванов Иван"       # забыть челове�
 * Windows - `%LOCALAPPDATA%\bormotograf`.
 * Свой каталог задаёт переменная `BORMO_MODELS`.
 
-Источник - релизы проекта
+Модели скачиваются из релизов
 [sherpa-onnx на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases),
-Silero TTS - сайт `models.silero.ai`.
+Silero TTS - с сайта `models.silero.ai`, ссылки на каждую - в
+[Откуда модели](#models-sources).
 `bormo setup` скачивает только недостающее.
 Любая команда при первом запуске сама докачивает нужную ей модель.
 
@@ -443,7 +511,7 @@ Silero TTS - сайт `models.silero.ai`.
 * `bormo setup --speakers` - ещё 27 МБ.
 * Каждый дополнительный голос Piper - 64 МБ скачать, 79 МБ на диске, все
   четыре - 256 и 316 МБ.
-* Silero - 139 МБ, и ещё torch, около 700 МБ, ставится вместе с пакетом.
+* Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`.
 
 В том же каталоге лежат:
 
@@ -453,6 +521,43 @@ Silero TTS - сайт `models.silero.ai`.
 
 Удалить модели - удалить каталог, при следующем запуске нужные скачаются
 заново.
+
+<a id="models-sources"></a>
+
+### Откуда модели
+
+Для каждой модели - проект, где она создана, и файл, который скачивает
+`bormo`.
+Модели sherpa-onnx - те же модели, переведённые в формат ONNX.
+
+* GigaAM, распознавание - [проект
+  GigaAM](https://github.com/salute-developers/GigaAM) (Сбер):
+    * v4, русский и английский -
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2),
+    * v3, только русский -
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2).
+* Silero VAD, детектор речи - [проект
+  Silero VAD](https://github.com/snakers4/silero-vad),
+  [файл модели](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx).
+* Piper, синтез - [проект Piper](https://github.com/OHF-Voice/piper1-gpl),
+  описание и лицензия каждого голоса - на Hugging Face:
+    * `dmitri` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium),
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2),
+    * `denis` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium),
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2),
+    * `irina` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium),
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2),
+    * `ruslan` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/ruslan/medium),
+       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-ruslan-medium.tar.bz2).
+* CAM++, отпечатки голосов - [проект
+  3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba),
+  [описание
+  модели](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced),
+  [файл
+  модели](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx).
+* Silero TTS, синтез - [проект
+  Silero Models](https://github.com/snakers4/silero-models),
+  [файл модели v5.5](https://models.silero.ai/models/tts/ru/v5_5_ru.pt).
 
 <a id="recognition"></a>
 
@@ -507,20 +612,30 @@ GigaAM v4 через sherpa-onnx на процессоре: русский и а
 Перед синтезом текст приводится к тому, что голос прочитает правильно.
 Это работает для Piper и Silero одинаково:
 
-* числа, даты, время, проценты и единицы - словами, с согласованием:
-  "четвёртое декабря", "до пятого декабря", "через одну минуту", "полтора
-  часа", "пятнадцатисекундный";
+* числа, даты, время, проценты, валюты и единицы - словами, с
+  согласованием по предлогу и по существительному: "четвёртое декабря",
+  "до пятого декабря", "через одну минуту", "в течение двух часов", "с
+  пятью командами", "две ссылки", "полтора часа", "пятнадцатисекундный",
+  "двадцать долларов";
+* валюты - по коду и по знаку: рубли с указанием страны (`RUB`, `₽` -
+  российские, `BYN`, `Br` - белорусские, "руб." - просто рубли), доллары, евро,
+  фунты, юани, иены, тенге, гривны, франки, злотые, лиры, рупии, лари,
+  драмы, манаты, сумы, сомы, воны, дирхамы, биткоины;
+* номера через точку после названия или слов "версия", "релиз", "сборка",
+  "раздел" - через "точка": "Python 3.12" - "пайтон три точка двенадцать",
+  "сборка 2.0" - "сборка два точка ноль";
 * сокращения раскрываются: "и т.д." - "и так далее", "руб." - "рублей";
 * аббревиатуры - по буквам: "ЖКУ" - "жэкэу", "API" - "эй пи ай"; те, что
   говорят словом ("ГОСТ", "вуз"), - словом;
 * английские слова - русскими буквами: частые термины по словарю ("Kafka" -
   "кафка", "merge request" - "мёрдж реквест"), остальные по правилам чтения;
-* разметка markdown, эмодзи, ссылки, пути и хеши коммитов не зачитываются.
+* разметка markdown и HTML, эмодзи, ссылки, пути и хеши коммитов не
+  зачитываются.
 
 Проверить, как будет прочитан текст:
 
 ```bash
-python -c "from bormotograf.speech import speakable; print(speakable('Встреча 4 декабря в 10:30'))"
+bormo say --dry-run "Встреча 4 декабря в 10:30"
 ```
 
 Голоса и лицензии данных, на которых они обучены:
@@ -533,12 +648,16 @@ Silero звучит естественнее: женские голоса `xenia
 мужские `aidar`, `eugene`.
 Но его модели под лицензией CC BY-NC-SA 4.0, то есть только для
 некоммерческого использования.
-Нужен torch для процессора, около 700 МБ:
 
 ```bash
-uv tool install --python 3.13 --torch-backend cpu 'bormotograf[silero]'
 bormo say --engine silero --voice xenia "текст"
 ```
+
+* Первый такой вызов сам ставит torch для процессора (скачать около 200 МБ,
+  на диске около 800 МБ) и скачивает модель Silero (139 МБ).
+* `bormo update` сохраняет torch, если он уже стоит.
+* Фоновый процесс после установки torch перезапускается сам: он замечает,
+  что набор пакетов изменился.
 
 <a id="licenses"></a>
 
@@ -562,19 +681,36 @@ uv sync
 .venv/bin/bormo transcribe <файл>
 ```
 
-* `src/bormotograf/stt.py` - распознавание, нарезка потока на фразы.
-* `src/bormotograf/tts.py` - синтез Piper и Silero.
-* `src/bormotograf/speech.py` - подготовка текста к синтезу.
-* `src/bormotograf/audio.py` - устройства, запись, воспроизведение.
-* `src/bormotograf/talk.py` - `chat` и `say`, очередь ответов, отсев эха.
-* `src/bormotograf/live.py` - расшифровка звонка.
-* `src/bormotograf/transcribe.py` - распознавание файлов, запись по дорожкам.
-* `src/bormotograf/record.py` - запись звонка через ffmpeg.
-* `src/bormotograf/update.py` - проверка новой версии.
-* `src/bormotograf/speakers.py` - разметка по говорящим, справочник голосов.
-* `tests/` - тесты: `.venv/bin/python -m unittest discover -s tests`.
-* `src/bormotograf/models.py` - где лежат модели и откуда скачиваются.
-* `skills/bormo/SKILL.md` - скилл для агентов.
+* [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
+  команды и параметры.
+* [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stt.py) -
+  распознавание, нарезка потока на фразы, отсев шума.
+* [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/tts.py) -
+  синтез Piper и Silero.
+* [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speech.py) -
+  подготовка текста к синтезу.
+* [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py) -
+  устройства, запись, воспроизведение.
+* [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py) -
+  фоновый процесс `bormo serve`: озвучка и распознавание.
+* [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py) -
+  `chat` и `say`, очередь ответов, отсев эха.
+* [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py) -
+  расшифровка звонка.
+* [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py) -
+  распознавание файлов, запись по дорожкам, отсев эха.
+* [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py) -
+  запись звонка через ffmpeg.
+* [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py) -
+  разметка по говорящим, справочник голосов.
+* [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py) -
+  проверка новой версии и `bormo update`.
+* [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py) -
+  где лежат модели и откуда скачиваются.
+* [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
+  скилл для агентов.
+* [tests](https://github.com/mbutov/bormotograf/-/tree/master/tests) -
+  тесты: `.venv/bin/python -m unittest discover -s tests`.
 
 sherpa-onnx закреплён ниже версии 2.0: в 2.0 голоса Piper не синтезируют, в
 ней нет espeak.

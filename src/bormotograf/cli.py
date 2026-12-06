@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | devices | say | chat | live | record | transcribe | speakers | name | voices."""
+"""Командная строка: bormo setup | update | devices | say | serve | chat | live | record | transcribe | speakers | name | voices."""
 
 import argparse
 import os
@@ -31,7 +31,7 @@ def main():
     p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
     p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
 
-    p = sub.add_parser("update", help="обновить bormotograf с PyPI")
+    p = sub.add_parser("update", help="обновить bormo с сайта проекта")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
 
     sub.add_parser("devices", help="список устройств звука")
@@ -43,7 +43,13 @@ def main():
     p.add_argument("--speed", type=float, default=1.0, help="только Piper, 1.0 - обычная")
     p.add_argument("--speaker", help="выход: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="играть на другой машине (Linux)")
-    p.add_argument("-o", "--out", help="записать в wav вместо воспроизведения")
+    p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
+    p.add_argument("-n", "--dry-run", action="store_true", help="только напечатать, как текст будет прочитан")
+
+    p = sub.add_parser("serve", help="фоновый процесс озвучки (обычно его запускает say)")
+    p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
+    p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
+    p.add_argument("--idle", type=float, help=f"выйти после стольких минут простоя (по умолчанию {30})")
 
     p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
@@ -106,11 +112,29 @@ def main():
 
         list_devices()
     elif args.command == "say":
-        from .talk import say
+        from . import server
 
         text = " ".join(args.text) or sys.stdin.read()
-        if text.strip():
-            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, args.out)
+        if args.dry_run:
+            from .speech import speakable
+
+            print(speakable(text))
+            return
+        out = os.path.abspath(args.out) if args.out else None
+        if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
+            from .tts import silero_model
+
+            update.ensure_torch()
+            silero_model()
+        if text.strip() and not server.request(cmd="say", text=text, engine=args.engine, voice=args.voice,
+                                               speed=args.speed, speaker=args.speaker, ssh=args.ssh, out=out):
+            from .talk import say
+
+            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out)
+    elif args.command == "serve":
+        from . import server
+
+        sys.exit(server.stop() if args.stop else server.status() if args.status else server.serve(args.idle))
     elif args.command == "chat":
         from .talk import chat
 

@@ -7,7 +7,8 @@
 суток не повторяется. Отключить - BORMO_NO_UPDATE_CHECK=1.
 
 bormo update ставит пакет с PyPI через uv (`uv tool install`), Silero (torch)
-сохраняет, если он уже стоит.
+сохраняет, если он уже стоит. ensure_torch ставит torch при первом
+`bormo say --engine silero`.
 """
 
 import json
@@ -137,14 +138,34 @@ def _torch_installed():
     return importlib.util.find_spec("torch") is not None
 
 
-def _torch_args(uv):
+def _torch_args(uv, *command):
     """torch для процессора: сборка под видеокарту весит несколько гигабайт."""
     try:
-        if "--torch-backend" in _uv_output(uv, "tool", "install", "--help"):
+        if "--torch-backend" in _uv_output(uv, *(command or ("tool", "install")), "--help"):
             return ["--torch-backend", "cpu"]
     except (OSError, subprocess.CalledProcessError):
         pass
     return ["--index", PYTORCH_CPU, "--index-strategy", "unsafe-best-match"]
+
+
+def ensure_torch():
+    """torch для Silero - при первом `say --engine silero`: в окружение bormotograf
+    добавляются только новые пакеты, сама утилита не переставляется (в Windows
+    её файлы заняты). `bormo update` потом сохраняет torch."""
+    if _torch_installed():
+        return
+    uv = _find_uv()
+    if not uv:
+        raise SystemExit(f"для Silero нужен torch: {sys.executable} -m pip install torch --index-url {PYTORCH_CPU}")
+    print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
+          file=sys.stderr, flush=True)
+    command = [uv, "pip", "install", "--python", sys.executable, "torch", *_torch_args(uv, "pip", "install")]
+    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv)).returncode
+    import importlib
+
+    importlib.invalidate_caches()
+    if code or not _torch_installed():
+        raise SystemExit(f"не удалось поставить torch (код {code}), команда: {' '.join(command)}")
 
 
 # Windows: запущенный bormo.exe (запускатель uv) держит свой файл открытым, его
@@ -228,6 +249,9 @@ def run(current, wanted=None):
         print(f"{PACKAGE} поставлен не через uv tool install, обновить: pipx upgrade {PACKAGE} "
               f"или pip install -U {PACKAGE}", file=sys.stderr)
         return 1
+    from . import server
+
+    server.stop(quiet=True)  # в Windows его файлы заняты, обновить их нельзя
     silero = _torch_installed()
     # Python 3.13, как в установщике: для самого нового у sherpa-onnx может не
     # быть готового пакета

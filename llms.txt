@@ -11,13 +11,13 @@ Windows - `irm https://mbutov.github.io/bormotograf/install.ps1 | iex`.
 Определённая версия - `BORMO_VERSION=0.1.0` перед `sh`. Без установщика -
 `uv tool install --python 3.13 bormotograf` (`--python 3.13` - для новейшего
 Python нет готовых пакетов sherpa-onnx), затем `bormo setup`. Обновить -
-`bormo update`.
+`bormo update [ВЕРСИЯ]`.
 Модели около 320 МБ на диске в `~/.cache/bormotograf` (Windows -
 `%LOCALAPPDATA%\bormotograf`, свой каталог - `BORMO_MODELS`), все модели с
-размерами: https://mbutov.github.io/bormotograf/#models. Проверка:
+размерами и ссылками: https://mbutov.github.io/bormotograf/#models. Проверка:
 `bormo --version`, `bormo devices`. Раз в сутки при запуске bormo
-проверяет новую версию и пишет в stderr строки `# доступна bormotograf ...`
-и `# обновить: bormo update`; `BORMO_NO_UPDATE_CHECK=1` - не проверять.
+проверяет новую версию и пишет в stderr строки `# доступна bormotograf ...` и
+`# обновить: bormo update`; `BORMO_NO_UPDATE_CHECK=1` - не проверять.
 
 Команды:
 
@@ -26,8 +26,14 @@ Python нет готовых пакетов sherpa-onnx), затем `bormo setu
 - `bormo say "текст"` - озвучить; запускать в фоне. Ответы играют строго по
   очереди. Числа, даты, сокращения, аббревиатуры и английские слова
   bormo сам переводит в произносимый вид, markdown и ссылки не читает:
-  писать обычный текст, не подстраиваясь под синтез. `-o файл.wav` - в файл,
-  `--voice dmitri|denis|irina`.
+  писать обычный текст, не подстраиваясь под синтез. `--dry-run` - только
+  напечатать, как текст будет прочитан. `-o файл.ogg` - в файл (wav, ogg/opus,
+  mp3, m4a),
+  `--voice dmitri|denis|irina`. Первый `say`, `chat` или `transcribe`
+  запускает фоновый процесс с загруженными моделями (`bormo serve`,
+  выходит сам через 30 минут простоя): `say` звучит почти сразу, `chat`
+  слушает сразу, короткие файлы распознаются за доли секунды;
+  `bormo serve --stop` - остановить.
 - `bormo live -o файл` - расшифровка звонка: `[ЧЧ:ММ:СС я|собеседник] текст`.
 - `bormo record` - запись звонка в файл (Linux - нужны ffmpeg и xrandr,
   Windows - ffmpeg, `winget install Gyan.FFmpeg`):
@@ -44,16 +50,16 @@ Python нет готовых пакетов sherpa-onnx), затем `bormo setu
   В Wayland пишет только звук. Подробно:
   https://mbutov.github.io/bormotograf/#record
 - `bormo transcribe файл...` - аудио/видео (ogg, m4a, mp3, wav, mp4, mkv) в
-  текст с отметками `[ММ:СС]`; `--plain` - без отметок. `--asr ru` (у
+  текст с отметками `[ЧЧ:ММ:СС]`; `--plain` - без отметок. `--asr ru` (у
   `transcribe`, `live`, `chat`) - модель только для русского: меньше
   выдуманных английских слов на созвонах, термины кириллицей.
 - `bormo transcribe -o созвон.txt call-....mkv` - запись `bormo record`
-  распознаётся по дорожкам: `[ММ:СС] я|собеседник: текст` (подписи `--me`,
+  распознаётся по дорожкам: `[ЧЧ:ММ:СС] я|собеседник: текст` (подписи `--me`,
   `--them`), эхо собеседника в микрофоне отбрасывается. Собеседников
   несколько - `--speakers` размечает по голосам только их дорожку
   (`--num-speakers` - число собеседников без владельца).
 - `bormo transcribe --speakers файл` - разметка по говорящим:
-  `[ММ:СС] Кто: текст` в `<файл>.txt`; знакомые подписаны по голосу, прочие -
+  `[ЧЧ:ММ:СС] Кто: текст` в `<файл>.txt`; знакомые подписаны по голосу, прочие -
   `Говорящий N`. Нужен `bormo setup --speakers`. Слились два человека -
   повторить с `--num-speakers N`.
 - `bormo speakers файл.txt` - говорящие расшифровки, число реплик, примеры.
@@ -106,6 +112,8 @@ https://mbutov.github.io/bormotograf/#record-agent
   (macOS - BlackHole для записи звонка), модели, лицензии голосов.
 - [Журнал изменений](https://mbutov.github.io/bormotograf/changes/): что
   нового в каждой версии; установленная - `bormo --version`.
+- [Источники](https://mbutov.github.io/bormotograf/sources/): модели,
+  библиотеки, проверенные и отвергнутые варианты, похожие проекты.
 - [Запись звонка](https://mbutov.github.io/bormotograf/#record): `bormo record`,
   расшифровка записи по дорожкам, запись вместе с агентом.
 - [Подключение к агентам](https://mbutov.github.io/bormotograf/#agents): скилл
@@ -119,6 +127,7 @@ https://mbutov.github.io/bormotograf/#record-agent
 
 - [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py): команды и параметры.
 - [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py): `chat` и `say`, очередь ответов, отсев эха.
+- [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py): фоновый процесс `bormo serve`: озвучка и распознавание.
 - [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py): расшифровка звонка.
 - [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py): запись звонка через ffmpeg, вопросы и настройки.
 - [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py): распознавание файлов.
@@ -133,8 +142,8 @@ https://mbutov.github.io/bormotograf/#record-agent
 
 ## Optional
 
-- Silero TTS (голоса xenia, baya, kseniya, aidar, eugene): `bormotograf[silero]`,
-  нужен torch; лицензия моделей CC BY-NC-SA 4.0 - только некоммерческое
+- Silero TTS (голоса xenia, baya, kseniya, aidar, eugene): torch и модель
+  ставит первый `bormo say --engine silero` (около 1 ГБ на диске); лицензия моделей CC BY-NC-SA 4.0 - только некоммерческое
   использование.
 - Голос `ruslan` - только некоммерческое использование; у `irina` лицензия
   данных неизвестна.

@@ -16,6 +16,7 @@ Piper (espeak) читает числа без согласования ("чет�
   "кафка") или по правилам чтения.
 """
 
+import html
 import re
 import unicodedata
 
@@ -29,13 +30,19 @@ EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
 PATH = re.compile(r"(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/)+([\w-]+\.[A-Za-z]\w{0,4})\b"
                   r"|(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/){2,}([\w.-]+)")
 # символы-знаки, которые читаются словами: не путать с эмодзи
-KEEP_SYMBOLS = set("№°₽€$%©")
+# знаки валют: перед числом ($20) и после (100 ₸); ¥ - юань (и иена), ₽ - российский
+# рубль; у белорусского знака в Unicode нет (по 18.0), пишут Br или BYN
+CURRENCY_SIGNS = "$€₽£¥₸₴₺₹₾₼₩₿֏\u20c0\u20c3"
+KEEP_SYMBOLS = set("№°%©" + CURRENCY_SIGNS)
 MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 CODE_BLOCK = re.compile(r"```.*?```", re.S)
+# HTML: <b>, </i>, <a href="...">, <br/> - текст Telegram и писем
+HTML_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s[^<>]*)?/?>")
 
 
 def _strip_markup(text):
     text = CODE_BLOCK.sub(" ", text)
+    text = html.unescape(HTML_TAG.sub(" ", text))
     text = MD_LINK.sub(r"\1", text)
     text = re.sub(r"(ссылк\w*)\s*:?\s*" + URL.pattern, r"\1", text, flags=re.I)
     text = URL.sub("ссылка", text)
@@ -93,6 +100,10 @@ ABBREVIATIONS = [
     (r"\bпр-т\b", "проспект"),
     (r"\bдр\.", "другие"),
     (r"№\s*", "номер "),
+    (r"§\s*", "параграф "),
+    (r"\bп\.\s*(?=\d)", "пункт "),
+    (r"\bпн\s*[-–—]\s*пт\b", "с понедельника по пятницу"),
+    (r"\bпн\s*[-–—]\s*сб\b", "с понедельника по субботу"),
     (r"\bvs\.?(?=\s)", "против"),
     (r"\betc\.?", "и так далее"),
     (r"\be\.g\.", "например"),
@@ -110,6 +121,7 @@ PREPOSITION_CASE = {
     "от": "genitive", "до": "genitive", "из": "genitive", "без": "genitive", "около": "genitive",
     "после": "genitive", "кроме": "genitive", "для": "genitive", "у": "genitive", "с": "genitive",
     "со": "genitive", "свыше": "genitive", "более": "genitive", "менее": "genitive",
+    "течение": "genitive", "продолжение": "genitive", "вместо": "genitive", "среди": "genitive",
     "к": "dative", "ко": "dative", "согласно": "dative",
     "о": "prepositional", "об": "prepositional", "при": "prepositional",
     "через": "accusative", "за": "accusative", "про": "accusative", "спустя": "accusative",
@@ -119,10 +131,51 @@ PREPOSITION_CASE = {
 UNITS = {
     "руб": ("m", "рубль", "рубля", "рублей", "рубля"),
     "р": ("m", "рубль", "рубля", "рублей", "рубля"),
-    "₽": ("m", "рубль", "рубля", "рублей", "рубля"),
+    "₽": ("m", "российский рубль", "российских рубля", "российских рублей", "российского рубля"),
     "коп": ("f", "копейка", "копейки", "копеек", "копейки"),
     "$": ("m", "доллар", "доллара", "долларов", "доллара"),
     "€": ("m", "евро", "евро", "евро", "евро"),
+    "usd": ("m", "доллар", "доллара", "долларов", "доллара"),
+    "eur": ("m", "евро", "евро", "евро", "евро"),
+    # по коду и знаку страна известна - называем её; "руб.", "р." - просто рубли
+    "rub": ("m", "российский рубль", "российских рубля", "российских рублей", "российского рубля"),
+    "byn": ("m", "белорусский рубль", "белорусских рубля", "белорусских рублей", "белорусского рубля"),
+    "br": ("m", "белорусский рубль", "белорусских рубля", "белорусских рублей", "белорусского рубля"),
+    "£": ("m", "фунт", "фунта", "фунтов", "фунта"),
+    "gbp": ("m", "фунт", "фунта", "фунтов", "фунта"),
+    "¥": ("m", "юань", "юаня", "юаней", "юаня"),
+    "cny": ("m", "юань", "юаня", "юаней", "юаня"),
+    "rmb": ("m", "юань", "юаня", "юаней", "юаня"),
+    "jpy": ("f", "иена", "иены", "иен", "иены"),
+    "₸": ("m", "тенге", "тенге", "тенге", "тенге"),
+    "kzt": ("m", "тенге", "тенге", "тенге", "тенге"),
+    "₴": ("f", "гривна", "гривны", "гривен", "гривны"),
+    "uah": ("f", "гривна", "гривны", "гривен", "гривны"),
+    "chf": ("m", "франк", "франка", "франков", "франка"),
+    "pln": ("m", "злотый", "злотых", "злотых", "злотого"),
+    "zł": ("m", "злотый", "злотых", "злотых", "злотого"),
+    "₺": ("f", "лира", "лиры", "лир", "лиры"),
+    "try": ("f", "лира", "лиры", "лир", "лиры"),
+    "₹": ("f", "рупия", "рупии", "рупий", "рупии"),
+    "inr": ("f", "рупия", "рупии", "рупий", "рупии"),
+    "₾": ("m", "лари", "лари", "лари", "лари"),
+    "gel": ("m", "лари", "лари", "лари", "лари"),
+    "֏": ("m", "драм", "драма", "драмов", "драма"),
+    "amd": ("m", "драм", "драма", "драмов", "драма"),
+    "₼": ("m", "манат", "маната", "манатов", "маната"),
+    "azn": ("m", "манат", "маната", "манатов", "маната"),
+    "uzs": ("m", "сум", "сума", "сумов", "сума"),
+    "kgs": ("m", "сом", "сома", "сомов", "сома"),
+    "\u20c0": ("m", "сом", "сома", "сомов", "сома"),
+    "₩": ("f", "вона", "воны", "вон", "воны"),
+    "krw": ("f", "вона", "воны", "вон", "воны"),
+    "aed": ("m", "дирхам", "дирхама", "дирхамов", "дирхама"),
+    "\u20c3": ("m", "дирхам", "дирхама", "дирхамов", "дирхама"),
+    "cad": ("m", "канадский доллар", "канадских доллара", "канадских долларов", "канадского доллара"),
+    "aud": ("m", "австралийский доллар", "австралийских доллара", "австралийских долларов",
+            "австралийского доллара"),
+    "₿": ("m", "биткоин", "биткоина", "биткоинов", "биткоина"),
+    "btc": ("m", "биткоин", "биткоина", "биткоинов", "биткоина"),
     "%": ("m", "процент", "процента", "процентов", "процента"),
     "тыс": ("f", "тысяча", "тысячи", "тысяч", "тысячи"),
     "млн": ("m", "миллион", "миллиона", "миллионов", "миллиона"),
@@ -144,6 +197,10 @@ UNITS = {
     "мб": ("m", "мегабайт", "мегабайта", "мегабайт", "мегабайта"),
     "гб": ("m", "гигабайт", "гигабайта", "гигабайт", "гигабайта"),
     "тб": ("m", "терабайт", "терабайта", "терабайт", "терабайта"),
+    "гц": ("m", "герц", "герца", "герц", "герца"),
+    "кгц": ("m", "килогерц", "килогерца", "килогерц", "килогерца"),
+    "мгц": ("m", "мегагерц", "мегагерца", "мегагерц", "мегагерца"),
+    "ггц": ("m", "гигагерц", "гигагерца", "гигагерц", "гигагерца"),
     "°c": ("m", "градус Цельсия", "градуса Цельсия", "градусов Цельсия", "градуса Цельсия"),
     "°": ("m", "градус", "градуса", "градусов", "градуса"),
 }
@@ -185,14 +242,16 @@ def cardinal(value, case="nominative", gender="m"):
     return re.sub(r"^(?:одн\w*|один) (тысяч\w*|миллион\w*|миллиард\w*)", r"\1", words)
 
 
-def fraction(value, gender="m"):
+def fraction(value, gender="m", case="nominative"):
     """1.5 - полтора, 2.5 - два с половиной, иначе - целые и доли."""
     whole = int(value)
     if value - whole == 0.5:
         if whole == 1:
+            if case not in ("nominative", "accusative"):
+                return "полутора"
             return "полторы" if gender == "f" else "полтора"
         if whole > 1:
-            return f"{cardinal(whole, gender=gender)} с половиной"
+            return f"{cardinal(whole, case, gender)} с половиной"
     return cardinal(value)
 
 
@@ -201,6 +260,73 @@ def ordinal(value, case="nominative", gender="m"):
         return num2words(value, lang="ru", to="ordinal", case=case, gender=gender)
     except (TypeError, NotImplementedError):
         return num2words(value, lang="ru", to="ordinal")
+
+
+# перед номером через точку: Python 3.12, версия 2.1, сборка 2.0, раздел 3.2 - "три точка два"
+DOTTED_BEFORE = re.compile(r"(\b[A-Za-z][\w+#-]*|\b(?:верси\w*|раздел\w*|пункт\w*|глав[аеуы]|шаг\w*|"
+                           r"параграф\w*|релиз\w*|сборк\w*|выпуск\w*|обновлени\w*|патч\w*|билд\w*|"
+                           r"апдейт\w*|ветк\w*|спринт\w*|этап\w*))\s*$", re.I)
+# 2.0, 5.0 - номер: "две целых ноль десятых" так не говорят
+DOTTED_ZERO = re.compile(r"\d+\.0")
+
+
+def _dotted(raw):
+    return " точка ".join(cardinal(int(x)) for x in raw.split("."))
+
+
+# не существительные: после них число не меняет падеж и род
+NOT_NOUN = {
+    "и", "или", "а", "но", "из", "по", "на", "в", "во", "с", "со", "до", "от", "за", "к", "раз", "раза", "года",
+    "лет", "год", "нет", "да", "это", "уже", "ещё", "еще", "так", "как", "где", "что", "чем", "для", "без", "при",
+    "про", "над", "под", "через", "после", "она", "они", "оно", "мы", "вы", "меня", "тебя", "себя", "когда",
+    "тогда", "всегда", "никогда", "сюда", "туда", "куда", "была", "были", "эти", "почти", "там", "тут", "сам",
+    "сами", "вам", "нам", "вами", "нами", "ими", "им", "ним", "них", "всем", "ей", "ней", "всей", "своей", "моей",
+    "нашей", "вашей", "этой", "сразу", "пофигу", "внизу", "наверху", "почему", "сверху", "снизу", "готов",
+    "ах", "ох", "ух", "ну", "чтобы", "тоже", "можно", "нужно", "надо", "очень", "просто", "вообще",
+}
+
+
+# мужского рода на -а/-я: "один мужчина"
+MASCULINE_A = {"мужчина", "мужчину", "мужчины", "папа", "папу", "дядя", "дядю", "юноша", "юношу", "дедушка",
+               "дедушку", "судья", "судью", "мужика", "человека", "дня", "часа", "раза", "года", "месяца"}
+
+
+def _case_after(value, nxt):
+    """Падеж числа по окончанию существительного после него: "2 часов" - двух.
+
+    Именительный и винительный при счёте требуют "2 часа", "5 часов", "1 час";
+    другая форма существительного выдаёт падеж. Прилагательные ("рабочих")
+    пропускаются. Для 5 и больше родительный не отличить от счёта, там
+    решают только окончания дательного, творительного и предложного.
+    """
+    words = re.findall(r"[а-яё]+", nxt[:60].lower())
+    while words and len(words) > 1 and re.search(r"(ых|их)$", words[0]):
+        words.pop(0)  # прилагательное во множественном
+    if not words or words[0] in NOT_NOUN or len(words[0]) < 3 or not re.match(r"\s*[а-яё]", nxt.lower()):
+        return None
+    noun = words[0]
+    if re.search(r"(ому|ему)$", noun):
+        return None  # "тому", "этому" - не существительное
+    if re.search(r"(ами|ями)$", noun):
+        return "instrumental"
+    if re.search(r"(?<!м)(ам|ям)$", noun):  # "программ" - родительный
+        return "dative"
+    if re.search(r"(ах|ях)$", noun):
+        return "prepositional"
+    last, tens = value % 10, value % 100
+    feminine = bool(FEMININE.match(noun))
+    if 2 <= last <= 4 and not 12 <= tens <= 14:
+        # родительный множественного: "часов", "дней", "версий"; без окончания - только
+        # у известных слов женского рода ("минут", "задач"): "будет", "через" - не существительные
+        if re.search(r"(ов|ев|ёв|ей|ий)$", noun) or (FEMININE.match(noun) and re.search(r"[бвгджзклмнпрстфхцчшщь]$", noun)):
+            return "genitive"
+        return None
+    if last == 1 and tens != 11 and feminine:  # род известен только у слов из списка
+        if re.search(r"[ую]$", noun):
+            return "accusative"
+        if re.search(r"[ыи]$", noun):
+            return "genitive"
+    return None
 
 
 def _case_before(text, pos):
@@ -253,8 +379,28 @@ def _numbers(text):
         return " ".join(parts) or "ноль секунд"
 
     text = re.sub(r"\b(\d{1,2}):(\d{2}):(\d{2})\b", duration, text)
+    # 2026-12-31
+    text = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b",
+                  lambda m: _date(int(m.group(3)), int(m.group(2)), int(m.group(1)), _date_case(text, m.start()))
+                  if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else m.group(0), text)
+    # с 9.00 до 18.00: время, если минуты не могут быть месяцем
+    text = re.sub(r"\b(с|до|в|к|от|после|около|по)(\s+)(\d{1,2})\.(\d{2})\b(?!\.\d)",
+                  lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}:{m.group(4)}"
+                  if int(m.group(3)) <= 24 and (m.group(4) == "00" or 12 < int(m.group(4)) < 60) else m.group(0),
+                  text, flags=re.I)
+    # 2-х, 5-ти, 7-ми - родительный (предложный), 7-мя, 5-тью - творительный
+    def short_case(m):
+        value, end = int(m.group(1)), m.group(2)
+        if end == "х" and not (2 <= value % 10 <= 4 and value < 100 and not 12 <= value % 100 <= 14):
+            return m.group(0)  # 90-х - порядковое, ниже
+        case = "instrumental" if end in ("мя", "тью", "ью", "мью") else "genitive"
+        return cardinal(value, case, "f" if FEMININE.match(text[m.end():].lstrip()) else "m")
+
+    text = re.sub(r"\b(\d+)-(х|ти|ми|и|мя|тью|ью|мью)\b", short_case, text)
     # даты: 04.12.2026, 04.12
     def date(m):
+        if not m.group(3) and DOTTED_BEFORE.search(text[:m.start()]):
+            return _dotted(m.group(0).strip())  # Python 3.12 - не дата
         day, month = int(m.group(1)), int(m.group(2))
         if not (1 <= day <= 31 and 1 <= month <= 12):
             return m.group(0)
@@ -278,17 +424,31 @@ def _numbers(text):
 
     text = re.sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
 
+    # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
+    def years(m):
+        a, b = int(m.group(1)), int(m.group(2))
+        if re.search(r"\bв[оo]?\s*$", text[:m.start()]):
+            case, noun = "prepositional", "годах"
+        elif _case_before(text, m.start()) == "genitive":
+            case, noun = "genitive", "годов"
+        else:
+            case, noun = "nominative", "годы"
+        return f"{ordinal(a, case)} - {ordinal(b, case)} {noun}{_sentence_end(text, m.end(), m.group(0))}"
+
+    text = re.sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(?:гг\.|годах|годов|годы)", years, text)
+
     # годы: 2026 год, в 2026 году, 2026 г.
     def year(m):
         value, noun = int(m.group(1)), m.group(2)
         if noun.startswith("г."):
             noun = "года" if re.search(rf"({MONTH_RE})\s*$", text[:m.start()]) else "год"
-        case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годом": "instrumental"}.get(noun, "nominative")
+        case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годе": "prepositional",
+                "годом": "instrumental"}.get(noun, "nominative")
         if noun == "году" and re.search(r"\bк\s*$", text[:m.start()]):
             case = "dative"
         return f"{ordinal(value, case)} {noun}"
 
-    text = re.sub(r"\b(\d{3,4})\s*(году|годом|года|год|г\.)(?!\w)", year, text)
+    text = re.sub(r"\b(\d{3,4})\s*(году|годом|годе|года|год|г\.)(?!\w)", year, text)
 
     # время 10:30
     def clock(m):
@@ -354,6 +514,13 @@ def _numbers(text):
 
     text = re.sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
 
+    # $5 млн - пять миллионов долларов, $20 - двадцать долларов
+    signs = f"[{re.escape(CURRENCY_SIGNS)}]"
+    text = re.sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)\s*(тыс|млн|млрд)\.?(?!\w)",
+                  lambda m: f"{m.group(2)} {m.group(3)}. {UNITS[m.group(1)][3]}"
+                            f"{_sentence_end(m.string, m.end(), m.group(0))}", text)
+    text = re.sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)", r"\2 \1", text)
+
     # числа с единицами: 15%, 1500 руб., 2,5 млн руб., -5°C
     def with_unit(m):
         sign, raw, unit = m.group(1), m.group(2).replace(" ", "").replace(",", "."), m.group(3)
@@ -364,7 +531,9 @@ def _numbers(text):
         prefix = "минус " if sign else ""
         dot = _sentence_end(text, m.end(), m.group(0))
         if isinstance(value, float):
-            return f"{prefix}{fraction(value, gender)} {frac}{dot}"
+            half = value - int(value) == 0.5  # полтора, два с половиной - как "два": белорусских рубля
+            noun = many if case == "genitive" and half and int(value) > 1 else few if half else frac
+            return f"{prefix}{fraction(value, gender, case)} {noun}{dot}"
         if case != "nominative":
             return f"{prefix}{cardinal(value, case, gender)} {many if case == 'genitive' else few}{dot}"
         return f"{prefix}{cardinal(value, gender=gender)} {plural(value, one, few, many)}{dot}"
@@ -398,11 +567,29 @@ def _numbers(text):
             value = float(raw) if "." in raw else int(raw)
         except ValueError:
             return m.group(0)
+        before = re.sub(r"\d+\.\d+\s*[-–—]\s*$", "", text[:m.start()])  # Python 3.10-3.14
+        if "." in m.group(0) and (DOTTED_BEFORE.search(before) or DOTTED_ZERO.fullmatch(m.group(0))):
+            return _dotted(raw)
         if isinstance(value, float):
-            return fraction(value, "f" if FEMININE.match(text[m.end():].lstrip()) else "m")
+            return fraction(value, "f" if FEMININE.match(text[m.end():].lstrip()) else "m", _case_before(text, m.start()))
         case = _case_before(text, m.start())
         nxt = text[m.end():].lstrip()
+        after = _case_after(value, nxt)
+        if case == "nominative" or after in ("instrumental", "dative", "prepositional"):
+            case = after or case
+        noun = (re.findall(r"[а-яё]+", nxt[:40].lower()) or [""])[0] if re.match(r"[а-яё]", nxt.lower()) else ""
+        if case == "nominative" and re.search(r"\b(в|во|на|о|об|при)\s*$", text[:m.start()]) and noun.endswith("е") \
+                and value % 10 == 1 and value % 100 != 11:
+            case = "prepositional"  # в 1 файле
         gender = "f" if FEMININE.match(nxt) else ("n" if re.match(r"(дн|мест|окн|сообщени|задани|событи|раз[^в])", nxt) and value % 10 == 1 else "m")
+        last, tens = value % 10, value % 100
+        if gender == "m" and case in ("nominative", "accusative") and noun not in NOT_NOUN | MASCULINE_A \
+                and not re.search(r"(ому|ему)$|^\w{3,}[аяиеыуо]л[аио]$", noun):  # "написала" - глагол
+            # род по окончанию: "1 ссылка", "1 ссылку", "2 ссылки" - женский
+            if last == 1 and tens != 11 and re.search(r"[аяую]$", noun):
+                gender, case = "f", ("accusative" if re.search(r"[ую]$", noun) else case)
+            elif 2 <= last <= 4 and not 12 <= tens <= 14 and re.search(r"[ыи]$", noun):
+                gender = "f"
         return cardinal(value, case, gender)
 
     text = re.sub(r"(?<![\w.])\d+(?:[  ]\d{3})+(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)

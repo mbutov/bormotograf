@@ -1,9 +1,28 @@
 [project]
 name = "bormotograf"
-version = "0.3.0"
-description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка звонков и файлов"
+version = "0.4.0"
+description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка и запись звонков. Offline Russian speech recognition and TTS for AI agents"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "Apache-2.0"
+authors = [{name = "Maxim Butov"}]
+keywords = [
+    "speech recognition", "text to speech", "russian", "asr", "stt", "tts", "transcription",
+    "speaker diarization", "call recording", "voice", "ai agents", "claude code", "gigaam", "piper",
+    "sherpa-onnx", "offline", "распознавание речи", "синтез речи", "расшифровка звонков",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Natural Language :: Russian",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 requires-python = ">=3.10"
 dependencies = [
     # 2.0 без espeak: голоса Piper не синтезируют ("no frontend available")
@@ -15,6 +34,13 @@ dependencies = [
     "av>=12",
     "num2words>=0.5.14",
 ]
+
+[project.urls]
+Homepage = "https://mbutov.github.io/bormotograf/"
+Documentation = "https://mbutov.github.io/bormotograf/"
+Repository = "https://github.com/mbutov/bormotograf"
+Changelog = "https://mbutov.github.io/bormotograf/changes/"
+Issues = "https://github.com/mbutov/bormotograf/issues"
 
 [project.optional-dependencies]
 silero = ["torch"]

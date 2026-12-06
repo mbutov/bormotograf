@@ -21,7 +21,7 @@ jobs:
       - run: .venv/bin/bormo --help
       - run: .venv/bin/bormo --version
       - run: .venv/bin/python -m unittest discover -s tests
-      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update"
+      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server"
 
   site:
     runs-on: ubuntu-latest
@@ -30,7 +30,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       # сайт из docs/ по zensical.toml, в site/
       - run: uv run --no-project --with zensical==0.1.5 zensical build --strict
-      - run: cp llms.txt install.sh install.ps1 site/
+      - run: |
+          cp llms.txt install.sh install.ps1 site/
+          # для агентов: вся документация одним файлом, без заголовков страниц (front matter)
+          for f in docs/index.md docs/sources.md docs/changes.md; do
+            awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$f"; echo
+          done > site/llms-full.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

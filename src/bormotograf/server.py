@@ -1,0 +1,486 @@
+"""Фоновый процесс: `bormo serve`.
+
+Каждый `bormo say` в отдельном процессе заново загружает библиотеки и
+модель Piper: 0,9 с, а если файлы вытеснены из памяти - несколько секунд;
+`transcribe` и `chat` так же загружают модель распознавания. Фоновый
+процесс держит модели загруженными, команды передают ему запросы через
+локальный сокет.
+
+* Озвучка: `say` передаёт текст и ждёт, пока фраза доиграет.
+* Распознавание: `transcribe` передаёт короткие файлы (до MAX_FILE_S),
+  `chat` - фразы с микрофона; модель распознавания загружается при первом
+  таком запросе. Очередь своя, озвучку не задерживает.
+* Первая команда запускает процесс сама, следующие обращаются к нему.
+* Процесс выходит после простоя (BORMO_SERVE_IDLE минут, по умолчанию 30)
+  или по `bormo serve --stop`.
+* Ответы играют строго по очереди запросов; следующий синтезируется, пока
+  играет предыдущий.
+* Если процесс не запустился, `say` озвучивает сам, как раньше.
+  BORMO_NO_SERVER=1 - всегда сам.
+
+Адрес - 127.0.0.1 и порт из <кэш моделей>/server.json, там же ключ: файл
+доступен только владельцу, запросы без ключа отклоняются.
+
+Клиентская часть (request, stop, status) не загружает numpy и модели: на
+этом и держится быстрый запуск `say`.
+"""
+
+import json
+import os
+import queue
+import secrets
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from . import models
+
+IDLE_MIN = 30
+START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
+MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
+
+
+def _info_path():
+    return models.home() / "server.json"
+
+
+def _log_path():
+    return models.home() / "server.log"
+
+
+def _version():
+    """Версия bormo и отпечаток окружения: после обновления или установки
+    torch для Silero старый процесс уступает место новому."""
+    import hashlib
+
+    from .cli import version
+
+    packages = Path(__file__).resolve().parent.parent  # site-packages окружения bormo
+    try:
+        names = sorted(p.name for p in packages.iterdir() if p.name.endswith(".dist-info"))
+    except OSError:
+        names = []
+    return f"{version()} {hashlib.sha1(' '.join(names).encode()).hexdigest()[:12]}"
+
+
+# --- клиент ----------------------------------------------------------------
+
+
+def _read_info():
+    try:
+        return json.loads(_info_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _call(info, message, timeout=None):
+    """Отправить запрос и дождаться ответа. Ошибка соединения - OSError."""
+    with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as conn:
+        conn.settimeout(timeout)
+        conn.sendall((json.dumps({**message, "key": info["key"]}, ensure_ascii=False) + "\n").encode("utf-8"))
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(65536)
+            if not chunk:
+                raise ConnectionError("фоновый процесс закрыл соединение")
+            data += chunk
+    return json.loads(data)
+
+
+def _alive(info):
+    try:
+        return info is not None and _call(info, {"cmd": "ping"}, timeout=5).get("ok")
+    except (OSError, ValueError):
+        return False
+
+
+def _spawn():
+    log = open(_log_path(), "a", encoding="utf-8")
+    cmd = [sys.executable, "-m", "bormotograf.cli", "serve"]
+    env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
+    else:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+
+
+def _connect():
+    """Данные живого процесса текущей версии; при необходимости запустить его."""
+    info = _read_info()
+    if _alive(info):
+        if info.get("version") == _version():
+            return info
+        try:  # после обновления bormo старый процесс уступает место новому
+            _call(info, {"cmd": "stop"}, timeout=30)
+        except (OSError, ValueError):
+            pass
+    lock = models.home() / "server.lock"
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.close(fd)
+        owner = True
+    except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
+        owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
+        if owner:
+            lock.touch()
+    try:
+        if owner:
+            _spawn()
+        deadline = time.time() + START_TIMEOUT_S
+        while time.time() < deadline:
+            info = _read_info()
+            if info and info.get("version") == _version() and _alive(info):
+                return info
+            time.sleep(0.1)
+        return None
+    finally:
+        if owner:
+            lock.unlink(missing_ok=True)
+
+
+def _request(message):
+    """Ответ фонового процесса или None, если его нет и делать самому."""
+    if os.environ.get("BORMO_NO_SERVER"):
+        return None
+    info = _connect()
+    if info is None:
+        print(f"# фоновый процесс не запустился, см. {_log_path()}", file=sys.stderr)
+        return None
+    try:
+        answer = _call(info, message)
+    except (OSError, ValueError):
+        return None
+    if answer.get("local"):
+        return None
+    if not answer.get("ok"):
+        raise SystemExit(answer.get("error") or "ошибка фонового процесса")
+    return answer
+
+
+def request(**message):
+    """Выполнить запрос в фоновом процессе. False - процесса нет, делать самому."""
+    return _request(message) is not None
+
+
+def ask(**message):
+    """Результат запроса в фоновом процессе или None - делать самому."""
+    answer = _request(message)
+    return None if answer is None else answer.get("value")
+
+
+class RemoteRecognizer:
+    """Распознавание фраз `chat` в фоновом процессе; без него - своя модель."""
+
+    def __init__(self, asr=None):
+        self.asr = asr
+        self.local = None
+        self.info = None if os.environ.get("BORMO_NO_SERVER") else _connect()
+        if self.info:
+            try:  # загрузить модель заранее, пока пользователь молчит
+                _call(self.info, {"cmd": "warm", "asr": asr}, timeout=10)
+            except (OSError, ValueError):
+                self.info = None
+
+    def __call__(self, audio):
+        if self.info:
+            import base64
+
+            pcm = base64.b64encode(audio.astype("<f4").tobytes()).decode()
+            try:
+                answer = _call(self.info, {"cmd": "recognize", "pcm": pcm, "asr": self.asr}, timeout=300)
+                if answer.get("ok"):
+                    return answer["value"]
+            except (OSError, ValueError):
+                pass
+            self.info = None  # процесс пропал - дальше сами
+        if self.local is None:
+            from . import stt
+
+            self.local = stt.Recognizer(model=self.asr)
+        return self.local(audio)
+
+
+def stop(quiet=False):
+    """Остановить фоновый процесс и дождаться, пока он перестанет отвечать."""
+    info = _read_info()
+    if not _alive(info):
+        if not quiet:
+            print("фоновый процесс не запущен", file=sys.stderr)
+        return 0
+    _call(info, {"cmd": "stop"}, timeout=60)
+    for _ in range(100):
+        if not _alive(info):
+            break
+        time.sleep(0.1)
+    time.sleep(0.5)  # Windows: файлы процесса освобождаются после выхода
+    print(f"фоновый процесс {info['pid']} остановлен", file=sys.stderr)
+    return 0
+
+
+def status():
+    info = _read_info()
+    if not _alive(info):
+        print("фоновый процесс не запущен")
+        return 1
+    answer = _call(info, {"cmd": "ping"}, timeout=5)
+    print(f"фоновый процесс {info['pid']}, bormotograf {info['version'].split()[0]}, порт {info['port']}, "
+          f"в очереди {answer.get('queued', 0)}, выход после {answer.get('idle_min')} мин простоя")
+    return 0
+
+
+# --- сервер ----------------------------------------------------------------
+
+
+class Server:
+    """Очередь озвучки: поток синтеза и поток воспроизведения, порядок - как пришли.
+
+    synthesize(text, engine, voice, speed) -> (samples, rate),
+    play(samples, rate, speaker, host), write(path, samples, rate) - подменяются в тестах.
+    """
+
+    def __init__(self, synthesize, play, write, idle_min=IDLE_MIN, recognize=None, warm=None):
+        """recognize(message) -> значение ответа на "recognize" и "transcribe", LocalOnly - пусть клиент сам;
+        warm(kind, message) - загрузить модели заранее ("tts" при запуске, "asr" по запросу warm)."""
+        self.synthesize, self.play, self.write = synthesize, play, write
+        self.recognize, self.warm = recognize, warm
+        self.asr_jobs = queue.Queue()
+        self.idle_s = idle_min * 60
+        self.key = secrets.token_hex(16)
+        self.jobs = queue.Queue()
+        self.ready = queue.Queue(maxsize=2)  # синтезированные, ждут воспроизведения
+        self.busy = 0
+        self.last = time.time()
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.sock.settimeout(1.0)
+        self.port = self.sock.getsockname()[1]
+
+    def _touch(self, delta=0):
+        with self.lock:
+            self.busy += delta
+            self.last = time.time()
+
+    def _synth_loop(self):
+        if self.warm:
+            try:
+                self.warm("tts", {})
+            except Exception as e:  # noqa: BLE001 - без прогрева модель загрузится по первому запросу
+                print(f"# прогрев синтеза: {e}", file=sys.stderr, flush=True)
+        while True:
+            job = self.jobs.get()
+            if job is None:
+                self.ready.put(None)
+                return
+            conn, msg = job
+            try:
+                samples, rate = self.synthesize(msg["text"], msg.get("engine") or "piper", msg.get("voice"),
+                                                msg.get("speed") or 1.0)
+                if msg.get("out"):
+                    self.write(msg["out"], samples, rate)
+                    self._answer(conn, {"ok": True})
+                    continue
+                self.ready.put((conn, msg, samples, rate))
+            except Exception as e:  # noqa: BLE001 - ошибка уходит клиенту
+                self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
+
+    def _play_loop(self):
+        while True:
+            item = self.ready.get()
+            if item is None:
+                return
+            conn, msg, samples, rate = item
+            if _closed(conn):  # say прервали до начала воспроизведения - не играть
+                self._answer(conn, None)
+                continue
+            try:
+                self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
+                self._answer(conn, {"ok": True})
+            except Exception as e:  # noqa: BLE001
+                self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
+
+    def _asr_loop(self):
+        while True:
+            job = self.asr_jobs.get()
+            if job is None:
+                return
+            conn, msg = job
+            try:
+                if msg["cmd"] == "warm":
+                    if self.warm:
+                        self.warm("asr", msg)
+                    self._touch(-1)
+                    continue
+                self._answer(conn, {"ok": True, "value": self.recognize(msg)})
+            except LocalOnly:
+                self._answer(conn, {"ok": False, "local": True})
+            except Exception as e:  # noqa: BLE001
+                self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
+
+    def _answer(self, conn, answer):
+        try:
+            if answer is not None:
+                conn.sendall((json.dumps(answer, ensure_ascii=False) + "\n").encode("utf-8"))
+        except OSError:
+            pass
+        finally:
+            conn.close()
+            self._touch(-1)
+
+    def _handle(self, conn):
+        try:
+            conn.settimeout(10)
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    conn.close()
+                    return
+                data += chunk
+            msg = json.loads(data)
+            conn.settimeout(None)
+        except (OSError, ValueError):
+            conn.close()
+            return
+        if msg.get("key") != self.key:
+            conn.sendall(b'{"ok": false, "error": "wrong key"}\n')
+            conn.close()
+            return
+        cmd = msg.get("cmd")
+        if cmd == "ping":
+            conn.sendall((json.dumps({"ok": True, "queued": self.busy, "idle_min": self.idle_s // 60}) + "\n").encode())
+            conn.close()
+        elif cmd == "stop":
+            self.stopping.set()
+            conn.sendall(b'{"ok": true}\n')
+            conn.close()
+        elif cmd == "say":
+            self._touch(+1)
+            self.jobs.put((conn, msg))
+        elif cmd in ("recognize", "transcribe", "warm") and self.recognize:
+            if cmd == "warm":
+                conn.sendall(b'{"ok": true}\n')
+                conn.close()
+                conn = None
+            self._touch(+1)
+            self.asr_jobs.put((conn, msg))
+        else:
+            conn.sendall(b'{"ok": false, "error": "unknown command"}\n')
+            conn.close()
+
+    def run(self, on_ready=None):
+        workers = [threading.Thread(target=self._synth_loop, daemon=True),
+                   threading.Thread(target=self._play_loop, daemon=True),
+                   threading.Thread(target=self._asr_loop, daemon=True)]
+        for w in workers:
+            w.start()
+        if on_ready:
+            on_ready(self)
+        while not self.stopping.is_set():
+            with self.lock:
+                idle = self.busy == 0 and time.time() - self.last > self.idle_s
+            if idle:
+                break
+            try:
+                conn, _ = self.sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            self._touch()
+            self._handle(conn)
+        self.sock.close()
+        self.asr_jobs.put(None)
+        self.jobs.put(None)  # доиграть принятое и выйти
+        for w in workers:
+            w.join(timeout=600)
+
+
+class LocalOnly(Exception):
+    """Запрос лучше выполнить в самой команде (длинный файл)."""
+
+
+def _closed(conn):
+    """Клиент закрыл соединение (say прервали)."""
+    import select
+
+    try:
+        readable, _, _ = select.select([conn], [], [], 0)
+        return bool(readable) and conn.recv(1, socket.MSG_PEEK) == b""
+    except OSError:
+        return True
+
+
+def serve(idle_min=None):
+    """Запустить фоновый процесс в этом терминале (обычно его запускает say)."""
+    from . import talk, tts
+
+    idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
+    current = _read_info()
+    if _alive(current):
+        print(f"фоновый процесс уже запущен: {current['pid']}", file=sys.stderr)
+        return 0
+    engines = {}
+
+    def synthesize(text, engine, voice, speed):
+        key = (engine, voice, speed)
+        if key not in engines:
+            engines[key] = tts.engine(engine, voice, speed)
+        synth = engines[key]
+        return synth(text), synth.rate
+
+    recognizers = {}
+
+    def recognizer(name):
+        from . import stt
+
+        name = name or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
+        if name not in recognizers:
+            recognizers[name] = stt.Recognizer(model=name)
+        return recognizers[name]
+
+    def recognize(msg):
+        from . import transcribe
+
+        if msg["cmd"] == "recognize":
+            import base64
+
+            import numpy as np
+
+            return recognizer(msg.get("asr"))(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"))
+        if transcribe.duration(msg["path"]) > MAX_FILE_S:
+            raise LocalOnly
+        return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",
+                                          them=msg.get("them") or "собеседник")
+
+    def warm(kind, msg):
+        if kind == "tts":
+            if ("piper", None, 1.0) not in engines:
+                engines[("piper", None, 1.0)] = tts.engine("piper")
+        else:
+            recognizer(msg.get("asr"))
+
+    server = Server(synthesize, talk.play_marked, talk.write_audio, idle_min, recognize, warm)
+
+    def ready(srv):
+        path = _info_path()
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"pid": os.getpid(), "port": srv.port, "key": srv.key, "version": _version()}),
+                       encoding="utf-8")
+        if sys.platform != "win32":
+            os.chmod(tmp, 0o600)
+        tmp.replace(path)
+        print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
+              file=sys.stderr, flush=True)
+
+    try:
+        server.run(ready)
+    finally:
+        info = _read_info()
+        if info and info.get("pid") == os.getpid():
+            _info_path().unlink(missing_ok=True)
+    return 0

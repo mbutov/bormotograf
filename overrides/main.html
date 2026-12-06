@@ -1,0 +1,45 @@
+{#- превью ссылок на сайт в мессенджерах и соцсетях (Open Graph, Twitter) и описание проекта для поисковиков -#}
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {%- set description = page.meta.description if page.meta and page.meta.description else config.site_description %}
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:locale" content="ru_RU">
+  {#- заголовок страницы, как в <title>: свой, если он задан -#}
+  <meta property="og:title" content="{% if page.meta and page.meta.title %}{{ page.meta.title }} - {{ config.site_name }}{% elif not page.url %}{{ config.site_name }}{% else %}{{ page.title | striptags }} - {{ config.site_name }}{% endif %}">
+  <meta property="og:description" content="{{ description | e }}">
+  <meta property="og:url" content="{{ page.canonical_url }}">
+  <meta property="og:image" content="{{ config.site_url }}assets/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="{{ config.site_name }}: {{ config.site_description | e }}">
+  <meta name="twitter:card" content="summary_large_image">
+  {#- для агентов: описание утилиты одним файлом -#}
+  <link rel="alternate" type="text/plain" title="llms.txt" href="{{ config.site_url }}llms.txt">
+  {#- факты о проекте для поисковиков и их ответов на основе ИИ - на главной -#}
+  {%- if not page.url %}
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "{{ config.site_name }}",
+    "alternateName": ["bormotograf", "bormo"],
+    "description": "{{ config.site_description }}",
+    "url": "{{ config.site_url }}",
+    "image": "{{ config.site_url }}assets/social-preview.png",
+    "applicationCategory": "UtilitiesApplication",
+    "operatingSystem": "Linux, macOS, Windows",
+    "inLanguage": "ru",
+    "softwareHelp": "{{ config.site_url }}",
+    "downloadUrl": "https://pypi.org/project/bormotograf/",
+    "installUrl": "https://pypi.org/project/bormotograf/",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+    "sameAs": ["{{ config.repo_url }}", "https://pypi.org/project/bormotograf/"],
+    "author": { "@type": "Person", "name": "{{ config.site_author }}" }
+  }
+  </script>
+  {%- endif %}
+{% endblock %}

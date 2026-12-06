@@ -3,7 +3,7 @@
 
 [project]
 site_name = "Бормотограф"
-site_description = "Распознавание и синтез русской речи на своём компьютере: голос для агентов, расшифровка звонков и записей"
+site_description = "Распознавание и синтез русской речи на своём компьютере, без облака и GPU: голосовой разговор с агентом (Claude Code, Codex, OpenCode), расшифровка и запись звонков с разметкой по говорящим, озвучка текста"
 site_author = "Maxim Butov"
 site_url = "https://mbutov.github.io/bormotograf/"
 copyright = "Copyright &copy; 2026 Maxim Butov, Apache License 2.0"
@@ -14,6 +14,8 @@ docs_dir = "docs"
 site_dir = "site"
 
 [project.theme]
+# превью ссылок (Open Graph) и описание проекта для поисковиков, см. overrides/main.html
+custom_dir = "overrides"
 language = "ru"
 logo = "assets/logo.svg"
 favicon = "assets/logo.svg"

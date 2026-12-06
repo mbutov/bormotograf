@@ -2,7 +2,7 @@
 
 По умолчанию - голоса Piper через sherpa-onnx (без torch). Silero
 (`--engine silero`, голоса xenia, baya, kseniya, aidar, eugene) звучит лучше,
-но требует `pip install bormotograf[silero]` (torch) и под лицензией
+но требует torch (ставится при первом использовании) и под лицензией
 CC BY-NC-SA 4.0 - только некоммерческое использование.
 """
 
@@ -57,17 +57,23 @@ class Piper:
         return _join(parts, self.rate)
 
 
+def silero_model():
+    path = models.home() / "silero-v5_5_ru.pt"
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+        models._download(SILERO_URL, tmp)
+        tmp.rename(path)
+    return path
+
+
 class Silero:
     def __init__(self, voice="xenia"):
-        try:
-            import torch
-        except ImportError:
-            raise SystemExit("для Silero нужен torch: pip install 'bormotograf[silero]' (см. README)")
-        path = models.home() / "silero-v5_5_ru.pt"
-        if not path.exists():
-            tmp = path.with_suffix(".part")
-            models._download(SILERO_URL, tmp)
-            tmp.rename(path)
+        from .update import ensure_torch
+
+        ensure_torch()
+        import torch
+
+        path = silero_model()
         torch.set_num_threads(threads())
         self._model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
         self._model.to(torch.device("cpu"))

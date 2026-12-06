@@ -19,7 +19,6 @@ import re
 import sys
 from pathlib import Path
 
-import av
 import numpy as np
 
 from . import stt
@@ -29,9 +28,14 @@ MIC_TRACK = "микрофон"
 THEM_TRACK = "собеседники"
 MIX_TRACK = "вместе"
 ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом
+ECHO_LAG_S = 0.5  # задержка эха: буфер вывода и путь от динамика до микрофона
+ECHO_ENVELOPE = 0.6  # огибающие так похожи - эхо, даже если текст распознан иначе
+ECHO_ENVELOPE_TEXT = 0.3  # при совпадении слов: "Кирилл, привет" в ответ на "Привет" - не эхо
 
 
 def _decode(path, index):
+    import av  # не при импорте модуля: av загружается долго, а клиенту фонового процесса не нужен
+
     resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE)
     parts = []
     with av.open(str(path)) as container:
@@ -44,6 +48,8 @@ def _decode(path, index):
 
 
 def track_titles(path):
+    import av
+
     with av.open(str(path)) as container:
         return [s.metadata.get("title", "") for s in container.streams.audio]
 
@@ -67,9 +73,9 @@ def load(path):
 
 
 def stamp(seconds):
-    minutes, seconds = divmod(int(seconds), 60)
-    hours, minutes = divmod(minutes, 60)
-    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes:02d}:{seconds:02d}"
+    """Время от начала файла, всегда ЧЧ:ММ:СС: один формат для разбора агентами и скриптами."""
+    seconds = int(seconds)
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
 def lower_priority():
@@ -97,15 +103,50 @@ def _words(text):
     return set(re.findall(r"\w+", text.lower()))
 
 
-def drop_echo(mine, theirs):
-    """Убрать фразы микрофона, повторяющие собеседника в то же время."""
+def _envelope(samples, frame=320):
+    """Громкость по 20 мс, логарифм."""
+    n = len(samples) // frame
+    return np.log(np.mean(samples[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-8)
+
+
+def echo_similarity(mic, out):
+    """Сходство огибающих фразы микрофона и выхода за то же время, 0..1.
+
+    Эхо повторяет громкость выхода с задержкой до ECHO_LAG_S; от уровней
+    микрофона и выхода сходство не зависит. Своя речь на фоне собеседника
+    и тишина на выходе дают около нуля.
+    """
+    a, b = _envelope(mic), _envelope(out)
+    best = 0.0
+    for lag in range(int(ECHO_LAG_S * stt.RATE / 320) + 1):
+        x, y = a[lag:], b[: len(b) - lag]
+        n = min(len(x), len(y))
+        if n < 10 or np.std(x[:n]) < 1e-3 or np.std(y[:n]) < 1e-3:
+            continue
+        best = max(best, float(np.corrcoef(x[:n], y[:n])[0, 1]))
+    return best
+
+
+def drop_echo(mine, theirs, mic=None, out=None):
+    """Убрать фразы микрофона, повторяющие собеседника в то же время.
+
+    Со звуком дорожек (mic, out) эхо - фраза, чья громкость повторяет выход,
+    или со словами собеседника и хоть немного похожей громкостью. Без звука -
+    только по словам.
+    """
     kept = []
     for start, end, text in mine:
         words = _words(text)
-        echo = any(
+        same_words = any(
             s - ECHO_GAP_S < end and start < e + ECHO_GAP_S and len(words & _words(t)) * 2 >= len(words)
             for s, e, t in theirs
         )
+        if mic is not None and out is not None:
+            a, b = int(start * stt.RATE), int(end * stt.RATE)
+            similar = echo_similarity(mic[a:b], out[a:b])
+            echo = similar > ECHO_ENVELOPE or (same_words and similar > ECHO_ENVELOPE_TEXT)
+        else:
+            echo = same_words
         if words and not echo:
             kept.append((start, end, text))
     return kept
@@ -116,7 +157,7 @@ def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them):
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
     theirs = phrases(out, recognize)
-    mine = drop_echo(phrases(mic, recognize), theirs)
+    mine = drop_echo(phrases(mic, recognize), theirs, mic, out)
     if speakers:
         from .speakers import label
 
@@ -126,27 +167,47 @@ def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them):
     return sorted([(start, me, text) for start, _, text in mine] + labeled, key=lambda p: p[0])
 
 
+def duration(path):
+    """Длительность файла в секундах по заголовку, без декодирования."""
+    import av
+
+    with av.open(str(path)) as container:
+        return (container.duration or 0) / 1_000_000
+
+
+def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник"):
+    """[(начало, кто или None, текст)] для одного файла."""
+    path = Path(path)
+    titles = track_titles(path)
+    if MIC_TRACK in titles and THEM_TRACK in titles:
+        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them)
+    samples = load(path)
+    found = phrases(samples, recognize)
+    if speakers:
+        from .speakers import label
+
+        return label(found, samples, key, num_speakers)
+    return [(start, None, text) for start, _, text in found]
+
+
 def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None, me="я", them="собеседник"):
     if out and len(paths) > 1:
         raise SystemExit("-o - только для одного файла")
-    lower_priority()
-    recognize = stt.Recognizer()
+    from . import server
+
+    recognizer = None
     for path in paths:
         path = Path(path)
         target = Path(out) if out else (Path(f"{path.stem}.txt") if speakers else None)
         key = (target or path).stem
-        titles = track_titles(path)
-        if MIC_TRACK in titles and THEM_TRACK in titles:
-            labeled = by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them)
-        else:
-            samples = load(path)
-            found = phrases(samples, recognize)
-            if speakers:
-                from .speakers import label
-
-                labeled = label(found, samples, key, num_speakers)
-            else:
-                labeled = [(start, None, text) for start, _, text in found]
+        # короткие файлы - в фоновом процессе: модель там уже загружена
+        labeled = None if speakers else server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them,
+                                                     asr=os.environ.get("BORMO_ASR"))
+        if labeled is None:
+            if recognizer is None:
+                lower_priority()
+                recognizer = stt.Recognizer()
+            labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them)
         lines = []
         for start, who, text in labeled:
             line = f"{who}: {text}" if who else text

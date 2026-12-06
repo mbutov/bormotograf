@@ -48,7 +48,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 ## Команды
 
 ```bash
-bormo transcribe запись.m4a встреча.mp4   # [ММ:СС] текст, по фразам
+bormo transcribe запись.m4a встреча.mp4   # [ЧЧ:ММ:СС] текст, по фразам
 bormo transcribe --speakers созвон.mp4    # кто что сказал -> созвон.txt
 bormo say "Сборка прошла, тесты зелёные"  # озвучить
 echo "текст" | bormo say --voice denis    # из stdin, другой голос

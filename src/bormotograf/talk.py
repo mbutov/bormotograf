@@ -26,30 +26,68 @@ def _state():
     return path
 
 
+# кодек и частота по расширению: ogg/opus - голосовые Telegram и мессенджеров
+ENCODERS = {".ogg": ("libopus", 48000), ".opus": ("libopus", 48000), ".mp3": ("libmp3lame", None),
+            ".m4a": ("aac", None)}
+
+
+def write_wav(path, samples, rate):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
+
+
+def write_audio(path, samples, rate):
+    """Файл по расширению: wav, ogg и opus (Opus), mp3, m4a (AAC)."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in ENCODERS:
+        return write_wav(path, samples, rate)
+    import av
+
+    codec, out_rate = ENCODERS[suffix]
+    out_rate = out_rate or rate
+    pcm = (np.clip(samples, -1, 1) * 32767).astype(np.int16).reshape(1, -1)
+    frame = av.AudioFrame.from_ndarray(pcm, format="s16", layout="mono")
+    frame.sample_rate = rate
+    with av.open(str(path), "w", format="ogg" if suffix == ".opus" else None) as container:
+        stream = container.add_stream(codec, rate=out_rate, layout="mono")
+        if codec == "libopus":
+            stream.bit_rate = 32000  # речь: как голосовые Telegram
+        resampler = av.AudioResampler(format=stream.format.name, layout="mono", rate=out_rate,
+                                      frame_size=stream.codec_context.frame_size or None)
+        for chunk in resampler.resample(frame) + resampler.resample(None):
+            container.mux(stream.encode(chunk))
+        container.mux(stream.encode(None))
+
+
+def play_marked(samples, rate, speaker=None, host=None):
+    """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа."""
+    now = _state() / f"now.{time.time_ns()}"
+    now.write_text(str(time.time()))
+    try:
+        audio.play(samples, rate, speaker, host)
+    finally:
+        start = float(now.read_text())
+        now.unlink()
+        with open(_state() / "log", "a") as log:
+            log.write(f"{start} {time.time()}\n")
+
+
 def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None):
+    """Озвучить в этом процессе (без фонового `bormo serve`)."""
     ticket = _state() / f"queue.{time.time_ns()}"
     ticket.touch()
     try:
         synth = tts.engine(engine, voice, speed)
         samples = synth(text)
         if out:
-            with wave.open(str(out), "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(synth.rate)
-                w.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
+            write_audio(out, samples, synth.rate)
             return
         while any(t.name < ticket.name for t in _state().glob("queue.*")):
             time.sleep(0.1)
-        now = _state() / f"now.{ticket.name}"
-        now.write_text(str(time.time()))
-        try:
-            audio.play(samples, synth.rate, speaker, host)
-        finally:
-            start = float(now.read_text())
-            now.unlink()
-            with open(_state() / "log", "a") as log:
-                log.write(f"{start} {time.time()}\n")
+        play_marked(samples, synth.rate, speaker, host)
     finally:
         ticket.unlink(missing_ok=True)
 
@@ -75,8 +113,16 @@ def _is_echo(start, end):
 
 
 def chat(mic=None, host=None, out=None):
-    """Печатает фразы владельца построчно, пока не прервут (Ctrl+C)."""
-    recognize = stt.Recognizer()
+    """Печатает фразы владельца построчно, пока не прервут (Ctrl+C).
+
+    Распознаёт фоновый процесс (`bormo serve`): микрофон слушается сразу,
+    не дожидаясь загрузки модели.
+    """
+    import os
+
+    from .server import RemoteRecognizer
+
+    recognize = RemoteRecognizer(os.environ.get("BORMO_ASR"))
     phrases = []
     ready = threading.Event()
     stop = threading.Event()
