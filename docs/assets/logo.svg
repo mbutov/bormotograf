@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Бормотограф</title>
+  <rect width="64" height="64" rx="14" fill="#3d405b"/>
+  <path d="M7 45 H57" stroke="#f2cc8f" stroke-width="6" stroke-linecap="round"/>
+  <g fill="#f2cc8f"><circle cx="18.5" cy="27" r="13.5"/><circle cx="45.5" cy="27" r="13.5"/></g>
+  <g fill="#3d405b"><circle cx="18.5" cy="27" r="5.5"/><circle cx="45.5" cy="27" r="5.5"/></g>
+</svg>

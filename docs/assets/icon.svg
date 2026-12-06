@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Бормотограф</title>
+  <rect width="64" height="64" rx="14" fill="#3d405b"/>
+  <!-- лента под катушками -->
+  <path d="M8 42 H56" stroke="#f2cc8f" stroke-width="3.5" stroke-linecap="round"/>
+  <!-- катушки -->
+  <g fill="#f2cc8f">
+    <circle cx="19" cy="28" r="13"/>
+    <circle cx="45" cy="28" r="13"/>
+  </g>
+  <g fill="#3d405b">
+    <circle cx="19" cy="28" r="3.6"/>
+    <circle cx="45" cy="28" r="3.6"/>
+    <circle cx="19" cy="20" r="3"/><circle cx="12.1" cy="32" r="3"/><circle cx="25.9" cy="32" r="3"/>
+    <circle cx="45" cy="20" r="3"/><circle cx="38.1" cy="32" r="3"/><circle cx="51.9" cy="32" r="3"/>
+  </g>
+  <!-- головка записи -->
+  <rect x="27" y="45" width="10" height="7" rx="2" fill="#e07a5f"/>
+</svg>

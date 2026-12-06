@@ -1,5 +1,12 @@
 # Бормотограф
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mbutov/bormotograf/main/docs/assets/wordmark-dark.svg">
+    <img alt="бормотограф" src="https://raw.githubusercontent.com/mbutov/bormotograf/main/docs/assets/wordmark-light.svg" width="420">
+  </picture>
+</p>
+
 * [Описание](#overview)
 * [Установка](#install)
 * [Структура проекта](#structure)
