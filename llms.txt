@@ -7,9 +7,11 @@
 
 Установка: `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh` (Windows:
 `irm https://mbutov.github.io/bormotograf/install.ps1 | iex`) или `uv tool install
-git+https://github.com/mbutov/bormotograf`, затем `bormo setup`
-(модели около 320 МБ в `~/.cache/bormotograf`). Проверка: `bormo --help`,
-`bormo devices`.
+--python 3.13 bormotograf` (PyPI), затем `bormo setup`
+(модели около 320 МБ в `~/.cache/bormotograf`). Проверка: `bormo --version`,
+`bormo devices`. Обновить - `bormo update`. Раз в сутки при запуске bormo
+проверяет новую версию на PyPI и пишет в stderr строки `# доступна bormotograf
+...` и `# обновить: bormo update`; `BORMO_NO_UPDATE_CHECK=1` - не проверять.
 
 Команды:
 

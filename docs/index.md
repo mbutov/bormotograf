@@ -33,13 +33,14 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 ```
 
 Установщик ставит [uv](https://docs.astral.sh/uv/), если его нет, затем
-утилиту `bormo` и модели (около 320 МБ, один раз).
-Нужен git: утилита ставится из репозитория на GitHub.
+утилиту `bormo` с [PyPI](https://pypi.org/project/bormotograf/) и модели
+(около 320 МБ, один раз).
+Повторный запуск установщика обновляет утилиту.
 
 Вручную:
 
 ```bash
-uv tool install git+https://github.com/mbutov/bormotograf
+uv tool install --python 3.13 bormotograf
 bormo setup               # модели распознавания и синтеза
 bormo setup --speakers    # и модели разметки по говорящим, около 35 МБ
 bormo devices             # какие устройства звука видны
@@ -47,6 +48,39 @@ bormo devices             # какие устройства звука видн�
 
 Модели лежат в `~/.cache/bormotograf` (Windows: `%LOCALAPPDATA%\bormotograf`).
 Другой каталог задаёт переменная `BORMO_MODELS`.
+
+* `--python 3.13` - для самого нового Python у библиотеки распознавания
+  (sherpa-onnx) может ещё не быть готового пакета.
+* Подойдут и `pipx install bormotograf`, и `pip install bormotograf` в своё
+  окружение, но обновлять тогда придётся ими же.
+
+<a id="versions"></a>
+
+### Версии и обновление
+
+```bash
+bormo --version
+bormo update          # поставить последнюю версию
+bormo update 0.1.0    # или определённую
+```
+
+* Что изменилось в каждой версии - [Журнал изменений](changes.md).
+* Раз в сутки при запуске `bormo` проверяет на PyPI, нет ли новой версии, и
+  если есть - пишет в stderr, что её можно поставить командой
+  `bormo update`.
+  Ответ запоминается в кэше моделей (`update.json`), без сети проверка
+  молча пропускается.
+  Отключить - переменная `BORMO_NO_UPDATE_CHECK=1`.
+* `bormo update` ставит пакет с PyPI через uv и сохраняет Silero, если он
+  уже стоит.
+  В Windows запущенный `bormo.exe` нельзя заменить, поэтому новая версия
+  ставится сразу после выхода команды; обновление закончено, когда
+  появилась строка `готово: bormotograf ...`.
+* Утилиту, поставленную через pipx или pip, `bormo update` не обновляет и
+  подсказывает команду для них.
+* Номер версии - по [семантическому версионированию](https://semver.org/lang/ru/):
+  третья цифра - исправления, вторая - новые возможности, первая -
+  несовместимые изменения команд.
 
 <a id="commands"></a>
 

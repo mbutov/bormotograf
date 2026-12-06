@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | devices | say | chat | live | transcribe | speakers | name | voices."""
+"""Командная строка: bormo setup | update | devices | say | chat | live | transcribe | speakers | name | voices."""
 
 import argparse
 import sys
@@ -6,16 +6,30 @@ import sys
 from . import models
 
 
+def version():
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as installed
+
+    try:
+        return installed("bormotograf")
+    except PackageNotFoundError:  # исходники без установки
+        return "неизвестна"
+
+
 def main():
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(prog="bormo", description="Распознавание и синтез русской речи")
+    parser.add_argument("-V", "--version", action="version", version=f"bormotograf {version()}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("setup", help="скачать модели")
     p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
     p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
+
+    p = sub.add_parser("update", help="обновить bormotograf с PyPI")
+    p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
 
     sub.add_parser("devices", help="список устройств звука")
 
@@ -59,6 +73,11 @@ def main():
     p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
 
     args = parser.parse_args()
+    from . import update
+
+    if args.command == "update":
+        sys.exit(update.run(version(), args.target))
+    update.notify(version())
     if args.command == "setup":
         models.gigaam()
         models.vad()
