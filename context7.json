@@ -1,5 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
+  "url": "https://context7.com/mbutov/bormotograf",
+  "public_key": "pk_NQSkwelz56SrrGjr17etM",
   "projectTitle": "Бормотограф (bormo)",
   "description": "Распознавание и синтез русской речи на своём компьютере, без облака и GPU: голосовой разговор с агентом, расшифровка и запись звонков с разметкой по говорящим, распознавание файлов, озвучка текста. Командная утилита bormo, пакет bormotograf на PyPI.",
   "excludeFolders": [
