@@ -47,6 +47,7 @@ class Supervisor:
         self.sock.settimeout(1.0)
         self.port = self.sock.getsockname()[1]
         self.captures = {}  # путь журнала -> (описание, процесс)
+        self.muted = {}  # микрофоны, выключенные рабочим процессом: ключ -> команда, которая вернёт
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.worker = None
@@ -72,6 +73,22 @@ class Supervisor:
     def listing(self):
         with self.lock:
             return [dict(desc, alive=proc.poll() is None) for desc, proc in self.captures.values()]
+
+    def unmute_all(self):
+        """Рабочий процесс пропал посреди фразы - вернуть микрофоны."""
+        from . import mute
+
+        with self.lock:
+            commands, self.muted = list(self.muted.values()), {}
+        for command in commands:
+            try:
+                subprocess.run(command, capture_output=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        if commands:
+            print(f"# сторож: включила микрофоны, выключенные упавшим рабочим: {len(commands)}",
+                  file=sys.stderr, flush=True)
+        mute.restore_all()
 
     def release_all(self):
         for desc in self.listing():
@@ -106,6 +123,13 @@ class Supervisor:
                 answer = {"ok": True}
             elif msg.get("cmd") == "release":
                 self.release(msg["path"])
+                answer = {"ok": True}
+            elif msg.get("cmd") == "muted":  # рабочий выключил (command) или вернул (None) микрофон
+                with self.lock:
+                    if msg.get("command"):
+                        self.muted[msg["key"]] = msg["command"]
+                    else:
+                        self.muted.pop(msg["key"], None)
                 answer = {"ok": True}
             elif msg.get("cmd") == "captures":
                 answer = {"ok": True, "value": self.listing()}
@@ -153,6 +177,8 @@ class Supervisor:
                     print("# сторож: рабочий процесс не отвечает, перезапускаю", file=sys.stderr, flush=True)
                     self.worker.kill()
                     code = self.worker.wait()
+                self.worker.stdin.close()
+                self.unmute_all()
                 if code == 0:
                     return 0  # вышел сам: простой или --stop
                 now = time.time()
@@ -169,6 +195,10 @@ class Supervisor:
             self.sock.close()
             if self.worker and self.worker.poll() is None:
                 self.worker.kill()
+                self.worker.wait()
+            if self.worker and not self.worker.stdin.closed:
+                self.worker.stdin.close()
+            self.unmute_all()
             self.release_all()
 
 
@@ -230,7 +260,10 @@ def watch_stdin():
 
 
 def main():
-    from . import models
+    from . import models, mute
+
+    if mute.restore_all():  # прошлый запуск упал целиком, не вернув микрофон
+        print("# сторож: включила микрофон, оставшийся выключенным после сбоя", file=sys.stderr, flush=True)
 
     idle = sys.argv[1:]  # --idle N - рабочему процессу
     cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]

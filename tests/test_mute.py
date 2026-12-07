@@ -1,0 +1,95 @@
+"""Микрофон выключен на время подсказки: подменный pactl, возврат после сбоя."""
+
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bormotograf import models, mute, supervisor
+
+PACTL = """#!/bin/sh
+# подменный pactl: состояние микрофона в файле
+state="$(dirname "$0")/state"
+case "$1" in
+  get-source-mute) if [ "$(cat "$state" 2>/dev/null)" = 1 ]; then echo "Mute: yes"; else echo "Mute: no"; fi ;;
+  set-source-mute) echo "$3" > "$state"; echo "$3" >> "$(dirname "$0")/history" ;;
+esac
+"""
+
+
+class MuteTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        bin_dir = Path(self.tmp.name)
+        pactl = bin_dir / "pactl"
+        pactl.write_text(PACTL)
+        pactl.chmod(pactl.stat().st_mode | stat.S_IEXEC)
+        self.state, self.history = bin_dir / "state", bin_dir / "history"
+        for patcher in (mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                                                     "BORMO_MODELS": str(bin_dir / "home")}),
+                        mock.patch.object(mute, "target", return_value=([], "headset")),
+                        mock.patch.object(mute, "TAIL_S", 0),
+                        mock.patch.object(mute, "supported", return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def muted(self):
+        return self.state.exists() and self.state.read_text().strip() == "1"
+
+    def test_muted_during_phrase_and_restored(self):
+        told = []
+        with mute.Muted(notify=lambda key, command: told.append(command is not None)):
+            self.assertTrue(self.muted())
+            self.assertTrue((models.home() / "muted.json").exists())  # отметка - до выключения
+        self.assertFalse(self.muted())
+        self.assertFalse((models.home() / "muted.json").exists())
+        self.assertEqual(told, [True, False])  # сторожу: выключила, вернула
+
+    def test_user_muted_stays_muted(self):
+        self.state.write_text("1")
+        with mute.Muted():
+            pass
+        self.assertTrue(self.muted())
+        self.assertFalse(self.history.exists())  # не трогали
+
+    def test_restore_after_crash(self):
+        m = mute.Muted()
+        m.__enter__()  # процесс упал посреди фразы: __exit__ не будет
+        self.assertTrue(self.muted())
+        self.assertEqual(mute.restore_all(), 1)
+        self.assertFalse(self.muted())
+
+
+# рабочий выключает "микрофон" и падает: сторож должен вернуть его
+WORKER = r"""
+import sys
+from bormotograf import supervisor
+supervisor.call({"cmd": "muted", "key": "local:headset", "command": [sys.executable, "-c",
+                 "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('on')", sys.argv[1]]})
+sys.exit(1 if len(sys.argv) < 3 else 0)
+"""
+
+
+class SupervisorUnmuteTest(unittest.TestCase):
+    def test_supervisor_unmutes_after_worker_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            flag = Path(tmp) / "unmuted"
+            env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "BORMO_MODELS": tmp}
+            runs = Path(tmp) / "runs"
+            # первый запуск падает, второй выходит сам (обёртка считает запуски)
+            wrapper = (f"import pathlib, subprocess, sys; r = pathlib.Path({str(runs)!r}); "
+                       f"n = int(r.read_text()) + 1 if r.exists() else 1; r.write_text(str(n)); "
+                       f"sys.exit(subprocess.call([sys.executable, '-c', {WORKER!r}, {str(flag)!r}] + (['ok'] if n > 1 else [])))")
+            sup = supervisor.Supervisor([sys.executable, "-c", wrapper], Path(tmp) / "server.json", env=env)
+            with mock.patch.object(supervisor, "PING_S", 0.2), mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
+                self.assertEqual(sup.run(), 0)
+            self.assertEqual(flag.read_text(), "on")  # микрофон включён сторожем
+            self.assertEqual(sup.muted, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

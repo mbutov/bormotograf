@@ -419,7 +419,13 @@ class Server:
                 self._answer(conn, None)
                 continue
             try:
-                self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
+                if msg.get("mute_mic"):  # подсказка на звонке без наушников: собеседники её не услышат
+                    from . import mute
+
+                    with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor):
+                        self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
+                else:
+                    self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
                 self._answer(conn, {"ok": True})
             except Exception as e:  # noqa: BLE001
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
@@ -557,6 +563,17 @@ class Server:
         self.jobs.put(None)  # доиграть принятое и выйти
         for w in workers:
             w.join(timeout=600)
+
+
+def _tell_supervisor(key, command):
+    """Сторожу: микрофон выключен (command вернёт его) или уже включён (None)."""
+    from . import supervisor
+
+    if supervisor.address():
+        try:
+            supervisor.call({"cmd": "muted", "key": key, "command": command})
+        except OSError:
+            pass
 
 
 class LocalOnly(Exception):

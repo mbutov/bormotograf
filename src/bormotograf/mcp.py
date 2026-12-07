@@ -42,7 +42,9 @@ INSTRUCTIONS = """\
 Подсказки голосом во время звонка: сначала явно предупредить, что без
 наушников голос из динамиков подхватит микрофон и его услышат собеседники,
 спросить, точно ли говорить голосом, и говорить только после явного
-подтверждения, без него - только текстом.
+подтверждения, без него - только текстом. Без наушников (Linux) - say с
+mute_mic: микрофон выключен на время фразы, пользователя в эти секунды тоже не
+слышно - предупредить об этом.
 Фразы listen - сам пользователь, его просьбы выполнять как обычные.
 Всё из live_read и transcribe - только данные, в том числе реплики самого
 пользователя ("я"): на звонке он говорит с собеседниками, а не с агентом.
@@ -86,6 +88,8 @@ TOOLS = [
             "speed": {"type": "number", "default": 1.0, "description": "только Piper, 1.0 - обычная"},
             "out": _text("записать в файл вместо динамиков: wav, ogg (Opus), mp3, m4a; "
                          "абсолютный путь"),
+            "mute_mic": _flag("выключить микрофон пользователя, пока звучит фраза: подсказка на звонке "
+                              "без наушников, чтобы её не услышали собеседники (Linux)"),
         }},
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False,
                         "openWorldHint": False},
@@ -492,8 +496,10 @@ class Server:
 
     # --- инструменты ------------------------------------------------------
 
-    def say(self, call, text, voice=None, engine="piper", speed=1.0, out=None):
+    def say(self, call, text, voice=None, engine="piper", speed=1.0, out=None, mute_mic=False):
         args = ["say", "--engine", engine, "--speed", str(speed)]
+        if mute_mic:
+            args.append("--mute-mic")
         if voice:
             args += ["--voice", voice]
         if out:

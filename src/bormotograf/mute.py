@@ -1,0 +1,149 @@
+"""Микрофон выключен, пока звучит подсказка агента: `bormo say --mute-mic`.
+
+На звонке без наушников подсказку агента из динамиков слышит микрофон, а с
+ним и собеседники. С --mute-mic микрофон на время фразы выключается в
+системе (не в приложении звонка) и после неё возвращается в прежнее
+состояние: выключенный пользователем остаётся выключенным. Пока агент
+говорит, собеседники не слышат и пользователя.
+
+Выключается микрофон, который слушает bormo (--mic, BORMO_MIC, по умолчанию -
+вход гарнитуры), а с --ssh - микрофон по умолчанию на той машине. Пока только
+Linux (PulseAudio, PipeWire): `pactl set-source-mute`.
+
+Надёжность: команду, которая вернёт микрофон, фоновый процесс отдаёт сторожу
+и пишет в файл (muted.json). Упал рабочий процесс - микрофон возвращает
+сторож; упал и сторож - следующий запуск фонового процесса.
+"""
+
+import json
+import os
+import subprocess
+import sys
+
+from . import models
+
+TAIL_S = 0.4  # после фразы: отражения в комнате ещё доходят до микрофона
+PACTL = "XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
+
+
+def supported(host=None):
+    return bool(host) or sys.platform.startswith("linux")
+
+
+def target(mic=None, host=None):
+    """Команда pactl для нужного микрофона: [аргументы до "pactl ..."], имя источника."""
+    if host:
+        return ["ssh", host], "@DEFAULT_SOURCE@"
+    from . import audio
+
+    return [], audio.microphone(mic or os.environ.get("BORMO_MIC")).id
+
+
+def _pactl(prefix, *args):
+    if prefix:  # по ssh: одна строка для удалённой оболочки
+        return [*prefix, " ".join([PACTL, *args])]
+    return ["pactl", *args]
+
+
+def is_muted(prefix, source):
+    out = subprocess.run(_pactl(prefix, "get-source-mute", source), capture_output=True, text=True,
+                         timeout=10).stdout
+    return "yes" in out.lower()
+
+
+def set_muted(prefix, source, muted):
+    subprocess.run(_pactl(prefix, "set-source-mute", source, "1" if muted else "0"), check=True,
+                   capture_output=True, timeout=10)
+
+
+def restore_command(prefix, source):
+    return _pactl(prefix, "set-source-mute", source, "0")
+
+
+# --- отметка "выключен нами": переживает падение процессов ---------------------
+
+
+def _state():
+    return models.home() / "muted.json"
+
+
+def remember(key, command):
+    path = _state()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data[key] = command
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def forget(key):
+    path = _state()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    data.pop(key, None)
+    if data:
+        path.write_text(json.dumps(data), encoding="utf-8")
+    else:
+        path.unlink(missing_ok=True)
+
+
+def restore_all():
+    """Вернуть все микрофоны, выключенные нами и не возвращённые (после сбоя)."""
+    path = _state()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    for command in data.values():
+        try:
+            subprocess.run(command, capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    path.unlink(missing_ok=True)
+    return len(data)
+
+
+class Muted:
+    """Контекст: микрофон выключен на время фразы, потом - как было."""
+
+    def __init__(self, mic=None, host=None, notify=None):
+        self.mic, self.host, self.notify = mic, host, notify  # notify(key, command|None) - сторожу
+        self.active = False
+
+    def __enter__(self):
+        if not supported(self.host):
+            print("# --mute-mic пока только для Linux", file=sys.stderr, flush=True)
+            return self
+        try:
+            self.prefix, self.source = target(self.mic, self.host)
+            if is_muted(self.prefix, self.source):
+                return self  # выключил пользователь - так и оставить
+            self.key = f"{self.host or 'local'}:{self.source}"
+            command = restore_command(self.prefix, self.source)
+            remember(self.key, command)  # сначала отметка, потом выключение
+            if self.notify:
+                self.notify(self.key, command)
+            set_muted(self.prefix, self.source, True)
+            self.active = True
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"# не удалось выключить микрофон: {e}", file=sys.stderr, flush=True)
+        return self
+
+    def __exit__(self, *exc):
+        if not self.active:
+            return False
+        import time
+
+        time.sleep(TAIL_S)
+        try:
+            set_muted(self.prefix, self.source, False)
+        except (OSError, subprocess.SubprocessError) as e:
+            print(f"# не удалось включить микрофон: {e}", file=sys.stderr, flush=True)
+            return False
+        forget(self.key)
+        if self.notify:
+            self.notify(self.key, None)
+        return False

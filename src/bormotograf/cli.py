@@ -48,6 +48,9 @@ def main():
     p.add_argument("--ssh", metavar="ХОСТ", help="играть на другой машине (Linux)")
     p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
     p.add_argument("-n", "--dry-run", action="store_true", help="только напечатать, как текст будет прочитан")
+    p.add_argument("--mute-mic", action="store_true",
+                   help="выключить микрофон, пока звучит фраза: подсказка на звонке без наушников (Linux)")
+    p.add_argument("--mic", help="какой микрофон выключать с --mute-mic, по умолчанию тот, что слушает bormo")
 
     p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает say)")
     p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
@@ -138,10 +141,11 @@ def main():
             update.ensure_torch()
             silero_model()
         if text.strip() and not server.request(cmd="say", text=text, engine=args.engine, voice=args.voice,
-                                               speed=args.speed, speaker=args.speaker, ssh=args.ssh, out=out):
+                                               speed=args.speed, speaker=args.speaker, ssh=args.ssh, out=out,
+                                               mute_mic=args.mute_mic, mic=args.mic):
             from .talk import say
 
-            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out)
+            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
     elif args.command == "serve":
         from . import server
 

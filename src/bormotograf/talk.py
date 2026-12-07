@@ -78,7 +78,7 @@ def play_marked(samples, rate, speaker=None, host=None):
         trim(_state() / "log", limit=64 << 10, keep=4 << 10)  # эху нужны последние 20 строк
 
 
-def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None):
+def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None, mute_mic=False, mic=None):
     """Озвучить в этом процессе (без фонового `bormo serve`)."""
     ticket = _state() / f"queue.{time.time_ns()}"
     ticket.touch()
@@ -90,7 +90,13 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
             return
         while any(t.name < ticket.name for t in _state().glob("queue.*")):
             time.sleep(0.1)
-        play_marked(samples, synth.rate, speaker, host)
+        if mute_mic:
+            from . import mute
+
+            with mute.Muted(mic, host):
+                play_marked(samples, synth.rate, speaker, host)
+        else:
+            play_marked(samples, synth.rate, speaker, host)
     finally:
         ticket.unlink(missing_ok=True)
 
