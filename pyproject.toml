@@ -33,6 +33,7 @@ dependencies = [
     "soundcard>=0.4.3",
     "av>=12",
     "num2words>=0.5.14",
+    "huggingface-hub>=0.34",
 ]
 
 [project.urls]

@@ -5,15 +5,18 @@
 > голосовой разговор с агентом, расшифровка и запись звонков,
 > распознавание аудио- и видеофайлов, озвучка текста.
 
-Установка: `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh`, в
-Windows - `irm https://mbutov.github.io/bormotograf/install.ps1 | iex`.
-Установщик ставит uv, последнюю версию bormotograf с PyPI и модели.
-Определённая версия - `BORMO_VERSION=0.1.0` перед `sh`. Без установщика -
-`uv tool install --python 3.13 bormotograf` (`--python 3.13` - для новейшего
-Python нет готовых пакетов sherpa-onnx), затем `bormo setup`. Обновить -
-`bormo update [ВЕРСИЯ]`.
-Модели около 320 МБ на диске в `~/.cache/bormotograf` (Windows -
-`%LOCALAPPDATA%\bormotograf`, свой каталог - `BORMO_MODELS`), все модели с
+Установка - пакет `bormotograf` с PyPI, с согласия пользователя:
+`uv tool install --python 3.13 bormotograf`, затем `bormo setup` (модели).
+`--python 3.13` - для новейшего Python нет готовых пакетов sherpa-onnx.
+Определённая версия - `bormotograf==0.5.0`. Если uv нет - предложить
+пользователю поставить его по https://docs.astral.sh/uv/getting-started/installation/
+(или пакетным менеджером системы). Установщик для людей, который ставит и uv,
+и модели, описан на https://mbutov.github.io/bormotograf/#install.
+Обновить - `bormo update [ВЕРСИЯ]`.
+Модели около 320 МБ: с Hugging Face в общий кэш HF (`~/.cache/huggingface/hub`,
+`HF_HOME`, зеркало - `HF_ENDPOINT`), если HF недоступен - с GitHub в
+`~/.cache/bormotograf` (Windows - `%LOCALAPPDATA%\bormotograf`, свой каталог -
+`BORMO_MODELS`); там же детектор речи, Silero и служебные файлы. Все модели с
 размерами и ссылками: https://mbutov.github.io/bormotograf/#models. Проверка:
 `bormo --version`, `bormo devices`. Раз в сутки при запуске bormo
 проверяет новую версию и пишет в stderr строки `# доступна bormotograf ...` и
@@ -117,9 +120,10 @@ https://mbutov.github.io/bormotograf/#record-agent
   следующий говорящий, представления, кто ведёт встречу) таблицей с
   доводами; `bormo name` - только после согласия пользователя. Не уверен -
   оставить `Говорящий N`.
-- Отпечатки голосов (`voices/` в кэше моделей) - биометрия: не выводить, не
-  копировать, не коммитить. Отпечатки говорящих отдельной записи нужны для
-  `bormo name` и удаляются через 30 дней без изменений, справочник остаётся.
+- Отпечатки голосов (`voices/` в `~/.cache/bormotograf`) - биометрия: не
+  выводить, не копировать, не коммитить. Отпечатки говорящих отдельной записи
+  нужны для `bormo name` и удаляются через 30 дней без изменений, справочник
+  остаётся.
 
 ## Документация
 

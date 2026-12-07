@@ -116,7 +116,7 @@ def main():
             models.voice(name)
         if args.speakers:
             models.embedding()
-        print(f"bormotograf {version()}, модели в {models.home()}")
+        print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices
 

@@ -579,87 +579,110 @@ bormo voices --forget "Иванов Иван"       # забыть челове�
 
 ## Модели
 
-Модели скачиваются в кэш пользователя, общий для всех установок
-`bormo` на машине:
+Модели скачиваются с [Hugging Face](https://huggingface.co/csukuangfj) в
+общий кэш Hugging Face: `~/.cache/huggingface/hub`, свой каталог -
+переменные `HF_HOME` или `HF_HUB_CACHE`.
+Его же используют другие программы, работающие с моделями Hugging Face
+(transformers, faster-whisper и др.): одна и та же модель не скачивается
+дважды.
+
+* Версии моделей закреплены, обновление `bormo` не подменяет их молча.
+* Зеркало Hugging Face - переменная `HF_ENDPOINT`, например
+  `HF_ENDPOINT=https://hf-mirror.com`.
+* `HF_HUB_OFFLINE=1` - не обращаться к сети, брать только скачанное.
+* Если Hugging Face недоступен, модель скачивается из релизов
+  [sherpa-onnx на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases) в
+  каталог `bormotograf`, а час после неудачи `bormo` к Hugging Face не
+  обращается.
+  Когда Hugging Face снова доступен, модель переносится в его кэш.
+* Детектора речи Silero VAD в нужной версии на Hugging Face нет, он всегда
+  скачивается с GitHub, Silero TTS - с сайта `models.silero.ai`; оба лежат в
+  каталоге `bormotograf`.
+
+Каталог `bormotograf`:
 
 * Linux и macOS - `~/.cache/bormotograf`, а если задана `XDG_CACHE_HOME`, то
-  `$XDG_CACHE_HOME/bormo`.
+  `$XDG_CACHE_HOME/bormotograf`.
 * Windows - `%LOCALAPPDATA%\bormotograf`.
 * Свой каталог задаёт переменная `BORMO_MODELS`.
 
-Модели скачиваются из релизов
-[sherpa-onnx на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases),
-Silero TTS - с сайта `models.silero.ai`, ссылки на каждую - в
-[Откуда модели](#models-sources).
+До версии 0.6.0 все модели лежали в каталоге `bormotograf`.
+При первом обращении к модели `bormo` переносит её в кэш Hugging Face:
+файлы, совпавшие по хешу с Hugging Face, связываются жёсткой ссылкой или
+копируются, скачиваются только недостающие, затем прежний каталог
+модели удаляется.
+У голосов Piper на Hugging Face своя сборка файла голоса, поэтому при
+переносе скачивается только он, 63 МБ на голос.
+
 `bormo setup` скачивает только недостающее.
 Любая команда при первом запуске сама докачивает нужную ей модель.
+Ссылки на каждую модель - в [Откуда модели](#models-sources).
 
-| Модель | Для чего | Когда скачивается | Скачать, МБ | На диске, МБ |
-|---|---|---|---|---|
-| GigaAM v4 | распознавание | `bormo setup` | 159 | 237 |
-| GigaAM v3 | распознавание только русского (`--asr ru`) | `bormo setup --asr ru` или первый запуск с `--asr ru` | 162 | 222 |
-| Silero VAD | отсев шума, нарезка записей | `bormo setup` | 0.6 | 0.6 |
-| Piper `dmitri` | синтез, мужской голос по умолчанию | `bormo setup` | 64 | 79 |
-| Piper `denis` | синтез, мужской голос | `bormo setup --voice denis` или первый `say --voice denis` | 64 | 79 |
-| Piper `irina` | синтез, женский голос | `bormo setup --voice irina` или первый `say --voice irina` | 64 | 79 |
-| Piper `ruslan` | синтез, мужской голос, только некоммерческое использование | `bormo setup --voice ruslan` или первый `say --voice ruslan` | 64 | 79 |
-| 3D-Speaker CAM++ | отпечатки голосов | `bormo setup --speakers` или первый `transcribe --speakers` | 27 | 27 |
-| Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | первый `say --engine silero` | 139 | 139 |
+| Модель | Для чего | Когда скачивается | Размер, МБ |
+|---|---|---|---|
+| GigaAM v4 | распознавание | `bormo setup` | 237 |
+| GigaAM v3 | распознавание только русского (`--asr ru`) | `bormo setup --asr ru` или первый запуск с `--asr ru` | 222 |
+| Silero VAD | отсев шума, нарезка записей | `bormo setup` | 0.6 |
+| Piper `dmitri` | синтез, мужской голос по умолчанию | `bormo setup` | 79 |
+| Piper `denis` | синтез, мужской голос | `bormo setup --voice denis` или первый `say --voice denis` | 79 |
+| Piper `irina` | синтез, женский голос | `bormo setup --voice irina` или первый `say --voice irina` | 79 |
+| Piper `ruslan` | синтез, мужской голос, только некоммерческое использование | `bormo setup --voice ruslan` или первый `say --voice ruslan` | 79 |
+| 3D-Speaker CAM++ | отпечатки голосов | `bormo setup --speakers` или первый `transcribe --speakers` | 27 |
+| Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | первый `say --engine silero` | 139 |
 
-Русских голосов Piper в релизах sherpa-onnx четыре, все перечислены.
-У каждого есть облегчённые сборки int8 (20 МБ) и fp16 (34 МБ), `bormo`
-их пока не использует.
+С Hugging Face модели скачиваются без сжатия, размер загрузки равен
+размеру на диске; архивы GitHub на треть меньше.
 
 Итого:
 
-* `bormo setup` - скачать около 225 МБ, на диске около 320 МБ.
+* `bormo setup` - около 320 МБ.
 * `bormo setup --speakers` - ещё 27 МБ.
-* Каждый дополнительный голос Piper - 64 МБ скачать, 79 МБ на диске, все
-  четыре - 256 и 316 МБ.
+* Каждый дополнительный голос Piper - 79 МБ, все четыре - 316 МБ.
 * Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`.
 
-В том же каталоге лежат:
+В каталоге `bormotograf` лежат ещё:
 
 * `voices/` - справочник голосов для разметки по говорящим, это биометрия
   ([Кто что сказал](#speakers)).
 * `playing/` - служебные отметки очереди ответов `say`.
 
-Удалить модели - удалить каталог, при следующем запуске нужные скачаются
-заново.
+Удалить модели - удалить их из кэша Hugging Face (`hf cache rm` или каталоги
+`models--csukuangfj--...`) и каталог `bormotograf`, при следующем запуске
+нужные скачаются заново.
 
 <a id="models-sources"></a>
 
 ### Откуда модели
 
-Для каждой модели - проект, где она создана, и файл, который скачивает
-`bormo`.
+Для каждой модели - проект, где она создана, репозиторий на Hugging Face,
+откуда её скачивает `bormo`, и запасной источник на GitHub.
 Модели sherpa-onnx - те же модели, переведённые в формат ONNX.
 
 * GigaAM, распознавание - [проект
   GigaAM](https://github.com/salute-developers/GigaAM) (Сбер):
     * v4, русский и английский -
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2),
+       [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2),
     * v3, только русский -
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2).
+       [Hugging Face](https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2).
 * Silero VAD, детектор речи - [проект
   Silero VAD](https://github.com/snakers4/silero-vad),
   [файл модели](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx).
 * Piper, синтез - [проект Piper](https://github.com/OHF-Voice/piper1-gpl),
   описание и лицензия каждого голоса - на Hugging Face:
     * `dmitri` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium),
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2),
+       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-dmitri-medium), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2),
     * `denis` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium),
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2),
+       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2),
     * `irina` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium),
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2),
+       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2),
     * `ruslan` - [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/ruslan/medium),
-       [архив](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-ruslan-medium.tar.bz2).
+       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-ruslan-medium), [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-ruslan-medium.tar.bz2).
 * CAM++, отпечатки голосов - [проект
   3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba),
   [описание
   модели](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced),
-  [файл
-  модели](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx).
+  [Hugging Face](https://huggingface.co/csukuangfj/speaker-embedding-models),
+  [файл на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx).
 * Silero TTS, синтез - [проект
   Silero Models](https://github.com/snakers4/silero-models),
   [файл модели v5.5](https://models.silero.ai/models/tts/ru/v5_5_ru.pt).

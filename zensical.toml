@@ -11,7 +11,7 @@ repo_url = "https://github.com/mbutov/bormotograf"
 repo_name = "mbutov/bormotograf"
 edit_uri = "edit/main/docs/"
 docs_dir = "docs"
-site_dir = "site"
+site_dir = "local/site"
 
 [project.theme]
 # превью ссылок (Open Graph) и описание проекта для поисковиков, см. overrides/main.html
