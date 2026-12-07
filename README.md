@@ -3,6 +3,10 @@
   <img alt="бормотограф" src="https://raw.githubusercontent.com/mbutov/bormotograf/main/docs/assets/wordmark-light.svg" width="420">
 </picture>
 
+[![PyPI](https://img.shields.io/pypi/v/bormotograf)](https://pypi.org/project/bormotograf/)
+[![CI](https://github.com/mbutov/bormotograf/actions/workflows/ci.yml/badge.svg)](https://github.com/mbutov/bormotograf/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/mbutov/bormotograf)](LICENSE)
+
 Распознавание и синтез русской речи на своём компьютере, без облака и без
 GPU: утилита `bormo` для агентов и людей.
 
