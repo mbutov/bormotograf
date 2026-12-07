@@ -6,11 +6,12 @@
 
 Журнал одного источника - каталог:
 
-* `NNNNNN.pcm` - сегменты по SEGMENT_S секунд, 16 кГц, моно, int16;
+* `NNNNNN.pcm` - сегменты по SEGMENT_S секунд, моно, int16, частота - в
+  info.json (захват пишет CAPTURE_RATE: запись звонка берёт звук отсюда же);
   хранятся последние KEEP_SEGMENTS, старые удаляет писатель;
 * `clock` - строки "номер_сэмпла время": раз в секунду, по ним сэмплу
   сопоставляется время по часам (общим для всех источников);
-* `info.json` - имя устройства и pid процесса захвата;
+* `info.json` - имя устройства, pid процесса захвата и частота;
 * `error` - ошибка устройства, `end` - захват закончен.
 
 Журнал - это звук разговора: он лежит в памяти (XDG_RUNTIME_DIR, tmpfs), а не
@@ -30,8 +31,33 @@ from .stt import RATE
 
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
-SEGMENT = SEGMENT_S * RATE  # сэмплов в сегменте
-CLOCK_EVERY = RATE  # отметка времени раз в секунду
+CAPTURE_RATE = 48000  # частота журнала: качество записи; распознаванию - RATE через Downsampler
+
+
+class Downsampler:
+    """Понижение частоты в целое число раз: фильтр против наложения и каждый factor-й отсчёт.
+
+    Состояние между вызовами: поток режется на куски как угодно, результат тот же.
+    """
+
+    def __init__(self, factor, taps=63):
+        self.factor = factor
+        cutoff = 0.45 / factor  # доля частоты дискретизации, чуть ниже новой половины
+        n = np.arange(taps) - (taps - 1) / 2
+        h = 2 * cutoff * np.sinc(2 * cutoff * n) * np.hamming(taps)
+        self.h = (h / h.sum()).astype(np.float32)
+        self.tail = np.zeros(taps - 1, dtype=np.float32)
+        self.count = 0  # входных отсчётов обработано
+
+    def __call__(self, x):
+        if self.factor == 1:
+            return x
+        buf = np.concatenate([self.tail, x])
+        y = np.convolve(buf, self.h, mode="valid")  # y[k] - фильтр, кончающийся на x[k]
+        out = y[(-self.count) % self.factor::self.factor]  # глобальные номера, кратные factor
+        self.count += len(x)
+        self.tail = buf[len(buf) - (len(self.h) - 1):]
+        return out.astype(np.float32)
 
 
 def root():
@@ -51,10 +77,12 @@ def root():
 class Writer:
     """Пишет кадры источника в журнал; используется процессом захвата."""
 
-    def __init__(self, path, name=""):
+    def __init__(self, path, name="", rate=RATE):
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
-        (self.path / "info.json").write_text(json.dumps({"name": name, "pid": os.getpid(), "rate": RATE},
+        self.rate = rate
+        self.segment = SEGMENT_S * rate  # сэмплов в сегменте
+        (self.path / "info.json").write_text(json.dumps({"name": name, "pid": os.getpid(), "rate": rate},
                                                         ensure_ascii=False), encoding="utf-8")
         self.count = 0  # сэмплов записано
         self.file = None
@@ -67,12 +95,12 @@ class Writer:
             # время конца кадра, который сейчас пишется
             self.clock.write(f"{self.count + len(pcm)} {time.time():.4f}\n")
             self.clock.flush()
-            self.next_mark += CLOCK_EVERY
+            self.next_mark += self.rate  # отметка раз в секунду
         while len(pcm):
-            segment, offset = divmod(self.count, SEGMENT)
+            segment, offset = divmod(self.count, self.segment)
             if offset == 0 or self.file is None:
                 self._open(segment)
-            part = pcm[:SEGMENT - offset]
+            part = pcm[:self.segment - offset]
             self.file.write(part.tobytes())
             self.file.flush()
             self.count += len(part)
@@ -103,13 +131,32 @@ def fail(path, error):
 
 
 class Reader:
-    """Читает журнал источника с позиции: кадры и их время по часам."""
+    """Читает журнал источника с позиции: кадры и их время по часам.
 
-    def __init__(self, path, position=0):
+    position и номера сэмплов - в частоте журнала; rate - частота, в которой
+    отдавать звук (распознаванию - RATE), по умолчанию как в журнале.
+    """
+
+    def __init__(self, path, position=0, rate=None):
         self.path = Path(path)
-        self.position = position  # следующий сэмпл
+        self.position = position  # следующий сэмпл журнала
         self.marks = []  # [(сэмпл, время)]
         self.clock_offset = 0
+        self.wanted = rate
+        self.native = None  # частота журнала: из info.json, когда захват его запишет
+
+    def _rate(self):
+        """Частота журнала известна? Захват пишет info.json, открыв устройство."""
+        if self.native is None:
+            rate = self.info().get("rate")
+            if not rate:
+                return False
+            self.native = int(rate)
+            self.rate = self.wanted or self.native
+            self.factor = max(self.native // self.rate, 1)
+            self.segment = SEGMENT_S * self.native
+            self.down = Downsampler(self.factor)
+        return True
 
     def _read_clock(self):
         try:
@@ -133,22 +180,27 @@ class Reader:
         if not self.marks:
             return time.time()
         best = min(self.marks, key=lambda m: abs(m[0] - index))
-        return best[1] + (index - best[0]) / RATE
+        return best[1] + (index - best[0]) / (self.native if self._rate() else RATE)
 
     def read(self, max_samples=RATE):
-        """Новые сэмплы после позиции (может быть пусто), float32."""
+        """Новые сэмплы после позиции (может быть пусто), float32, в частоте rate."""
+        if not self._rate():
+            return np.zeros(0, dtype=np.float32)
+        return self.down(self._read_native(max_samples * self.factor))
+
+    def _read_native(self, max_samples):
         out = []
         need = max_samples
         while need > 0:
-            segment, offset = divmod(self.position, SEGMENT)
+            segment, offset = divmod(self.position, self.segment)
             try:
                 with open(self.path / f"{segment:06d}.pcm", "rb") as f:
                     f.seek(offset * 2)
-                    data = f.read(min(need, SEGMENT - offset) * 2)
+                    data = f.read(min(need, self.segment - offset) * 2)
             except FileNotFoundError:
                 oldest = self._oldest_segment()
                 if oldest is not None and oldest > segment:  # отстали дольше, чем хранится, - догнать
-                    self.position = oldest * SEGMENT
+                    self.position = oldest * self.segment
                     continue
                 break
             n = len(data) // 2
@@ -157,23 +209,29 @@ class Reader:
             out.append(np.frombuffer(data[:n * 2], dtype="<i2"))
             self.position += n
             need -= n
-            if offset + n < SEGMENT:
+            if offset + n < self.segment:
                 break
         if not out:
             return np.zeros(0, dtype=np.float32)
         return np.concatenate(out).astype(np.float32) / 32768
 
     def audio(self, start_t, end_t):
-        """Звук за [start_t, end_t] по часам, тишина там, где журнала нет (для отсева эха)."""
+        """Звук за [start_t, end_t] по часам в частоте rate, тишина там, где журнала нет."""
         self._read_clock()
-        n = max(int((end_t - start_t) * RATE), 0)
+        if not self._rate():
+            return np.zeros(max(int((end_t - start_t) * (self.wanted or RATE)), 0), dtype=np.float32)
+        n = max(int((end_t - start_t) * self.rate), 0)
         out = np.zeros(n, dtype=np.float32)
         if not self.marks or n == 0:
             return out
         base_i, base_t = min(self.marks, key=lambda m: abs(m[1] - start_t))
-        first = base_i + int(round((start_t - base_t) * RATE))
-        lead = max(-first, 0)
-        data = Reader(self.path, max(first, 0)).read(n - lead)
+        first = base_i + int(round((start_t - base_t) * self.native))
+        warm = len(self.down.h)  # фильтру нужно чуть-чуть звука до начала
+        reader = Reader(self.path, max(first - warm, 0), self.rate)
+        data = reader.read(n + warm // self.factor + 1)
+        skip = (first - max(first - warm, 0)) // self.factor
+        lead = max(-first, 0) // self.factor
+        data = data[skip:]
         out[lead:lead + len(data)] = data[: n - lead]
         return out
 

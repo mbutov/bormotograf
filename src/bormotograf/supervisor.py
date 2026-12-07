@@ -1,0 +1,255 @@
+"""Сторож фонового процесса: `bormo serve` запускает его, а он - рабочий процесс.
+
+Рабочий процесс (модели, звук, распознавание) может упасть или зависнуть.
+Сторож нарочно маленький - без numpy и моделей - и делает три вещи:
+
+* запускает рабочий процесс, раз в PING_S проверяет, что тот отвечает, и
+  перезапускает его при падении или зависании (не больше MAX_RESTARTS за
+  RESTART_WINDOW_S, иначе сдаётся);
+* держит процессы захвата звука (capture.py): они переживают падение
+  рабочего, журнал продолжает писаться, и новый рабочий дочитывает его со
+  своей позиции - фразы не теряются;
+* когда рабочий завершился сам (простой, `bormo serve --stop`), закрывает
+  захваты и выходит.
+
+Рабочий процесс управляет захватами через сторожа: команды capture, release,
+captures по локальному сокету с ключом (адрес - переменная BORMO_SUPERVISOR).
+Закрыт stdin рабочего - сторожа нет, рабочий выходит; закрыт stdin захвата -
+выходит захват: без хозяина микрофон не остаётся открытым.
+"""
+
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+# Windows: дочерние процессы без своих окон консоли
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+PING_S = 2.0
+PING_FAILS = 3  # столько неответов подряд - завис
+MAX_RESTARTS = 5
+RESTART_WINDOW_S = 60
+
+
+class Supervisor:
+    def __init__(self, worker_cmd, info_path, env=None, capture_cmd=None):
+        """capture_cmd(kind, spec, host, path) -> команда процесса захвата (подменяется в тестах)."""
+        self.worker_cmd, self.info_path = worker_cmd, info_path
+        self.capture_cmd = capture_cmd or _capture_cmd
+        self.env = dict(env or os.environ)
+        self.key = secrets.token_hex(16)
+        self.sock = socket.create_server(("127.0.0.1", 0))
+        self.sock.settimeout(1.0)
+        self.port = self.sock.getsockname()[1]
+        self.captures = {}  # путь журнала -> (описание, процесс)
+        self.lock = threading.Lock()
+        self.stopping = threading.Event()
+        self.worker = None
+        self.restarts = []
+
+    # --- захваты ------------------------------------------------------------
+
+    def capture(self, kind, spec, host, path):
+        with self.lock:
+            if path in self.captures:
+                return
+            proc = subprocess.Popen(self.capture_cmd(kind, spec, host, path), stdin=subprocess.PIPE,
+                                    stdout=subprocess.DEVNULL, **NO_WINDOW)
+            self.captures[path] = ({"kind": kind, "spec": spec, "host": host, "path": path}, proc)
+
+    def release(self, path):
+        with self.lock:
+            item = self.captures.pop(path, None)
+        if item:
+            _close(item[1])
+        shutil.rmtree(path, ignore_errors=True)  # звук разговора не храним
+
+    def listing(self):
+        with self.lock:
+            return [dict(desc, alive=proc.poll() is None) for desc, proc in self.captures.values()]
+
+    def release_all(self):
+        for desc in self.listing():
+            self.release(desc["path"])
+
+    # --- управление ---------------------------------------------------------
+
+    def _serve_control(self):
+        while not self.stopping.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except (TimeoutError, socket.timeout):
+                continue
+            except OSError:
+                return
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _handle(self, conn):
+        try:
+            conn.settimeout(10)
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return
+                data += chunk
+            msg = json.loads(data)
+            if msg.get("key") != self.key:
+                answer = {"ok": False, "error": "wrong key"}
+            elif msg.get("cmd") == "capture":
+                self.capture(msg["kind"], msg.get("spec"), msg.get("host"), msg["path"])
+                answer = {"ok": True}
+            elif msg.get("cmd") == "release":
+                self.release(msg["path"])
+                answer = {"ok": True}
+            elif msg.get("cmd") == "captures":
+                answer = {"ok": True, "value": self.listing()}
+            elif msg.get("cmd") == "ping":
+                answer = {"ok": True, "pid": os.getpid(), "restarts": len(self.restarts)}
+            else:
+                answer = {"ok": False, "error": "unknown command"}
+            conn.sendall((json.dumps(answer) + "\n").encode())
+        except (OSError, ValueError):
+            pass
+        finally:
+            conn.close()
+
+    # --- рабочий процесс ----------------------------------------------------
+
+    def _start_worker(self):
+        env = {**self.env, "BORMO_SUPERVISOR": f"{self.port}:{self.key}"}
+        self.worker = subprocess.Popen(self.worker_cmd, stdin=subprocess.PIPE, env=env, **NO_WINDOW)
+        self.started = time.time()
+
+    def _worker_answers(self):
+        """Рабочий отвечает на ping по адресу из своего server.json."""
+        try:
+            info = json.loads(self.info_path.read_text(encoding="utf-8"))
+            if info.get("pid") != self.worker.pid:
+                return time.time() - self.started < 120  # ещё загружается
+            with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as conn:
+                conn.sendall((json.dumps({"cmd": "ping", "key": info["key"]}) + "\n").encode())
+                return b'"ok": true' in conn.recv(4096)
+        except (OSError, ValueError, KeyError):
+            return time.time() - self.started < 120
+
+    def run(self):
+        threading.Thread(target=self._serve_control, daemon=True).start()
+        self._start_worker()
+        fails = 0
+        try:
+            while True:
+                try:
+                    code = self.worker.wait(PING_S)
+                except subprocess.TimeoutExpired:
+                    fails = 0 if self._worker_answers() else fails + 1
+                    if fails < PING_FAILS:
+                        continue
+                    print("# сторож: рабочий процесс не отвечает, перезапускаю", file=sys.stderr, flush=True)
+                    self.worker.kill()
+                    code = self.worker.wait()
+                if code == 0:
+                    return 0  # вышел сам: простой или --stop
+                now = time.time()
+                self.restarts = [t for t in self.restarts if now - t < RESTART_WINDOW_S] + [now]
+                if len(self.restarts) > MAX_RESTARTS:
+                    print(f"# сторож: рабочий процесс падает снова и снова (код {code}), выхожу",
+                          file=sys.stderr, flush=True)
+                    return 1
+                print(f"# сторож: рабочий процесс упал (код {code}), перезапускаю", file=sys.stderr, flush=True)
+                fails = 0
+                self._start_worker()
+        finally:
+            self.stopping.set()
+            self.sock.close()
+            if self.worker and self.worker.poll() is None:
+                self.worker.kill()
+            self.release_all()
+
+
+def _capture_cmd(kind, spec, host, path):
+    cmd = [sys.executable, "-m", "bormotograf.capture", kind, path]
+    if spec:
+        cmd += ["--spec", spec]
+    if host:
+        cmd += ["--ssh", host]
+    return cmd
+
+
+def _close(proc):
+    try:
+        proc.stdin.close()
+        proc.wait(5)
+    except (OSError, subprocess.TimeoutExpired):
+        proc.kill()
+
+
+# --- клиент для рабочего процесса ------------------------------------------
+
+
+def address():
+    """(порт, ключ) сторожа или None - рабочий запущен без сторожа."""
+    value = os.environ.get("BORMO_SUPERVISOR")
+    if not value:
+        return None
+    port, key = value.split(":", 1)
+    return int(port), key
+
+
+def call(message, timeout=10):
+    port, key = address()
+    with socket.create_connection(("127.0.0.1", port), timeout=timeout) as conn:
+        conn.sendall((json.dumps({**message, "key": key}) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = conn.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    answer = json.loads(data or b"{}")
+    if not answer.get("ok"):
+        raise OSError(answer.get("error") or "сторож не ответил")
+    return answer.get("value")
+
+
+def watch_stdin():
+    """В рабочем процессе: закрыт stdin - сторожа нет, выйти (захваты закроет он сам)."""
+    def run():
+        try:
+            sys.stdin.read()
+        except (OSError, ValueError):
+            pass
+        os._exit(3)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def main():
+    from . import models
+
+    idle = sys.argv[1:]  # --idle N - рабочему процессу
+    cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]
+    sup = Supervisor(cmd, models.home() / "server.json")
+    path = models.home() / "supervisor.json"
+    tmp = path.with_name(f"supervisor.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"pid": os.getpid(), "port": sup.port, "key": sup.key}), encoding="utf-8")
+    if sys.platform != "win32":
+        os.chmod(tmp, 0o600)
+    tmp.replace(path)
+    try:
+        return sup.run()
+    finally:
+        try:
+            if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                path.unlink()
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -125,7 +125,7 @@ def chat(mic=None, host=None, out=None):
 
     from . import server
 
-    stream = server.listen(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"))
+    stream = server.follow(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"))
     if stream:  # фоновый процесс слушает сам: эхо и голос агента он уже отсеял
         names, events = stream
         print(f"# слушаю: {names.get('mic', host or mic)}", file=sys.stderr, flush=True)

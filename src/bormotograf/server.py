@@ -120,7 +120,7 @@ def trim(path, limit=LOG_MAX, keep=LOG_KEEP):
 def _spawn(idle_min=None):
     trim(_log_path())
     log = open(_log_path(), "a", encoding="utf-8")
-    cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground"]
+    cmd = [sys.executable, "-m", "bormotograf.supervisor"]  # сторож запустит рабочий процесс
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
@@ -131,34 +131,47 @@ def _spawn(idle_min=None):
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
 
 
+def _supervisor_alive():
+    """Сторож жив: тогда рабочий процесс он запустит или перезапустит сам."""
+    try:
+        info = json.loads((models.home() / "supervisor.json").read_text(encoding="utf-8"))
+        return _call(info, {"cmd": "ping"}, timeout=3).get("ok")
+    except (OSError, ValueError, KeyError):
+        return False
+
+
 def _connect(idle_min=None):
     """Данные живого процесса текущей версии; при необходимости запустить его."""
     info = _read_info()
     if _alive(info):
         if info.get("version") == _version():
             return info
-        try:  # после обновления bormo старый процесс уступает место новому
+        try:  # после обновления bormo старый процесс уступает место новому (и сторож с ним)
             _call(info, {"cmd": "stop"}, timeout=30)
         except (OSError, ValueError):
             pass
     lock = models.home() / "server.lock"
+    owner, spawned = False, False
+    deadline = time.time() + START_TIMEOUT_S
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(fd)
-        owner = True
-    except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
-        owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
-        if owner:
-            lock.touch()
-    try:
-        if owner:
-            _spawn(idle_min)
-        deadline = time.time() + START_TIMEOUT_S
         while time.time() < deadline:
             info = _read_info()
             if info and info.get("version") == _version() and _alive(info):
                 return info
-            time.sleep(0.1)
+            if not spawned and not _supervisor_alive():  # сторожа нет - запустить, иначе ждать его рабочего
+                if not owner:
+                    try:
+                        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                        os.close(fd)
+                        owner = True
+                    except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
+                        owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
+                        if owner:
+                            lock.touch()
+                if owner:
+                    _spawn(idle_min)
+                    spawned = True
+            time.sleep(0.2)
         return None
     finally:
         if owner:
@@ -227,7 +240,51 @@ def listen(**message):
         finally:
             conn.close()
 
+    if message.get("raw"):  # запись: соединение держит источники, события не нужны
+        return first.get("names") or {}, first.get("paths") or {}, conn
     return first.get("names") or {}, events()
+
+
+RECONNECT_S = 90  # столько ждать нового рабочего процесса после обрыва
+
+
+def follow(**message):
+    """Фразы из фонового процесса, переживая его перезапуск: (имена устройств, итератор) или None.
+
+    Оборвалась связь (рабочий процесс упал, сторож его перезапускает) -
+    переподключиться и попросить фразы после последней полученной.
+    """
+    first = listen(**message)
+    if first is None:
+        return None
+    names, events = first
+
+    def run(events):
+        last = None
+        while True:
+            for event in events:
+                if "error" in event:
+                    yield event
+                    return
+                last = event["t"]
+                yield event
+            print("# связь с фоновым процессом прервалась, переподключаюсь", file=sys.stderr, flush=True)
+            deadline = time.time() + RECONNECT_S
+            again = None
+            while again is None and time.time() < deadline:
+                time.sleep(1)
+                try:
+                    again = listen(**message, since=last)
+                except SystemExit as e:
+                    yield {"error": str(e)}
+                    return
+            if again is None:
+                yield {"error": "фоновый процесс не вернулся"}
+                return
+            print("# снова на связи", file=sys.stderr, flush=True)
+            events = again[1]
+
+    return names, run(events)
 
 
 class RemoteRecognizer:
@@ -272,6 +329,10 @@ def stop(quiet=False):
     _call(info, {"cmd": "stop"}, timeout=60)
     for _ in range(100):
         if not _alive(info):
+            break
+        time.sleep(0.1)
+    for _ in range(150):  # и сторож: он закрывает захваты и выходит следом
+        if not _supervisor_alive():
             break
         time.sleep(0.1)
     time.sleep(0.5)  # Windows: файлы процесса освобождаются после выхода
@@ -451,11 +512,12 @@ class Server:
             specs = [(kind, msg.get("mic") if kind == "mic" else msg.get("speaker"),
                       msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
             try:
-                sid, names = self.hub.subscribe(specs, send, msg.get("asr"))
+                sid, names, paths = self.hub.subscribe(specs, send, msg.get("asr"), msg.get("since"),
+                                                       bool(msg.get("raw")))
             except SystemExit as e:
                 send({"ok": False, "error": str(e)})
                 return
-            send({"ok": True, "names": names})
+            send({"ok": True, "names": names, "paths": paths})
             while True:  # клиент ничего не шлёт, ждём закрытия
                 if not conn.recv(1024):
                     break
@@ -583,9 +645,19 @@ def serve(idle_min=None):
         else:
             recognizer(msg.get("asr"))
 
+    from . import supervisor
     from .hub import Hub
 
-    hub = Hub(recognize_phrase, talk._is_echo)
+    adopt = ()
+    if supervisor.address():
+        supervisor.watch_stdin()  # сторожа нет - выйти
+        try:
+            adopt = [c for c in supervisor.call({"cmd": "captures"}) if c.get("alive")]
+        except OSError:
+            adopt = ()
+        if adopt:
+            print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
+    hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt)
     server = Server(synthesize, talk.play_marked, talk.write_audio, idle_min, recognize, warm, hub)
 
     def ready(srv):

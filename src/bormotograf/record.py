@@ -9,10 +9,15 @@
 всего рабочего стола или каждого экрана отдельно. Экран пишется в его
 настоящем разрешении: уменьшенный не читается.
 
-Linux: экран - x11grab, звук ffmpeg берёт из PulseAudio/PipeWire сам.
-Windows: экран - gdigrab, а звук выхода ffmpeg записать не может (нет
-loopback WASAPI), поэтому звук пишет soundcard, как в `bormo live`, и
-передаёт ffmpeg сырым потоком по локальному TCP.
+Экран пишет ffmpeg: в Linux - x11grab, в Windows - gdigrab. Звук ffmpeg
+получает от bormo сырым потоком по локальному TCP:
+
+* обычно - из журналов фонового процесса (hub.py): тот же захват, что у
+  `bormo live`, одни часы для микрофона и собеседника; захват переживает
+  перезапуск рабочего процесса, а пропал журнал - запись переключается на
+  своё устройство и заполняет разрыв тишиной;
+* без фонового процесса - сама: soundcard в Windows (ffmpeg не умеет
+  записывать звук выхода WASAPI), в Linux - ffmpeg из PulseAudio/PipeWire.
 
 Остановить - q, Ctrl+C, `bormo record --stop` или сигнал TERM (Linux),
 файл закрывается правильно.
@@ -37,7 +42,7 @@ from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
 AUTO = "auto"
 DEFAULTS = {"mic": AUTO, "speaker": AUTO, "mix": True, "video": "none", "screens": [], "fps": 15, "crf": 23}
 WINDOWS = sys.platform == "win32"
-RATE = 48000  # звук soundcard в Windows
+RATE = 48000  # звук в ffmpeg: soundcard и журналы захвата (journal.CAPTURE_RATE)
 MONITOR = re.compile(r"^\s*\d+: \S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)\s+(\S+)")
 
 
@@ -315,8 +320,116 @@ class Feeder:
         self.thread.join(timeout=2)
 
 
+class JournalFeeder:
+    """Звук из журнала фонового процесса в ffmpeg по локальному TCP.
+
+    Читает журнал с того сэмпла, что звучал в момент подключения ffmpeg
+    (общие часы журналов): микрофон и собеседник не расходятся. Пропал журнал
+    (захват остановлен) - переключается на своё устройство, а разрыв
+    заполняет тишиной, чтобы звук не отстал от видео.
+    """
+
+    def __init__(self, path, device):
+        self.path, self.device = path, device
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        self.stop = threading.Event()
+        self.error = None
+        self.switched = False
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def url(self):
+        return f"tcp://127.0.0.1:{self.port}"
+
+    def run(self):
+        from . import journal
+
+        try:
+            conn, _ = self.server.accept()
+            with Feeder.lock:
+                Feeder.started = Feeder.started or time.monotonic()
+                JournalFeeder.wall = getattr(JournalFeeder, "wall", None) or time.time()
+            t0 = JournalFeeder.wall
+            reader = journal.Reader(self.path)
+            with conn:
+                sent = 0  # сэмплов отдано
+                for _ in range(100):  # отметка времени появится через доли секунды
+                    reader._read_clock()
+                    if reader.marks and reader._rate():
+                        break
+                    time.sleep(0.05)
+                if reader.marks and reader._rate():
+                    base_i, base_t = min(reader.marks, key=lambda m: abs(m[1] - t0))
+                    first = base_i + int(round((t0 - base_t) * reader.native))
+                    if first < 0:  # журнал начался позже: тишина до его начала
+                        conn.sendall(bytes(4 * -first))
+                        sent += -first
+                    reader.position = max(first, 0)
+                while not self.stop.is_set():
+                    data = reader._read_native(RATE // 10) if reader._rate() else []
+                    if len(data):
+                        conn.sendall(data.astype("<f4").tobytes())
+                        sent += len(data)
+                        continue
+                    if not self.path.exists() or reader.ended() or reader.error():
+                        self._fallback(conn, t0, sent)
+                        return
+                    time.sleep(0.02)
+        except OSError as e:  # ffmpeg закрыл вход
+            self.error = e
+        finally:
+            self.server.close()
+
+    def _fallback(self, conn, t0, sent):
+        """Журнала больше нет: своё устройство, разрыв - тишиной."""
+        import warnings
+
+        warnings.filterwarnings("ignore", message="data discontinuity")
+        self.switched = True
+        print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
+        with self.device.recorder(samplerate=RATE, channels=1, blocksize=1024) as rec:
+            gap = int((time.time() - t0) * RATE) - sent
+            if gap > 0:
+                conn.sendall(bytes(4 * gap))
+            while not self.stop.is_set():
+                conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+
+    def close(self):
+        self.stop.set()
+        self.thread.join(timeout=2)
+
+
+def hold_sources(settings):
+    """Источники звука у фонового процесса: (соединение, {подпись: путь журнала}) или None."""
+    if os.environ.get("BORMO_NO_SERVER"):
+        return None
+    from . import server
+
+    sources, labels = [], {}
+    if settings["mic"]:
+        sources.append("mic")
+        labels["mic"] = MIC_TRACK
+    if settings["speaker"]:
+        sources.append("out")
+        labels["out"] = THEM_TRACK
+    if not sources:
+        return None
+    try:
+        held = server.listen(sources=sources, raw=True,
+                             mic=None if settings["mic"] == AUTO else settings["mic"],
+                             speaker=None if settings["speaker"] == AUTO else settings["speaker"])
+    except SystemExit as e:
+        print(f"# фоновый процесс: {e}, пишу сам", file=sys.stderr)
+        return None
+    if not held:
+        return None
+    _, paths, conn = held
+    return conn, {labels[kind]: Path(path) for kind, path in paths.items()}
+
+
 def command(settings, target, feeders=None):
-    """Команда ffmpeg; в Windows feeders - [Feeder] для звуковых входов."""
+    """Команда ffmpeg; feeders - [Feeder или JournalFeeder] для звуковых входов (иначе Linux - pulse)."""
     videos = video_inputs(settings)
     sounds = audio_inputs(settings)
     queue = input_queue()
@@ -330,7 +443,7 @@ def command(settings, target, feeders=None):
             cmd += queue + ["-f", "x11grab", "-framerate", str(settings["fps"]), "-video_size", size,
                             "-i", f"{os.environ['DISPLAY']}+{x},{y}"]
     for i, (_, device, _) in enumerate(sounds):
-        if WINDOWS:
+        if feeders:
             cmd += ["-f", "f32le", "-ar", str(RATE), "-ch_layout", "mono", "-i", feeders[i].url()]
         else:
             cmd += queue + ["-f", "pulse", "-channels", "1", "-i", device.id]
@@ -430,7 +543,37 @@ def record(reconfigure=False, out=None):
         folder.mkdir(parents=True, exist_ok=True)
         ext = "mka" if settings["video"] == "none" else "mkv"
         target = folder / f"call-{datetime.now():%Y-%m-%d-%H%M%S}.{ext}"
-    feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS else []
+    held = hold_sources(settings)
+    keeper = threading.Event()
+    if held:  # звук из журналов фонового процесса: тот же захват, что у live
+        hold_conn, journals = held
+        feeders = [JournalFeeder(journals[label], device) for label, device, _ in audio_inputs(settings)]
+
+        def keep():
+            """Рабочий процесс перезапустился - снова взять источники: сторож отдаст те же журналы."""
+            nonlocal hold_conn
+            while not keeper.is_set():
+                try:
+                    while hold_conn.recv(1024):
+                        pass
+                except OSError:
+                    pass
+                if keeper.is_set():
+                    return
+                deadline = time.time() + 60
+                while not keeper.is_set() and time.time() < deadline:
+                    time.sleep(1)
+                    again = hold_sources(settings)
+                    if again:
+                        hold_conn = again[0]
+                        break
+                else:
+                    return
+
+        threading.Thread(target=keep, daemon=True).start()
+    else:
+        hold_conn = None
+        feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS else []
     cmd, videos, sounds = command(settings, target, feeders)
 
     print(f"\nЗапись в {target}", file=sys.stderr)
@@ -451,6 +594,9 @@ def record(reconfigure=False, out=None):
     code = wait(proc, feeders)
     for feeder in feeders:
         feeder.close()
+    keeper.set()
+    if hold_conn:
+        hold_conn.close()  # источники больше не нужны записи
     if not target.exists():
         return code or 1
     print(

@@ -19,7 +19,7 @@ def live(mic=None, speaker=None, me="я", them="собеседник", out=None,
 
     from . import server
 
-    stream = server.listen(sources=["out", "mic"], mic=mic, speaker=speaker, ssh=host,
+    stream = server.follow(sources=["out", "mic"], mic=mic, speaker=speaker, ssh=host,
                            asr=os.environ.get("BORMO_ASR"))
     if stream:  # фоновый процесс: одна модель на всех, эхо собеседника в микрофоне отсеяно
         names, events = stream

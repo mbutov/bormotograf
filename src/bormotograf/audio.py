@@ -69,15 +69,15 @@ def loopback(spec=None):
         )
 
 
-def frames(device, stop):
-    """Кадры по 30 мс (float32, 16 кГц, моно), пока не выставлен stop."""
-    with device.recorder(samplerate=RATE, channels=1, blocksize=FRAME) as rec:
+def frames(device, stop, rate=RATE, block=FRAME):
+    """Кадры по 30 мс (float32, моно, по умолчанию 16 кГц), пока не выставлен stop."""
+    with device.recorder(samplerate=rate, channels=1, blocksize=block) as rec:
         while not stop.is_set():
-            data = rec.record(numframes=FRAME)
+            data = rec.record(numframes=block)
             yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)
 
 
-def ssh_frames(host, stop, output=False):
+def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
     """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там).
 
     output - то, что играет на её выходе по умолчанию (monitor-источник).
@@ -85,10 +85,10 @@ def ssh_frames(host, stop, output=False):
     device = "-d @DEFAULT_MONITOR@ " if output else ""
     command = (
         f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
-        f"--rate={RATE} --channels=1 --latency-msec=30"
+        f"--rate={rate} --channels=1 --latency-msec=30"
     )
     proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-    size = FRAME * 2
+    size = block * 2
     try:
         while not stop.is_set():
             data = proc.stdout.read(size)

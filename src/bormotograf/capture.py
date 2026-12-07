@@ -39,7 +39,7 @@ def main():
         from .hub import open_device
 
         name, frames = open_device(args.kind, args.spec, args.ssh)
-        writer = journal.Writer(args.path, name)
+        writer = journal.Writer(args.path, name, journal.CAPTURE_RATE)
         for frame in frames(stop):
             writer.write(frame)
     except KeyboardInterrupt:

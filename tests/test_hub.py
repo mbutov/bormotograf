@@ -30,6 +30,7 @@ class FakeCapture:
     signals = {}
     fail = None
     opened = []
+    rate = stt.RATE
 
     def __init__(self, kind, spec, host, path):
         self.kind, self.path = kind, path
@@ -43,18 +44,22 @@ class FakeCapture:
         if FakeCapture.fail:
             journal.fail(self.path, FakeCapture.fail)
             return
-        writer = journal.Writer(self.path, f"fake {self.kind}")
+        rate = FakeCapture.rate
+        writer = journal.Writer(self.path, f"fake {self.kind}", rate)
         signal = FakeCapture.signals[self.kind]
+        if rate != stt.RATE:  # как настоящий захват: 48 кГц
+            signal = np.repeat(signal, rate // stt.RATE)
+        frame = stt.FRAME * rate // stt.RATE
         t0 = time.time()
-        for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
+        for i in range(0, len(signal) - frame + 1, frame):
             if self.stop.is_set():
                 break
-            writer.write(signal[i:i + stt.FRAME])
-            delay = t0 + (i + stt.FRAME) / stt.RATE - time.time()
+            writer.write(signal[i:i + frame])
+            delay = t0 + (i + frame) / rate - time.time()
             if delay > 0:
                 time.sleep(delay)
         while not self.stop.is_set():  # тишина, пока не закроют
-            writer.write(np.zeros(stt.FRAME, dtype=np.float32))
+            writer.write(np.zeros(frame, dtype=np.float32))
             time.sleep(stt.FRAME / stt.RATE)
         writer.close()
 
@@ -68,6 +73,21 @@ class FakeCapture:
 
 
 class JournalTest(unittest.TestCase):
+    def test_downsampler_chunking_and_band(self):
+        rng = np.random.default_rng(5)
+        x = rng.normal(0, 0.1, 48000).astype(np.float32)
+        whole = journal.Downsampler(3)(x)
+        down = journal.Downsampler(3)
+        parts = np.concatenate([down(x[a:b]) for a, b in ((0, 1000), (1000, 1001), (1001, 30000), (30000, 48000))])
+        self.assertEqual(len(whole), 16000)
+        self.assertLess(np.max(np.abs(whole - parts)), 1e-5)  # куски не влияют на результат
+        t = np.arange(48000) / 48000
+        low = journal.Downsampler(3)(np.sin(2 * np.pi * 1000 * t).astype(np.float32))
+        high = journal.Downsampler(3)(np.sin(2 * np.pi * 12000 * t).astype(np.float32))
+        self.assertGreater(np.std(low[100:]), 0.6)  # 1 кГц проходит
+        self.assertLess(np.std(high[100:]), 0.05)  # 12 кГц выше новой половины - не наложится
+
+
     def test_write_read_and_time(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = journal.Writer(Path(tmp) / "mic", "тест")
@@ -94,7 +114,7 @@ class HubTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
-        FakeCapture.signals, FakeCapture.fail, FakeCapture.opened = {}, None, []
+        FakeCapture.signals, FakeCapture.fail, FakeCapture.opened, FakeCapture.rate = {}, None, [], stt.RATE
         self.playback = False
         self.hub = hub.Hub(lambda samples, asr: f"фраза {len(samples) * 10 // stt.RATE / 10:.1f}",
                            lambda start, end: self.playback, FakeCapture)
@@ -114,7 +134,7 @@ class HubTest(unittest.TestCase):
 
     def test_mic_phrases_delivered_and_device_closed(self):
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
-        sid, names = self.hub.subscribe([("mic", None, None)], self.send)
+        sid, names, _ = self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(names, {"mic": "fake mic"})
         events = self.wait_events(4)
         self.assertEqual([e["who"] for e in events], ["mic", "mic"])
@@ -122,6 +142,14 @@ class HubTest(unittest.TestCase):
         self.hub.unsubscribe(sid)
         self.assertTrue(FakeCapture.opened[0].closed)  # микрофон закрыт без подписчиков
         self.assertEqual(list(Path(self.tmp.name).iterdir()), [])  # журнал звука удалён
+
+    def test_48k_journal(self):
+        FakeCapture.rate = 48000
+        FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
+        self.hub.subscribe([("mic", None, None)], self.send)
+        events = self.wait_events(4)
+        self.assertEqual([e["who"] for e in events], ["mic", "mic"])
+        self.assertAlmostEqual(events[1]["t"] - events[0]["t"], 1.3, delta=0.15)  # время по журналу 48 кГц
 
     def test_echo_of_out_in_mic_dropped(self):
         out = bursts([0.5, 1.8], 3.0, seed=1)

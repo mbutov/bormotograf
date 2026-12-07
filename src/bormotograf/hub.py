@@ -33,6 +33,7 @@
 тестах.
 """
 
+import collections
 import json
 import queue
 import shutil
@@ -99,7 +100,8 @@ class Capture:
             cmd += ["--spec", spec]
         if host:
             cmd += ["--ssh", host]
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **flags)
 
     def alive(self):
         return self.proc.poll() is None
@@ -112,17 +114,63 @@ class Capture:
             self.proc.kill()
 
 
+class SupervisedCapture:
+    """Процесс захвата у сторожа: переживает падение рабочего процесса."""
+
+    def __init__(self, kind, spec, host, path, adopt=False):
+        from . import supervisor
+
+        self.sv, self.path = supervisor, str(path)
+        if not adopt:
+            supervisor.call({"cmd": "capture", "kind": kind, "spec": spec, "host": host, "path": self.path})
+
+    def alive(self):
+        try:
+            return any(c["path"] == self.path and c["alive"] for c in self.sv.call({"cmd": "captures"}))
+        except OSError:
+            return False
+
+    def close(self):
+        try:
+            self.sv.call({"cmd": "release", "path": self.path})
+        except OSError:
+            pass
+
+
+def default_capture():
+    """Захват у сторожа, если рабочий процесс запущен им; иначе свой процесс захвата."""
+    from . import supervisor
+
+    return SupervisedCapture if supervisor.address() else Capture
+
+
+RECENT = 300  # столько последних фраз источника помнить: переподключившемуся клиенту
+ADOPT_GRACE_S = 60  # подхваченный захват без подписчиков столько ждёт переподключения
+
+
 class Source:
     """Один источник: процесс захвата, чтение его журнала, нарезка на фразы."""
 
-    def __init__(self, hub, key):
+    def __init__(self, hub, key, path=None):
         self.hub, self.key, self.kind = hub, key, key[0]
-        self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}"
-        self.reader = journal.Reader(self.path)
-        self.capture = hub.start_capture(*key, self.path)
+        adopted = path is not None
+        self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}" if path is None else journal.Path(path)
+        self.reader = journal.Reader(self.path, self._saved_position() if adopted else 0, stt.RATE)
+        if adopted:
+            self.reader.clock_offset = 0
+            self.capture = SupervisedCapture(*key, self.path, adopt=True)
+        else:
+            self.capture = hub.start_capture(*key, self.path)
+        self.recent = collections.deque(maxlen=RECENT)
         self.stop = threading.Event()
         self.name = None
         self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _saved_position(self):
+        try:
+            return int(json.loads((self.path / "state.json").read_text(encoding="utf-8"))["position"])
+        except (OSError, ValueError, KeyError):
+            return 0
 
     def wait_ready(self):
         """Имя устройства, когда захват начался; ошибка устройства - SystemExit."""
@@ -141,8 +189,7 @@ class Source:
 
     def _run(self):
         seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position))
-        buf = np.zeros(0, dtype=np.float32)
-        start = self.reader.position  # номер сэмпла журнала у buf[0]
+        buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
         while not self.stop.is_set():
             data = self.reader.read()
@@ -158,12 +205,14 @@ class Source:
             if out is not paired:  # выход начали или перестали слушать
                 paired = out
                 canceller = self.hub.echo_canceller() if out and self.hub.echo_canceller else None
-                self.ref = journal.Reader(out.path) if canceller else None
+                self.ref = journal.Reader(out.path, rate=stt.RATE) if canceller else None
             self.aec = canceller is not None
             usable = len(buf) - (int(AEC_HOLD_S * stt.RATE) if canceller else 0)
             whole = max(usable, 0) // stt.FRAME * stt.FRAME
             if whole == 0:
                 continue
+            factor = self.reader.factor  # данные прочитаны - частота журнала известна
+            start = self.reader.position - len(buf) * factor  # сэмпл журнала у buf[0]
             chunk = buf[:whole]
             if canceller:
                 t0 = self.reader.time_of(start)
@@ -171,10 +220,10 @@ class Source:
                 ref = np.pad(ref, (0, max(whole - len(ref), 0)))[:whole]
                 chunk = canceller.process(chunk, ref)
             for i in range(0, whole, stt.FRAME):
-                end_index = start + i + stt.FRAME
+                end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
                 seg.push(chunk[i:i + stt.FRAME])
-            buf, start = buf[whole:], start + whole
+            buf = buf[whole:]
             self.save_state()
         seg.flush()
 
@@ -203,25 +252,57 @@ class Hub:
     alive() и close().
     """
 
-    def __init__(self, recognize, is_playback, start_capture=Capture, echo_canceller="default"):
-        self.recognize, self.is_playback, self.start_capture = recognize, is_playback, start_capture
+    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller="default", adopt=()):
+        """adopt - захваты, которые уже идут у сторожа (после перезапуска рабочего процесса)."""
+        self.recognize, self.is_playback = recognize, is_playback
+        self.start_capture = start_capture or default_capture()
         self.echo_canceller = default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
         self.sources = {}  # ключ -> Source
         self.subscribers = {}  # ключ -> {id подписки: (send, asr)}
+        self.orphans = {}  # ключ -> до какого времени ждать подписчиков
         self.phrases = queue.Queue()
         self.ids = 0
         threading.Thread(target=self._worker, daemon=True).start()
+        for desc in adopt:
+            key = (desc["kind"], desc.get("spec"), desc.get("host"))
+            source = Source(self, key, desc["path"])
+            source.name = source.reader.info().get("name") or key[0]
+            self.sources[key] = source
+            self.orphans[key] = time.time() + ADOPT_GRACE_S
+            source.thread.start()
+        threading.Thread(target=self._reap, daemon=True).start()
 
-    def subscribe(self, specs, send, asr=None):
-        """specs: [(kind, spec, host)]; send(dict) - в соединение клиента.
+    def _reap(self):
+        """Подхваченные захваты, к которым никто не вернулся, - закрыть."""
+        while True:
+            time.sleep(1)
+            closing = []
+            with self.lock:
+                for key, deadline in list(self.orphans.items()):
+                    if key in self.subscribers:
+                        del self.orphans[key]
+                    elif time.time() > deadline:
+                        del self.orphans[key]
+                        source = self.sources.pop(key, None)
+                        if source:
+                            closing.append(source)
+            for source in closing:
+                source.close()
 
-        Возвращает id подписки и имена устройств; ошибка устройства - SystemExit.
+    def subscribe(self, specs, send, asr=None, since=None, raw=False):
+        """specs: [(kind, spec, host)]; send(dict) - в соединение клиента; since - время
+        последней полученной фразы: переподключившемуся клиенту прислать пропущенные.
+
+        raw - нужен только звук (запись звонка): фразы такому подписчику не
+        распознаются и не шлются, источник просто держится открытым.
+
+        Возвращает id подписки, имена устройств и пути журналов; ошибка устройства - SystemExit.
         """
         with self.lock:
             self.ids += 1
             sid = self.ids
-        names = {}
+        names, paths = {}, {}
         try:
             for key in specs:
                 with self.lock:
@@ -230,15 +311,20 @@ class Hub:
                     if fresh:
                         source = Source(self, key)
                         self.sources[key] = source
-                    self.subscribers.setdefault(key, {})[sid] = (send, asr)
+                    self.subscribers.setdefault(key, {})[sid] = (None if raw else send, asr)
                 if fresh:
                     source.wait_ready()
                     source.thread.start()
                 names[key[0]] = source.name or key[0]
+                paths[key[0]] = str(source.path)
+                if since is not None and asr is None and not raw:
+                    for event in list(source.recent):
+                        if event["t"] > since:
+                            send(event)
         except BaseException:
             self.unsubscribe(sid)
             raise
-        return sid, names
+        return sid, names, paths
 
     def unsubscribe(self, sid):
         closing = []
@@ -271,7 +357,8 @@ class Hub:
             if self.sources.get(source.key) is source:
                 del self.sources[source.key]
         for send, _ in targets:
-            send({"error": error})
+            if send:
+                send({"error": error})
         source.capture.close()
         shutil.rmtree(source.path, ignore_errors=True)
 
@@ -291,7 +378,7 @@ class Hub:
         if out is None:
             return False
         end = started + len(samples) / stt.RATE
-        reference = journal.Reader(out.path).audio(started, end)  # своё чтение: у потока выхода своя позиция
+        reference = journal.Reader(out.path, rate=stt.RATE).audio(started, end)  # своё чтение: у потока выхода своя позиция
         if aec:  # микрофон уже очищен: остаток эха - намного тише выхода
             out_db = level_db(reference)
             return out_db > QUIET_DB and level_db(samples) - out_db < AEC_RESIDUAL_DB
@@ -307,13 +394,17 @@ class Hub:
                 if source.kind == "mic" and self._echo_of_out(source, started, samples, aec):
                     continue
                 with self.lock:
-                    targets = list(self.subscribers.get(source.key, {}).values())
-                texts = {}
+                    targets = [t for t in self.subscribers.get(source.key, {}).values() if t[0]]
+                if not targets and self.subscribers.get(source.key):
+                    continue  # слушает только запись: распознавать некому
+                texts = {None: self.recognize(samples, None)} if not any(a is None for _, a in targets) else {}
                 for send, asr in targets:
                     if asr not in texts:
                         texts[asr] = self.recognize(samples, asr)
                     if texts[asr]:
                         send({"t": started, "who": source.kind, "text": texts[asr]})
+                if texts.get(None):  # помнить для переподключившихся клиентов
+                    source.recent.append({"t": started, "who": source.kind, "text": texts[None]})
             except Exception as e:  # noqa: BLE001 - одна фраза не должна остановить остальные
                 print(f"# фраза {source.kind}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
 
@@ -322,8 +413,9 @@ def open_device(kind, spec=None, host=None):
     """Настоящие устройства (в процессе захвата): имя и функция stop -> кадры."""
     from . import audio
 
+    rate, block = journal.CAPTURE_RATE, journal.CAPTURE_RATE * stt.FRAME // stt.RATE
     if host:
         name = host if kind == "mic" else f"{host}: выход"
-        return name, lambda stop: audio.ssh_frames(host, stop, output=kind == "out")
+        return name, lambda stop: audio.ssh_frames(host, stop, output=kind == "out", rate=rate, block=block)
     device = audio.microphone(spec) if kind == "mic" else audio.loopback(spec)
-    return device.name, lambda stop: audio.frames(device, stop)
+    return device.name, lambda stop: audio.frames(device, stop, rate=rate, block=block)
