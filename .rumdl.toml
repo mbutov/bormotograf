@@ -1,0 +1,13 @@
+# Форматирование Markdown: каждое предложение с новой строки, строки до 80
+# символов, длинные предложения переносятся на границах частей фразы.
+# uvx rumdl fmt README.md docs skills (llms.txt - копией в .md)
+[global]
+enable = ["MD013"]
+
+[MD013]
+line-length = 80
+reflow = true
+reflow-mode = "semantic-line-breaks"
+code-blocks = false
+tables = false
+headings = false
