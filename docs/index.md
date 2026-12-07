@@ -156,8 +156,7 @@ npx skills add mbutov/bormotograf -g
 Или одним промптом любому агенту - он поставит и утилиту, и скилл:
 
 ```text
-Поставь Бормотограф по https://mbutov.github.io/bormotograf/llms.txt:
-утилиту bormo и скилл для себя, затем проверь bormo devices.
+Поставь Бормотограф по https://mbutov.github.io/bormotograf/llms.txt: утилиту bormo и скилл для себя, затем проверь bormo devices.
 ```
 
 Дальше в любой сессии: "давай голосом", "расшифровывай звонок", "кто что
@@ -171,8 +170,7 @@ npx skills add mbutov/bormotograf -g
 или проекта):
 
 ```markdown
-Голос: утилита `bormo`, описание для агента -
-https://mbutov.github.io/bormotograf/llms.txt
+Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt
 ```
 
 Агенту без чтения вывода фоновых процессов можно давать файл: `bormo chat
