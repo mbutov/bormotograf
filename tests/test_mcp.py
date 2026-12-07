@@ -182,6 +182,17 @@ class McpTest(unittest.TestCase):
         self.assertTrue(text.endswith(".txt"))
         self.assertTrue(os.path.dirname(text.split("файл ")[1]).startswith(self.dir.name))
 
+    def test_no_listen_during_call(self):
+        self.assertFalse(self.tool("listen", timeout=1, pause=0.5)[1])
+        self.assertTrue(self.server.listener.alive())
+        self.assertFalse(self.tool("live_start")[1])
+        self.assertIsNone(self.server.listener)  # реплики собеседникам - не указания агенту
+        text, error = self.tool("listen", timeout=1)
+        self.assertTrue(error)
+        self.assertIn("расшифровка звонка", text)
+        self.tool("live_stop")
+        self.assertFalse(self.tool("listen", timeout=0.3)[1])
+
 
 if __name__ == "__main__":
     unittest.main()
