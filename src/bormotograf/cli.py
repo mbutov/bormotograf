@@ -49,10 +49,11 @@ def main():
     p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
     p.add_argument("-n", "--dry-run", action="store_true", help="только напечатать, как текст будет прочитан")
 
-    p = sub.add_parser("serve", help="фоновый процесс озвучки (обычно его запускает say)")
+    p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает say)")
     p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
     p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
     p.add_argument("--idle", type=float, help=f"выйти после стольких минут простоя (по умолчанию {30})")
+    p.add_argument("--foreground", action="store_true", help="в этом терминале, до Ctrl+C: для отладки")
 
     p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
@@ -143,7 +144,11 @@ def main():
     elif args.command == "serve":
         from . import server
 
-        sys.exit(server.stop() if args.stop else server.status() if args.status else server.serve(args.idle))
+        if args.stop:
+            sys.exit(server.stop())
+        if args.status:
+            sys.exit(server.status())
+        sys.exit(server.serve(args.idle) if args.foreground else server.start(args.idle))
     elif args.command == "chat":
         from .talk import chat
 

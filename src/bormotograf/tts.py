@@ -58,12 +58,7 @@ class Piper:
 
 
 def silero_model():
-    path = models.home() / "silero-v5_5_ru.pt"
-    if not path.exists():
-        tmp = path.with_suffix(".part")
-        models._download(SILERO_URL, tmp)
-        tmp.rename(path)
-    return path
+    return models._file(models.home() / "silero-v5_5_ru.pt", SILERO_URL)
 
 
 class Silero:

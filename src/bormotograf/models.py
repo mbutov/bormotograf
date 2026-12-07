@@ -9,6 +9,7 @@ import os
 import sys
 import tarfile
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -73,7 +74,27 @@ def _archive(release, name):
         _download(f"{RELEASES}/{release}/{name}.tar.bz2", archive)
         with tarfile.open(archive) as tar:
             tar.extractall(tmp, filter="data")
-        (Path(tmp) / name).rename(path)
+        try:
+            (Path(tmp) / name).rename(path)
+        except OSError:  # другой процесс скачал ту же модель раньше
+            if not path.is_dir():
+                raise
+    return path
+
+
+def _file(path, url):
+    """Одиночный файл модели: свой временный файл у каждого процесса, подмена целиком."""
+    if not path.is_file():
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
+        try:
+            _download(url, tmp)
+            try:
+                os.replace(tmp, path)
+            except OSError:  # Windows: файл другого процесса уже на месте и открыт
+                if not path.is_file():
+                    raise
+        finally:
+            tmp.unlink(missing_ok=True)
     return path
 
 
@@ -85,12 +106,7 @@ def gigaam(name=None):
 
 
 def vad():
-    path = home() / VAD
-    if not path.is_file():
-        tmp = path.with_suffix(".part")
-        _download(f"{RELEASES}/asr-models/{VAD}", tmp)
-        tmp.rename(path)
-    return path
+    return _file(home() / VAD, f"{RELEASES}/asr-models/{VAD}")
 
 
 def voice(name):
@@ -100,13 +116,8 @@ def voice(name):
 
 
 def embedding():
-    path = home() / EMBEDDING
-    if not path.is_file():
-        tmp = path.with_suffix(".part")
-        # "recongition" - так называется релиз в sherpa-onnx
-        _download(f"{RELEASES}/speaker-recongition-models/{EMBEDDING}", tmp)
-        tmp.rename(path)
-    return path
+    # "recongition" - так называется релиз в sherpa-onnx
+    return _file(home() / EMBEDDING, f"{RELEASES}/speaker-recongition-models/{EMBEDDING}")
 
 
 def voices():

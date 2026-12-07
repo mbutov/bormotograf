@@ -117,10 +117,12 @@ def trim(path, limit=LOG_MAX, keep=LOG_KEEP):
         pass
 
 
-def _spawn():
+def _spawn(idle_min=None):
     trim(_log_path())
     log = open(_log_path(), "a", encoding="utf-8")
-    cmd = [sys.executable, "-m", "bormotograf.cli", "serve"]
+    cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground"]
+    if idle_min:
+        cmd += ["--idle", f"{idle_min:g}"]
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -129,7 +131,7 @@ def _spawn():
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
 
 
-def _connect():
+def _connect(idle_min=None):
     """Данные живого процесса текущей версии; при необходимости запустить его."""
     info = _read_info()
     if _alive(info):
@@ -150,7 +152,7 @@ def _connect():
             lock.touch()
     try:
         if owner:
-            _spawn()
+            _spawn(idle_min)
         deadline = time.time() + START_TIMEOUT_S
         while time.time() < deadline:
             info = _read_info()
@@ -436,8 +438,24 @@ def _closed(conn):
         return True
 
 
+def start(idle_min=None):
+    """bormo serve: запустить фоновый процесс отдельно от терминала и вернуть консоль."""
+    current = _read_info()
+    if _alive(current) and current.get("version") == _version():
+        print(f"фоновый процесс уже запущен: {current['pid']}, порт {current['port']}", file=sys.stderr)
+        return 0
+    info = _connect(idle_min)
+    if not info:
+        print(f"фоновый процесс не запустился, журнал: {_log_path()}", file=sys.stderr)
+        return 1
+    idle = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
+    print(f"фоновый процесс {info['pid']} запущен, порт {info['port']}, выход после {idle:g} мин простоя; "
+          f"остановить - bormo serve --stop", file=sys.stderr)
+    return 0
+
+
 def serve(idle_min=None):
-    """Запустить фоновый процесс в этом терминале (обычно его запускает say)."""
+    """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
     from . import talk, tts
 
     idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
@@ -500,6 +518,8 @@ def serve(idle_min=None):
 
     try:
         server.run(ready)
+    except KeyboardInterrupt:  # Ctrl+C в терминале - обычная остановка, без стектрейса
+        print("# фоновый процесс остановлен", file=sys.stderr)
     finally:
         info = _read_info()
         if info and info.get("pid") == os.getpid():

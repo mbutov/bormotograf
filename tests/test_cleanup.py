@@ -37,6 +37,25 @@ class CleanupTest(unittest.TestCase):
             speakers.forget_old_records()
             self.assertEqual(sorted(p.name for p in voices.iterdir()), ["reference.json", "новая.json"])
 
+    def test_concurrent_model_download(self):
+        import threading
+
+        from bormotograf import models
+
+        def download(url, target):
+            time.sleep(0.1)
+            Path(target).write_bytes(b"x" * 1000)
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(models, "_download", download):
+            path = Path(tmp) / "model.onnx"
+            threads = [threading.Thread(target=models._file, args=(path, "url")) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["model.onnx"])  # без .part
+            self.assertEqual(path.stat().st_size, 1000)
+
 
 if __name__ == "__main__":
     unittest.main()
