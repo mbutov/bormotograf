@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | update | devices | say | serve | chat | live | record | transcribe | speakers | name | voices."""
+"""Командная строка: bormo setup | update | devices | say | serve | chat | live | record | transcribe | speakers | name | voices | mcp."""
 
 import argparse
 import os
@@ -91,6 +91,8 @@ def main():
     p = sub.add_parser("voices", help="справочник голосов (только имена)")
     p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
 
+    sub.add_parser("mcp", help="MCP-сервер для агентов (stdio): say, listen, transcribe, live и др.")
+
     args = parser.parse_args()
     if getattr(args, "asr", None):
         os.environ["BORMO_ASR"] = args.asr
@@ -163,6 +165,10 @@ def main():
         from .speakers import list_voices
 
         list_voices(args.forget)
+    elif args.command == "mcp":  # stdout занят протоколом, сообщение о новой версии - в stderr
+        from .mcp import serve
+
+        sys.exit(serve())
 
 
 if __name__ == "__main__":

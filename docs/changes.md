@@ -7,6 +7,15 @@ description: "Что нового в каждой версии Бормотог�
 Версия по [семантическому версионированию](https://semver.org/lang/ru/),
 установленная - `bormo --version`.
 
+## 0.5.0
+
+* `bormo mcp` - MCP-сервер для агентов: Claude Desktop, Claude Code,
+  Cursor, Codex, VS Code и другие подключают Бормотограф без скилла.
+  Инструменты: `say`, `listen`, `transcribe`, `speakers`, `name`,
+  `live_start`, `live_read`, `live_stop`, `devices`, `voices`.
+* `uvx --python 3.13 bormotograf mcp` - без установки: у пакета есть
+  команда `bormotograf`, та же, что `bormo`.
+
 ## 0.4.0
 
 * `bormo transcribe`: отметки времени всегда `[ЧЧ:ММ:СС]` от начала файла

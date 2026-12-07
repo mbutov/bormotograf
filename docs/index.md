@@ -117,6 +117,7 @@ bormo chat                                # фразы с микрофона в 
 bormo live -o встреча.txt                 # расшифровка звонка
 bormo record                              # запись звонка: звук и экраны
 bormo update                              # обновить утилиту
+bormo mcp                                 # MCP-сервер для агентов
 ```
 
 Отметки времени - всегда `ЧЧ:ММ:СС`, но значат разное:
@@ -176,6 +177,48 @@ https://mbutov.github.io/bormotograf/llms.txt
 
 Агенту без чтения вывода фоновых процессов можно давать файл: `bormo chat
 -o chat.txt`, а он читает новые строки.
+
+<a id="agents-mcp"></a>
+
+### MCP
+
+Агентам с MCP (Claude Desktop, Claude Code, Cursor, Codex, VS Code и
+другим) bormo подключается MCP-сервером `bormo mcp`, без скилла и без
+командной строки.
+
+Claude Code и Codex:
+
+```bash
+claude mcp add -s user bormo -- bormo mcp
+codex mcp add bormo -- bormo mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`)
+и другие - в настройках MCP-серверов:
+
+```json
+{"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+```
+
+Приложения с окнами могут не видеть `~/.local/bin` в `PATH`: тогда в
+`command` - полный путь из `which bormo` (Windows - `where bormo`).
+Без установленной утилиты - `"command": "uvx"`,
+`"args": ["--python", "3.13", "bormotograf", "mcp"]`.
+
+Инструменты:
+
+* `say` - сказать вслух, `listen` - дождаться фразы пользователя:
+  вместе это голосовой разговор.
+  Микрофон остаётся открытым между вызовами `listen`, фразы не теряются.
+  Закрывается по `stop_listening` или через 5 минут без `listen`.
+* `transcribe` - расшифровать файлы, `speakers=true` - с разметкой по
+  говорящим, затем `speakers` и `name` - подписать их по именам.
+* `live_start`, `live_read`, `live_stop` - расшифровка звонка в фоне,
+  агент читает новые фразы и подсказывает по ходу.
+* `devices` - устройства звука, `voices` - знакомые голоса.
+
+Дальше так же, как со скиллом: "давай голосом", "расшифровывай звонок",
+"распознай этот файл".
 
 <a id="chat"></a>
 
@@ -699,6 +742,8 @@ uv sync
   запись звонка через ffmpeg.
 * [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py) -
   разметка по говорящим, справочник голосов.
+* [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
+  MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
 * [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py) -
   проверка новой версии и `bormo update`.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py) -

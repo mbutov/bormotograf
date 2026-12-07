@@ -1,0 +1,607 @@
+"""MCP-сервер: `bormo mcp`.
+
+Агенты, которые подключают инструменты по MCP (Claude Desktop, Claude Code,
+Cursor, Codex, VS Code и другие), получают озвучку, распознавание микрофона,
+звонков и файлов без командной строки.
+
+* Транспорт - stdio: JSON-RPC построчно в stdin и stdout. stdout занят
+  протоколом, поэтому каждый инструмент выполняет отдельный процесс
+  `bormo ...`, его вывод возвращается результатом, а фоновый `bormo serve`
+  по-прежнему держит модели загруженными.
+* Зависимостей нет: нужны несколько методов (initialize, ping, tools/list,
+  tools/call, notifications/cancelled), а пакет mcp потянул бы десяток
+  библиотек.
+* listen запускает `bormo chat` и держит микрофон, пока агент слушает:
+  фразы, сказанные между вызовами, не теряются. Микрофон закрывается по
+  stop_listening, через LISTEN_IDLE_S без вызовов listen и при выходе.
+* live_start запускает `bormo live` в фоне, live_read отдаёт новые фразы.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
+LISTEN_IDLE_S = 300
+PROGRESS_S = 5
+LIVE_START_S = 30
+
+INSTRUCTIONS = """\
+Бормотограф: русская речь на компьютере пользователя, без облака.
+Голосовой разговор: ответ голосом - say, затем listen ждёт следующую фразу
+пользователя. Фраза приходит целиком, когда пользователь замолчал.
+Микрофон остаётся открытым между вызовами listen, stop_listening - закрыть.
+Звонок: live_start, затем live_read по ходу разговора, подсказки -
+коротко текстом, по просьбе голосом (say). Предупреждать собеседников, что
+разговор расшифровывается. live_stop - закончить.
+Файлы (аудио, видео, голосовые): transcribe, пути - абсолютные.
+С разметкой по говорящим: transcribe speakers=true, затем speakers
+показывает реплики, name подставляет имена и запоминает голоса."""
+
+
+class ToolError(Exception):
+    """Ошибка инструмента: агент получит её текст с isError."""
+
+
+class Cancelled(Exception):
+    """Клиент отменил вызов: ответа не будет."""
+
+
+def _text(value):
+    return {"type": "string", "description": value}
+
+
+def _flag(value, default=False):
+    return {"type": "boolean", "description": value, "default": default}
+
+
+TOOLS = [
+    {
+        "name": "say",
+        "title": "Сказать вслух",
+        "description": "Озвучить текст по-русски на динамиках пользователя и дождаться конца фразы. "
+                       "Числа, даты, сокращения, английские слова и markdown bormo приводит к "
+                       "произносимому виду сам: писать обычный текст. Ответы звучат по очереди.",
+        "inputSchema": {"type": "object", "required": ["text"], "properties": {
+            "text": _text("что сказать"),
+            "voice": _text("голос: Piper - dmitri (по умолчанию), denis, irina; "
+                           "Silero - xenia, baya, kseniya, aidar, eugene"),
+            "engine": {"type": "string", "enum": ["piper", "silero"], "default": "piper",
+                       "description": "синтез: piper - быстрый, silero - естественнее, "
+                                      "первый вызов ставит torch (несколько минут)"},
+            "speed": {"type": "number", "default": 1.0, "description": "только Piper, 1.0 - обычная"},
+            "out": _text("записать в файл вместо динамиков: wav, ogg (Opus), mp3, m4a; "
+                         "абсолютный путь"),
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "listen",
+        "title": "Слушать пользователя",
+        "description": "Дождаться, пока пользователь скажет фразу в микрофон, и вернуть её текстом "
+                       "([ЧЧ:ММ:СС] текст, по строке на фразу). Фразы, сказанные после прошлого "
+                       "вызова, тоже вернутся. Свой голос (say) агент не услышит.",
+        "inputSchema": {"type": "object", "properties": {
+            "timeout": {"type": "number", "default": 60,
+                        "description": "сколько секунд ждать первую фразу"},
+            "pause": {"type": "number", "default": 2.0,
+                      "description": "сколько секунд тишины после фразы считать концом реплики"},
+            "mic": _text("микрофон: часть имени или id из devices"),
+        }},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "stop_listening",
+        "title": "Закрыть микрофон",
+        "description": "Перестать слушать микрофон, открытый listen.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "transcribe",
+        "title": "Расшифровать файл",
+        "description": "Распознать аудио- или видеофайл (ogg, m4a, mp3, wav, mp4, mkv и другие): "
+                       "[ЧЧ:ММ:СС] текст от начала файла. speakers=true - разметить по говорящим "
+                       "и сохранить расшифровку рядом с записью (<запись>.txt); дальше speakers и name.",
+        "inputSchema": {"type": "object", "required": ["files"], "properties": {
+            "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                      "description": "абсолютные пути к файлам"},
+            "speakers": _flag("разметить по говорящим, знакомых подписать по голосу"),
+            "num_speakers": {"type": "integer", "default": 0,
+                             "description": "число говорящих, 0 - определить самому"},
+            "timestamps": _flag("отметки времени", True),
+            "out": _text("файл расшифровки (только для одного файла)"),
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "speakers",
+        "title": "Говорящие в расшифровке",
+        "description": "Говорящие расшифровки transcribe speakers=true: число реплик и примеры, "
+                       "чтобы понять, кто есть кто.",
+        "inputSchema": {"type": "object", "required": ["transcript"], "properties": {
+            "transcript": _text("путь к расшифровке"),
+            "examples": {"type": "integer", "default": 5, "description": "примеров на говорящего"},
+        }},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "name",
+        "title": "Подписать говорящих",
+        "description": "Подставить имена говорящих в расшифровку и запомнить их голоса: в следующих "
+                       "записях они подпишутся сами.",
+        "inputSchema": {"type": "object", "required": ["transcript", "names"], "properties": {
+            "transcript": _text("путь к расшифровке"),
+            "names": {"type": "object", "additionalProperties": {"type": "string"},
+                      "description": "метка -> имя, например {\"Говорящий 1\": \"Анна\"}"},
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "live_start",
+        "title": "Начать расшифровку звонка",
+        "description": "Начать расшифровку звонка в фоне: микрофон пользователя и звук собеседника "
+                       "(Zoom, Meet, Teams - любой) раздельно. Фразы читать live_read.",
+        "inputSchema": {"type": "object", "properties": {
+            "out": _text("файл расшифровки, по умолчанию live-<дата>.txt"),
+            "mic": _text("микрофон: часть имени или id из devices"),
+            "speaker": _text("выход, на котором звучит собеседник"),
+            "me": _text("подпись пользователя, по умолчанию \"я\""),
+            "them": _text("подпись собеседника, по умолчанию \"собеседник\""),
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "live_read",
+        "title": "Новые фразы звонка",
+        "description": "Новые фразы расшифровки звонка с прошлого вызова: [ЧЧ:ММ:СС я|собеседник] текст.",
+        "inputSchema": {"type": "object", "properties": {
+            "wait": {"type": "number", "default": 0,
+                     "description": "сколько секунд ждать, если новых фраз нет"},
+        }},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "live_stop",
+        "title": "Закончить расшифровку звонка",
+        "description": "Остановить расшифровку звонка, вернуть оставшиеся фразы и путь к файлу.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
+                        "openWorldHint": False},
+    },
+    {
+        "name": "devices",
+        "title": "Устройства звука",
+        "description": "Микрофоны и выходы звука: имена и id для mic и speaker.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "voices",
+        "title": "Знакомые голоса",
+        "description": "Имена людей, чьи голоса запомнены для разметки по говорящим.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+]
+
+TYPES = {"string": str, "boolean": bool, "array": list, "object": dict}
+
+
+def check(schema, args):
+    """Проверка аргументов по схеме инструмента: обязательные, типы, enum."""
+    if not isinstance(args, dict):
+        raise ToolError("аргументы - объект")
+    props = schema.get("properties", {})
+    for key in schema.get("required", []):
+        if args.get(key) in (None, "", [], {}):
+            raise ToolError(f"не задан {key}")
+    for key, value in args.items():
+        spec = props.get(key)
+        if spec is None:
+            raise ToolError(f"нет параметра {key}, есть: {', '.join(props) or 'никаких'}")
+        kind = spec["type"]
+        if kind == "number":
+            ok = isinstance(value, (int, float)) and not isinstance(value, bool)
+        elif kind == "integer":
+            ok = isinstance(value, int) and not isinstance(value, bool)
+        else:
+            ok = isinstance(value, TYPES[kind])
+        if not ok:
+            raise ToolError(f"{key}: нужен {kind}")
+        if "enum" in spec and value not in spec["enum"]:
+            raise ToolError(f"{key}: одно из {', '.join(spec['enum'])}")
+
+
+def _tail(text, lines=10):
+    return "\n".join(text.strip().splitlines()[-lines:])
+
+
+def _path(value):
+    return Path(value).expanduser().resolve()
+
+
+class Call:
+    """Один вызов инструмента: его процессы, отмена и уведомления о ходе."""
+
+    def __init__(self, server, token):
+        self.server = server
+        self.token = token
+        self.cancelled = threading.Event()
+        self.procs = []
+        self.ticks = 0
+
+    def cancel(self):
+        self.cancelled.set()
+        for proc in self.procs:
+            if proc.poll() is None:
+                proc.kill()
+
+    def progress(self, message):
+        """Клиенты с progressToken продлевают ожидание по уведомлениям."""
+        if self.token is None:
+            return
+        self.ticks += 1
+        self.server.send({"jsonrpc": "2.0", "method": "notifications/progress",
+                          "params": {"progressToken": self.token, "progress": self.ticks,
+                                     "message": message}})
+
+    def run(self, *args, text=None):
+        """`bormo ...` до конца: stdout или ToolError с концом stderr."""
+        proc = self.server.spawn(args, stdin=subprocess.PIPE if text is not None else subprocess.DEVNULL)
+        self.procs.append(proc)
+        if self.cancelled.is_set():
+            proc.kill()
+        done = threading.Event()
+
+        def ticker():
+            while not done.wait(PROGRESS_S):
+                self.progress(f"bormo {args[0]}: идёт")
+
+        threading.Thread(target=ticker, daemon=True).start()
+        try:
+            out, err = proc.communicate(text)
+        finally:
+            done.set()
+        if self.cancelled.is_set():
+            raise Cancelled
+        if proc.returncode:
+            raise ToolError(_tail(err) or f"bormo {args[0]}: код {proc.returncode}")
+        return out
+
+
+class Stream:
+    """Фоновый `bormo chat` или `bormo live`: строки stdout копятся до чтения."""
+
+    def __init__(self, proc, label):
+        self.proc = proc
+        self.label = label
+        self.lines = []
+        self.err = []
+        self.cond = threading.Condition()
+        self.used = time.monotonic()
+        self.readers = [threading.Thread(target=self._read, args=(pipe, into), daemon=True)
+                        for pipe, into in ((proc.stdout, self.lines), (proc.stderr, self.err))]
+        for reader in self.readers:
+            reader.start()
+
+    def _read(self, pipe, into):
+        for line in pipe:
+            with self.cond:
+                into.append(line.rstrip("\n"))
+                del into[:-1000]  # stderr и непрочитанное без ограничений не копить
+                self.cond.notify_all()
+        with self.cond:
+            self.cond.notify_all()
+
+    def alive(self):
+        return self.proc.poll() is None
+
+    def take(self):
+        with self.cond:
+            lines, self.lines[:] = list(self.lines), []
+            return lines
+
+    def failure(self):
+        with self.cond:
+            return _tail("\n".join(self.err)) or f"bormo {self.label}: код {self.proc.returncode}"
+
+    def wait_lines(self, call, timeout, pause=0.0):
+        """Ждать первую строку до timeout, затем тишину в pause секунд."""
+        deadline = time.monotonic() + timeout
+        last, count = None, 0
+        while True:
+            with self.cond:
+                if len(self.lines) != count:
+                    count, last = len(self.lines), time.monotonic()
+                now = time.monotonic()
+                if last is None and now >= deadline:
+                    break
+                if last is not None and now - last >= pause:
+                    break
+                if not self.alive() and not self.lines:
+                    break
+                self.cond.wait(0.2)
+            if call.cancelled.is_set():
+                raise Cancelled
+        self.used = time.monotonic()
+        return self.take()
+
+    def wait_err(self, call, prefix, count, timeout):
+        """Ждать count строк stderr с prefix: процесс сообщил, что готов."""
+        deadline = time.monotonic() + timeout
+        with self.cond:
+            while True:
+                found = [line for line in self.err if line.startswith(prefix)]
+                if len(found) >= count or not self.alive() or time.monotonic() >= deadline:
+                    return found
+                self.cond.wait(0.2)
+                if call.cancelled.is_set():
+                    raise Cancelled
+
+    def stop(self):
+        if self.alive():
+            self.proc.terminate()  # bormo закрывает файл расшифровки по SIGTERM
+            try:
+                self.proc.wait(5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        self.proc.wait()
+        for reader in self.readers:  # дочитать хвост и закрыть каналы
+            reader.join(2)
+        self.proc.stdout.close()
+        self.proc.stderr.close()
+
+
+class Server:
+    def __init__(self, command=None, write=None, cwd=None):
+        self.command = command or [sys.executable, "-m", "bormotograf.cli"]
+        self.write = write or self._stdout
+        self.cwd = cwd
+        self.lock = threading.Lock()
+        self.calls = {}
+        self.listener = None
+        self.mic = None
+        self.live = None
+        self.live_out = None
+        self.closed = threading.Event()
+        self.handlers = {"say": self.say, "listen": self.listen, "stop_listening": self.stop_listening,
+                         "transcribe": self.transcribe, "speakers": self.speakers, "name": self.name,
+                         "live_start": self.live_start, "live_read": self.live_read,
+                         "live_stop": self.live_stop, "devices": self.devices, "voices": self.voices}
+        threading.Thread(target=self._close_idle_mic, daemon=True).start()
+
+    # --- протокол ---------------------------------------------------------
+
+    @staticmethod
+    def _stdout(data):
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+
+    def send(self, message):
+        data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.lock:
+            self.write(data)
+
+    def reply(self, id_, result=None, error=None):
+        message = {"jsonrpc": "2.0", "id": id_}
+        if error:
+            message["error"] = {"code": error[0], "message": error[1]}
+        else:
+            message["result"] = result
+        self.send(message)
+
+    def handle_line(self, line):
+        line = line.strip()
+        if not line:
+            return
+        try:
+            message = json.loads(line)
+        except ValueError:
+            return self.reply(None, error=(-32700, "Parse error"))
+        for item in message if isinstance(message, list) else [message]:
+            self.handle(item)
+
+    def handle(self, msg):
+        if not isinstance(msg, dict) or "method" not in msg:
+            if isinstance(msg, dict) and ("result" in msg or "error" in msg):
+                return  # ответ клиента: своих запросов сервер не шлёт
+            return self.reply(msg.get("id") if isinstance(msg, dict) else None,
+                              error=(-32600, "Invalid Request"))
+        method, params, id_ = msg["method"], msg.get("params") or {}, msg.get("id")
+        if method == "notifications/cancelled":
+            call = self.calls.get(params.get("requestId"))
+            if call:
+                call.cancel()
+            return
+        if id_ is None:
+            return  # прочие уведомления: initialized и т.п.
+        if method == "initialize":
+            wanted = params.get("protocolVersion")
+            from .cli import version
+
+            self.reply(id_, {
+                "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "bormotograf", "title": "Бормотограф", "version": version(),
+                               "websiteUrl": "https://mbutov.github.io/bormotograf/"},
+                "instructions": INSTRUCTIONS,
+            })
+        elif method == "ping":
+            self.reply(id_, {})
+        elif method == "tools/list":
+            self.reply(id_, {"tools": TOOLS})
+        elif method == "tools/call":
+            name = params.get("name")
+            if name not in self.handlers:
+                return self.reply(id_, error=(-32602, f"Unknown tool: {name}"))
+            call = Call(self, (params.get("_meta") or {}).get("progressToken"))
+            self.calls[id_] = call
+            threading.Thread(target=self._call, args=(id_, call, name, params.get("arguments") or {}),
+                             daemon=True).start()
+        else:
+            self.reply(id_, error=(-32601, f"Method not found: {method}"))
+
+    def _call(self, id_, call, name, args):
+        try:
+            check(next(t for t in TOOLS if t["name"] == name)["inputSchema"], args)
+            text, error = self.handlers[name](call, **args), False
+        except Cancelled:
+            return
+        except ToolError as e:
+            text, error = str(e), True
+        except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи
+            text, error = f"{type(e).__name__}: {e}", True
+        finally:
+            self.calls.pop(id_, None)
+        if not call.cancelled.is_set():
+            self.reply(id_, {"content": [{"type": "text", "text": text}], "isError": error})
+
+    def spawn(self, args, stdin=subprocess.DEVNULL):
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "BORMO_NO_UPDATE_CHECK": "1"}
+        return subprocess.Popen([*self.command, *args], stdin=stdin, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                env=env, cwd=self.cwd)
+
+    def close(self):
+        self.closed.set()
+        for call in list(self.calls.values()):
+            call.cancel()
+        for stream in (self.listener, self.live):
+            if stream:
+                stream.stop()
+
+    # --- инструменты ------------------------------------------------------
+
+    def say(self, call, text, voice=None, engine="piper", speed=1.0, out=None):
+        args = ["say", "--engine", engine, "--speed", str(speed)]
+        if voice:
+            args += ["--voice", voice]
+        if out:
+            args += ["-o", str(_path(out))]
+        call.run(*args, text=text)  # текст через stdin: начало с "-" не примут за ключ
+        return f"записано в {_path(out)}" if out else "сказано"
+
+    def listen(self, call, timeout=60, pause=2.0, mic=None):
+        if not (self.listener and self.listener.alive() and mic in (None, self.mic)):
+            self.stop_listening(call)
+            self.listener = Stream(self.spawn(["chat", *(["--mic", mic] if mic else [])]), "chat")
+            self.mic = mic
+        stream = self.listener
+        stream.used = time.monotonic()
+        call.progress("слушаю")
+        lines = stream.wait_lines(call, timeout, pause)
+        if not stream.alive() and not lines:
+            raise ToolError(stream.failure())
+        return "\n".join(lines) if lines else f"за {timeout:g} с пользователь ничего не сказал"
+
+    def stop_listening(self, call=None):
+        if self.listener and self.listener.alive():
+            self.listener.stop()
+            self.listener = None
+            return "микрофон закрыт"
+        self.listener = None
+        return "микрофон и так не слушается"
+
+    def _close_idle_mic(self):
+        while not self.closed.wait(10):
+            stream = self.listener
+            # пока идёт любой вызов, не закрывать: listen обновит used сам
+            if stream and stream.alive() and not self.calls and time.monotonic() - stream.used > LISTEN_IDLE_S:
+                self.stop_listening()
+
+    def transcribe(self, call, files, speakers=False, num_speakers=0, timestamps=True, out=None):
+        paths = [_path(f) for f in files]
+        missing = [str(p) for p in paths if not p.is_file()]
+        if missing:
+            raise ToolError(f"нет файла: {', '.join(missing)}")
+        if out and len(paths) > 1:
+            raise ToolError("out - только для одного файла")
+        options = ["--speakers"] if speakers else []
+        if num_speakers:
+            options += ["--num-speakers", str(num_speakers)]
+        if not timestamps:
+            options.append("--plain")
+        if not (speakers or out):
+            return call.run("transcribe", *map(str, paths), *options).strip() or "речи не найдено"
+        # в файл - рядом с записью, а не в текущем каталоге сервера: по одному
+        parts = []
+        for path in paths:
+            target = _path(out) if out else path.with_suffix(".txt")
+            text = call.run("transcribe", str(path), *options, "-o", str(target)).strip()
+            title = f"== {path}\n" if len(paths) > 1 else ""
+            parts.append(f"{title}{text or 'речи не найдено'}\n\n# сохранено в {target}")
+        return "\n\n".join(parts)
+
+    def speakers(self, call, transcript, examples=5):
+        return call.run("speakers", str(_path(transcript)), "--examples", str(examples)).strip()
+
+    def name(self, call, transcript, names):
+        pairs = [f"{label}={who}" for label, who in names.items()]
+        if not pairs:
+            raise ToolError("names пустой")
+        out = call.run("name", str(_path(transcript)), *pairs).strip()
+        return out or f"имена подставлены в {_path(transcript)}"
+
+    def live_start(self, call, out=None, mic=None, speaker=None, me=None, them=None):
+        if self.live and self.live.alive():
+            raise ToolError(f"расшифровка уже идёт в {self.live_out}, live_stop - остановить")
+        folder = Path(self.cwd or os.getcwd())
+        if not os.access(folder, os.W_OK) or folder == Path(folder.anchor):
+            folder = Path.home()
+        self.live_out = _path(out) if out else folder / f"live-{datetime.now():%Y-%m-%d-%H%M}.txt"
+        args = ["live", "-o", str(self.live_out)]
+        for key, value in (("--mic", mic), ("--speaker", speaker), ("--me", me), ("--them", them)):
+            if value:
+                args += [key, value]
+        self.live = Stream(self.spawn(args), "live")
+        devices = self.live.wait_err(call, "# ", 2, LIVE_START_S)  # live печатает их, загрузив модель
+        if not self.live.alive():
+            self.live.stop()
+            raise ToolError(self.live.failure())
+        return "\n".join([f"расшифровка идёт, файл {self.live_out}", *devices])
+
+    def live_read(self, call, wait=0):
+        if not self.live:
+            raise ToolError("расшифровка не запущена: live_start")
+        lines = self.live.wait_lines(call, wait) if wait else self.live.take()
+        if not self.live.alive() and not lines:
+            raise ToolError(f"расшифровка остановилась: {self.live.failure()}")
+        return "\n".join(lines) if lines else "новых фраз нет"
+
+    def live_stop(self, call):
+        if not self.live:
+            return "расшифровка не запущена"
+        self.live.stop()
+        lines = self.live.take()
+        self.live = None
+        return "\n".join([*lines, f"# расшифровка остановлена, файл {self.live_out}"])
+
+    def devices(self, call):
+        return call.run("devices").strip()
+
+    def voices(self, call):
+        return call.run("voices").strip() or "справочник голосов пуст"
+
+
+def serve():
+    """Читать запросы из stdin до его закрытия: клиент закрыл - выходим."""
+    server = Server()
+    try:
+        for raw in sys.stdin.buffer:
+            server.handle_line(raw.decode("utf-8", "replace"))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.close()
+    return 0

@@ -1,0 +1,187 @@
+"""MCP-сервер на подменной bormo: протокол, аргументы, процессы инструментов."""
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from bormotograf import mcp
+
+FAKE = r'''
+import sys, time
+args = sys.argv[1:]
+cmd = args[0]
+if cmd == "say":
+    print(repr(args), repr(sys.stdin.read()), file=sys.stderr)
+elif cmd == "chat":
+    print("# слушаю: тест", file=sys.stderr, flush=True)
+    time.sleep(0.2)
+    print("[10:00:00] привет", flush=True)
+    time.sleep(0.4)
+    print("[10:00:01] как дела", flush=True)
+    time.sleep(60)
+elif cmd == "live":
+    if "--mic" in args:
+        print("микрофон не найден", file=sys.stderr)
+        sys.exit(1)
+    print("# собеседник: выход", file=sys.stderr, flush=True)
+    print("# я: микрофон", file=sys.stderr, flush=True)
+    print("[10:00:00 собеседник] здравствуйте", flush=True)
+    time.sleep(60)
+elif cmd == "transcribe":
+    if any("плохой" in a for a in args):
+        print("# начало", file=sys.stderr)
+        print("не удалось прочитать файл", file=sys.stderr)
+        sys.exit(2)
+    print("[00:00:01] " + " ".join(args[1:]))
+else:
+    print(cmd)
+'''
+
+
+class McpTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.dir.name)
+        fake = self.tmp / "fake_bormo.py"
+        fake.write_text(FAKE, encoding="utf-8")
+        self.sent = []
+        self.cond = threading.Condition()
+        self.server = mcp.Server(command=[sys.executable, str(fake)], write=self.collect, cwd=self.dir.name)
+        self.next_id = 0
+
+    def tearDown(self):
+        self.server.close()
+        self.dir.cleanup()
+
+    def collect(self, data):
+        with self.cond:
+            self.sent.append(json.loads(data))
+            self.cond.notify_all()
+
+    def send(self, method, params=None, id_=True):
+        message = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+        if id_:
+            self.next_id += 1
+            message["id"] = self.next_id
+        self.server.handle_line(json.dumps(message, ensure_ascii=False))
+        return message.get("id")
+
+    def answer(self, id_, timeout=10):
+        deadline = time.monotonic() + timeout
+        with self.cond:
+            while True:
+                for m in self.sent:
+                    if m.get("id") == id_:
+                        return m
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                self.cond.wait(left)
+
+    def request(self, method, params=None):
+        return self.answer(self.send(method, params))
+
+    def tool(self, name, **arguments):
+        result = self.request("tools/call", {"name": name, "arguments": arguments})["result"]
+        return result["content"][0]["text"], result["isError"]
+
+    def test_initialize_negotiates_version(self):
+        result = self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                             "clientInfo": {"name": "t", "version": "1"}})["result"]
+        self.assertEqual(result["protocolVersion"], "2025-06-18")
+        self.assertEqual(result["serverInfo"]["name"], "bormotograf")
+        self.assertIn("tools", result["capabilities"])
+        newer = self.request("initialize", {"protocolVersion": "2099-01-01"})["result"]
+        self.assertEqual(newer["protocolVersion"], mcp.PROTOCOLS[0])
+
+    def test_tools_list_matches_handlers(self):
+        tools = self.request("tools/list")["result"]["tools"]
+        self.assertEqual({t["name"] for t in tools}, set(self.server.handlers))
+        for t in tools:
+            self.assertEqual(t["inputSchema"]["type"], "object")
+            self.assertTrue(t["description"])
+
+    def test_protocol_errors(self):
+        self.assertEqual(self.request("ping")["result"], {})
+        self.assertEqual(self.request("resources/list")["error"]["code"], -32601)
+        self.assertEqual(self.request("tools/call", {"name": "нет"})["error"]["code"], -32602)
+        self.server.handle_line("{не json")
+        self.assertEqual(self.sent[-1]["error"]["code"], -32700)
+        self.send("notifications/initialized", id_=False)
+        count = len(self.sent)
+        time.sleep(0.1)
+        self.assertEqual(len(self.sent), count)  # на уведомления не отвечают
+
+    def test_arguments_checked(self):
+        text, error = self.tool("say")
+        self.assertTrue(error)
+        self.assertIn("text", text)
+        text, error = self.tool("say", text="да", speed="быстро")
+        self.assertTrue(error)
+        text, error = self.tool("say", text="да", engine="espeak")
+        self.assertTrue(error)
+        text, error = self.tool("listen", lounder=True)
+        self.assertTrue(error)
+
+    def test_say_text_via_stdin(self):
+        text, error = self.tool("say", text="-v это не ключ", voice="denis")
+        self.assertFalse(error)
+        self.assertEqual(text, "сказано")
+
+    def test_listen_collects_phrase_then_times_out(self):
+        text, error = self.tool("listen", timeout=5, pause=1)
+        self.assertFalse(error)
+        self.assertEqual(text.splitlines(), ["[10:00:00] привет", "[10:00:01] как дела"])
+        text, error = self.tool("listen", timeout=0.3)
+        self.assertFalse(error)
+        self.assertIn("ничего не сказал", text)
+        self.assertEqual(self.tool("stop_listening")[0], "микрофон закрыт")
+
+    def test_cancelled_call_gets_no_answer(self):
+        id_ = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30, "pause": 30}})
+        time.sleep(0.3)
+        self.send("notifications/cancelled", {"requestId": id_}, id_=False)
+        self.assertIsNone(self.answer(id_, timeout=1))
+
+    def test_transcribe(self):
+        audio = self.tmp / "звонок.m4a"
+        audio.write_bytes(b"")
+        text, error = self.tool("transcribe", files=[str(audio)])
+        self.assertFalse(error)
+        self.assertEqual(text, f"[00:00:01] {audio}")
+        text, error = self.tool("transcribe", files=[str(audio)], speakers=True)
+        self.assertFalse(error)
+        self.assertIn(f"--speakers -o {audio.with_suffix('.txt')}", text)
+        self.assertIn(f"# сохранено в {audio.with_suffix('.txt')}", text)
+        text, error = self.tool("transcribe", files=[str(self.tmp / "нет.mp3")])
+        self.assertTrue(error)
+        bad = self.tmp / "плохой.mp3"
+        bad.write_bytes(b"")
+        text, error = self.tool("transcribe", files=[str(bad)])
+        self.assertTrue(error)
+        self.assertIn("не удалось прочитать файл", text)
+
+    def test_live(self):
+        text, error = self.tool("live_start", mic="нет такого")
+        self.assertTrue(error)
+        self.assertIn("микрофон не найден", text)
+        text, error = self.tool("live_start")
+        self.assertFalse(error)
+        self.assertEqual(text.splitlines()[1:], ["# собеседник: выход", "# я: микрофон"])
+        self.assertTrue(self.tool("live_start")[1])  # второй раз - нельзя
+        text, error = self.tool("live_read", wait=3)
+        self.assertEqual(text, "[10:00:00 собеседник] здравствуйте")
+        self.assertEqual(self.tool("live_read")[0], "новых фраз нет")
+        text, error = self.tool("live_stop")
+        self.assertIn("расшифровка остановлена", text)
+        self.assertTrue(text.endswith(".txt"))
+        self.assertTrue(os.path.dirname(text.split("файл ")[1]).startswith(self.dir.name))
+
+
+if __name__ == "__main__":
+    unittest.main()

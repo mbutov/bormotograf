@@ -51,6 +51,16 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 утилиту bormo и скилл для себя, затем проверь bormo devices.
 ```
 
+MCP-сервер - для Claude Desktop, Cursor и других агентов с MCP:
+
+```json
+{"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+```
+
+Claude Code: `claude mcp add -s user bormo -- bormo mcp`.
+Инструменты: `say`, `listen`, `transcribe`, `live_start`, `live_read` и
+другие, подробно - [MCP](https://mbutov.github.io/bormotograf/#agents-mcp).
+
 ## Команды
 
 ```bash
@@ -63,6 +73,7 @@ bormo chat                                # фразы с микрофона в 
 bormo live -o встреча.txt                 # расшифровка звонка
 bormo record                              # запись звонка: звук и экраны
 bormo update                              # обновить утилиту
+bormo mcp                                 # MCP-сервер для агентов
 ```
 
 Подробно - в [документации](https://mbutov.github.io/bormotograf/#commands).
@@ -95,3 +106,5 @@ bormo update                              # обновить утилиту
 
 [Apache 2.0](LICENSE). У моделей свои лицензии, они перечислены в
 документации.
+
+<!-- mcp-name: io.github.mbutov/bormotograf -->

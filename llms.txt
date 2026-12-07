@@ -66,6 +66,11 @@ Python нет готовых пакетов sherpa-onnx), затем `bormo setu
 - `bormo name файл.txt "Говорящий 1=Имя"` - подставить имена и запомнить
   голоса (дальше эти люди подписываются сами); `bormo voices` - кого знает,
   `--forget Имя` - забыть.
+- `bormo mcp` - MCP-сервер (stdio) для агентов без командной строки:
+  инструменты `say`, `listen` (фраза пользователя с микрофона), `transcribe`,
+  `speakers`, `name`, `live_start`, `live_read`, `live_stop`, `devices`,
+  `voices`. Подключение: `{"command": "bormo", "args": ["mcp"]}`, подробно:
+  https://mbutov.github.io/bormotograf/#agents-mcp
 - `--mic`, `--speaker` - устройство по части имени из `bormo devices`;
   `--ssh user@host` у `chat` и `say` - микрофон и динамики другой
   Linux-машины.

@@ -1,6 +1,6 @@
 [project]
 name = "bormotograf"
-version = "0.4.0"
+version = "0.5.0"
 description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка и запись звонков. Offline Russian speech recognition and TTS for AI agents"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "Apache-2.0"
@@ -47,6 +47,8 @@ silero = ["torch"]
 
 [project.scripts]
 bormo = "bormotograf.cli:main"
+# то же для uvx bormotograf: имя команды совпадает с пакетом
+bormotograf = "bormotograf.cli:main"
 
 [build-system]
 requires = ["hatchling"]
