@@ -1,10 +1,12 @@
 """Новая версия: проверка при запуске и команда bormo update.
 
-Раз в сутки при запуске читает с PyPI последнюю выпущенную версию и
-запоминает её в кэше моделей (update.json). Если она новее установленной,
+Раз в сутки (update_check_period в ~/.config/bormotograf/config.json) при
+запуске читает с PyPI последнюю выпущенную версию и запоминает её в кэше
+моделей (update.json). Если она новее установленной,
 печатает в stderr, что можно запустить bormo update: stdout команд читают
 агенты, его не трогаем. Без сети проверка молча пропускается и до следующих
-суток не повторяется. Отключить - BORMO_NO_UPDATE_CHECK=1.
+срока не повторяется. Срок задаёт `bormo update --check-period 12h|3d|2w|1m`,
+0 - не проверять; BORMO_NO_UPDATE_CHECK=1 - не проверять в этом запуске.
 
 bormo update ставит пакет с PyPI через uv (`uv tool install`), Silero (torch)
 сохраняет, если он уже стоит. ensure_torch ставит torch при первом
@@ -27,7 +29,9 @@ PACKAGE = "bormotograf"
 PYPI = f"https://pypi.org/pypi/{PACKAGE}/json"
 SITE = "https://mbutov.github.io/bormotograf"
 CHANGES = f"{SITE}/changes/"
-PERIOD_S = 24 * 3600
+CHECK_PERIOD = "1d"  # по умолчанию - раз в сутки
+UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400}  # m - месяц
+PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
 TIMEOUT_S = 2
 FETCH_TIMEOUT_S = 30
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
@@ -63,12 +67,21 @@ def _remember(found):
         pass
 
 
-def latest():
-    """Последняя выпущенная версия: из кэша, если он моложе суток."""
+def period_seconds(text):
+    """"12h", "3d", "2w", "1m" (30 дней) - в секунды, "0" - 0; иначе None."""
+    text = str(text).strip().lower()
+    if text == "0":
+        return 0
+    m = PERIOD.match(text)
+    return float(m[1]) * UNITS[m[2]] if m else None
+
+
+def latest(period_s=UNITS["d"]):
+    """Последняя выпущенная версия: из кэша, если он моложе period_s секунд."""
     path = models.home() / "update.json"
     try:
         cached = json.loads(path.read_text(encoding="utf-8"))
-        if time.time() - cached["checked"] < PERIOD_S:
+        if time.time() - cached["checked"] < period_s:
             return cached["latest"]
     except (OSError, ValueError, KeyError, TypeError):
         pass
@@ -81,14 +94,60 @@ def latest():
     return found
 
 
-def notify(current):
+def config_path():
+    """Настройки bormotograf - рядом с настройками записи (record.json)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "bormotograf" / "config.json"
+
+
+def load_config():
+    try:
+        config = json.loads(config_path().read_text(encoding="utf-8"))
+        return config if isinstance(config, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(config):
+    path = config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def check_period():
+    """Через сколько секунд проверять новую версию, 0 - не проверять."""
     if os.environ.get("BORMO_NO_UPDATE_CHECK"):
+        return 0
+    seconds = period_seconds(load_config().get("update_check_period", CHECK_PERIOD))
+    return period_seconds(CHECK_PERIOD) if seconds is None else seconds  # испорченная - по умолчанию
+
+
+def set_check_period(text):
+    """bormo update --check-period 12h|3d|2w|1m|0: запомнить срок проверки."""
+    if period_seconds(text) is None:
+        print(f"--check-period: число и единица - 12h, 3d, 2w, 1m (месяц) или 0, а не {text!r}",
+              file=sys.stderr)
+        return 2
+    text = text.strip().lower()
+    config = load_config()
+    config["update_check_period"] = text
+    save_config(config)
+    state = f"раз в {text}" if text != "0" else "выключена, обновить вручную: bormo update"
+    print(f"проверка новой версии {state} ({config_path()})")
+    return 0
+
+
+def notify(current):
+    period_s = check_period()
+    if not period_s:
         return
-    new = latest()
+    new = latest(period_s)
     if not new or not parse(current) or parse(new) <= parse(current):
         return
     print(f"# доступна bormotograf {new} (установлена {current}), что нового - {CHANGES}\n"
-          f"# обновить: bormo update", file=sys.stderr, flush=True)
+          f"# обновить: bormo update, не проверять: bormo update --check-period 0", file=sys.stderr, flush=True)
 
 
 # --- bormo update ------------------------------------------------------------

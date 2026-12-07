@@ -15,10 +15,14 @@ sherpa-onnx) для каждой распознанной фразы и груп
 
 Отпечатки голосов - биометрия: лежат только в <кэш моделей>/voices, наружу не
 выводятся. `bormo voices --forget Имя` удаляет человека из справочника.
+Отпечатки всех говорящих отдельной записи (voices/<расшифровка>.json) нужны,
+только пока им подбирают имена: через KEEP_DAYS дней без изменений они
+удаляются, справочник (reference.json) остаётся.
 """
 
 import json
 import re
+import time
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +39,8 @@ GROUP_THRESHOLD = 0.5
 # 0.78 речи подписано верно, 0.04 ошибочно.
 THRESHOLD = 0.6
 MARGIN = 0.05
+# столько дней хранятся отпечатки говорящих отдельной записи для `bormo name`
+KEEP_DAYS = 30
 LINE = re.compile(r"^\[(?P<t>[\d:]+)\] (?:(?P<who>[^:\[\]]{1,60}?): )?(?P<text>.*)$")
 
 
@@ -173,7 +179,19 @@ def label(phrases, samples, key, speakers=0):
     (models.voices() / f"{key}.json").write_text(
         json.dumps({labels_of[sp]: data for sp, data in prints.items()}, ensure_ascii=False), encoding="utf-8"
     )
+    forget_old_records()
     return out
+
+
+def forget_old_records(days=KEEP_DAYS):
+    """Удалить отпечатки говорящих записей, к которым не возвращались days дней."""
+    cutoff = time.time() - days * 86400
+    for file in models.voices().glob("*.json"):
+        try:
+            if file.name != "reference.json" and file.stat().st_mtime < cutoff:
+                file.unlink()
+        except OSError:
+            pass
 
 
 def show(path, examples=5):

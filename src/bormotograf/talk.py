@@ -73,6 +73,9 @@ def play_marked(samples, rate, speaker=None, host=None):
         now.unlink()
         with open(_state() / "log", "a") as log:
             log.write(f"{start} {time.time()}\n")
+        from .server import trim
+
+        trim(_state() / "log", limit=64 << 10, keep=4 << 10)  # эху нужны последние 20 строк
 
 
 def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None):

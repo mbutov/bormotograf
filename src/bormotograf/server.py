@@ -97,7 +97,28 @@ def _alive(info):
         return False
 
 
+LOG_MAX = 1 << 20  # журнал больше 1 МБ при запуске обрезается до последних LOG_KEEP
+LOG_KEEP = 256 << 10
+
+
+def trim(path, limit=LOG_MAX, keep=LOG_KEEP):
+    """Оставить конец файла, если он вырос больше limit: журналы только дописываются."""
+    try:
+        if path.stat().st_size <= limit:
+            return
+        with open(path, "rb") as f:
+            f.seek(-keep, os.SEEK_END)
+            tail = f.read()
+        tail = tail[tail.find(b"\n") + 1:]  # с начала строки
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_bytes(tail)
+        os.replace(tmp, path)
+    except OSError:  # нет файла или занят (Windows) - в другой раз
+        pass
+
+
 def _spawn():
+    trim(_log_path())
     log = open(_log_path(), "a", encoding="utf-8")
     cmd = [sys.executable, "-m", "bormotograf.cli", "serve"]
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}

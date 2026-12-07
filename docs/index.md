@@ -89,7 +89,16 @@ bormo update 0.1.0    # или определённую
   `bormo update`.
   Ответ запоминается в кэше моделей (`update.json`), без сети проверка
   молча пропускается.
-  Отключить - переменная `BORMO_NO_UPDATE_CHECK=1`.
+* Как часто проверять - `bormo update --check-period 3d`: число и единица
+  `h` (часы), `d` (дни), `w` (недели), `m` (месяцы по 30 дней), `0` - не
+  проверять.
+  Срок запоминается в `~/.config/bormotograf/config.json`:
+
+    ```json
+    {"update_check_period": "3d"}
+    ```
+
+* Не проверять в одном запуске - переменная `BORMO_NO_UPDATE_CHECK=1`.
 * `bormo update` ставит пакет с PyPI через uv и сохраняет Silero, если он
   уже стоит.
   Перед установкой он останавливает фоновый процесс
@@ -180,23 +189,73 @@ npx skills add mbutov/bormotograf -g
 
 ### MCP
 
-Агентам с MCP (Claude Desktop, Claude Code, Cursor, Codex, VS Code и
-другим) bormo подключается MCP-сервером `bormo mcp`, без скилла и без
+Агентам с MCP bormo подключается MCP-сервером `bormo mcp`, без скилла и без
 командной строки.
 
-Claude Code и Codex:
+=== "Claude Code"
 
-```bash
-claude mcp add -s user bormo -- bormo mcp
-codex mcp add bormo -- bormo mcp
-```
+    ```bash
+    claude mcp add -s user bormo -- bormo mcp
+    ```
 
-Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`)
-и другие - в настройках MCP-серверов:
+=== "Codex"
 
-```json
-{"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
-```
+    ```bash
+    codex mcp add bormo -- bormo mcp
+    ```
+
+=== "Gemini CLI"
+
+    ```bash
+    gemini mcp add -s user bormo bormo mcp
+    ```
+
+=== "OpenCode"
+
+    ```bash
+    opencode mcp add --global bormo -- bormo mcp
+    ```
+
+=== "VS Code"
+
+    ```bash
+    code --add-mcp '{"name":"bormo","command":"bormo","args":["mcp"]}'
+    ```
+
+=== "Cursor"
+
+    В `~/.cursor/mcp.json`:
+
+    ```json
+    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+    ```
+
+=== "Windsurf"
+
+    В `~/.codeium/windsurf/mcp_config.json`:
+
+    ```json
+    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+    ```
+
+=== "Claude Desktop"
+
+    В `claude_desktop_config.json`: macOS -
+    `~/Library/Application Support/Claude/`, Windows - `%APPDATA%\Claude\`.
+
+    ```json
+    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+    ```
+
+=== "Другие"
+
+    В настройках MCP-серверов агента - команда `bormo` с аргументом `mcp`,
+    транспорт stdio.
+    Чаще всего в таком виде:
+
+    ```json
+    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+    ```
 
 Приложения с окнами могут не видеть `~/.local/bin` в `PATH`: тогда в
 `command` - полный путь из `which bormo` (Windows - `where bormo`).
@@ -275,7 +334,8 @@ bormo serve --stop     # остановить
   версии.
 * Процесс слушает только 127.0.0.1, запросы принимает с ключом из
   `server.json` в каталоге моделей, файл доступен только владельцу.
-  Журнал - `server.log` там же.
+  Журнал - `server.log` там же, больше 1 МБ - при запуске процесса
+  обрезается до последних 256 КБ.
 * Не запустился - команды работают сами, как раньше.
   `BORMO_NO_SERVER=1` - всегда без фонового процесса.
 
@@ -335,7 +395,7 @@ bormo record --stop     # остановить идущую запись из д
 * кадров в секунду и каталог для записей,
 * сохранить ли ответы.
 
-Сохранённые ответы лежат в `~/.config/bormo/record.json`.
+Сохранённые ответы лежат в `~/.config/bormotograf/record.json`.
 Дальше `bormo record` начинает запись сразу, без вопросов.
 
 Получается один файл Matroska, `call-<дата>-<время>.mkv` (только звук -
@@ -505,6 +565,9 @@ bormo voices --forget "Иванов Иван"       # забыть челове�
 Отпечатки голосов - биометрия.
 Они лежат только в кэше моделей (`voices/`), не выводятся и никуда не
 отправляются.
+Отпечатки всех говорящих отдельной записи нужны, пока им подбирают имена
+(`bormo name`): через 30 дней без изменений они удаляются.
+В справочнике остаются только те, кого назвали по имени.
 Людей, которых вы размечаете, стоит об этом предупредить.
 
 <a id="models"></a>

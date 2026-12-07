@@ -33,6 +33,9 @@ def main():
 
     p = sub.add_parser("update", help="обновить bormo с сайта проекта")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
+    p.add_argument("--check-period", metavar="СРОК",
+                   help="как часто проверять новую версию: 12h, 3d, 2w, 1m (месяц), 0 - не проверять; "
+                        "запоминается в ~/.config/bormotograf/config.json, по умолчанию 1d")
 
     sub.add_parser("devices", help="список устройств звука")
 
@@ -99,6 +102,10 @@ def main():
     from . import update
 
     if args.command == "update":
+        if args.check_period is not None:
+            if args.target:
+                parser.error("--check-period - без версии")
+            sys.exit(update.set_check_period(args.check_period))
         sys.exit(update.run(version(), args.target))
     update.notify(version())
     if args.command == "setup":

@@ -55,4 +55,6 @@ toc.slugify.object = "pymdownx.slugs.slugify"
 toc.slugify.kwds.case = "lower"
 pymdownx.highlight = {}
 pymdownx.superfences = {}
+# вкладки: подключение к разным агентам
+pymdownx.tabbed.alternate_style = true
 pymdownx.magiclink = {}
