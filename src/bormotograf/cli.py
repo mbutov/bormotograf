@@ -67,6 +67,7 @@ def main():
     p.add_argument("--speaker", help="выход, на котором звучит собеседник")
     p.add_argument("--me", default="я")
     p.add_argument("--them", default="собеседник")
+    p.add_argument("--ssh", metavar="ХОСТ", help="микрофон и звук выхода другой машины (Linux)")
     p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
 
     p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows)")
@@ -156,7 +157,7 @@ def main():
     elif args.command == "live":
         from .live import live
 
-        live(args.mic, args.speaker, args.me, args.them, args.out)
+        live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh)
     elif args.command == "record":
         from .record import record, request_stop
 

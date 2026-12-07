@@ -195,6 +195,41 @@ def ask(**message):
     return None if answer is None else answer.get("value")
 
 
+def listen(**message):
+    """Подписка на фразы в фоновом процессе: (имена устройств, итератор событий) или None - слушать самому.
+
+    События: {"t": начало, "who": "mic"|"out", "text": ...} или {"error": ...}.
+    """
+    if os.environ.get("BORMO_NO_SERVER"):
+        return None
+    info = _connect()
+    if info is None:
+        print(f"# фоновый процесс не запустился, см. {_log_path()}", file=sys.stderr)
+        return None
+    try:
+        conn = socket.create_connection(("127.0.0.1", info["port"]), timeout=30)
+        conn.sendall((json.dumps({**message, "cmd": "listen", "key": info["key"]}) + "\n").encode("utf-8"))
+        stream = conn.makefile(encoding="utf-8")
+        first = json.loads(stream.readline() or "{}")
+    except (OSError, ValueError):
+        return None
+    if not first.get("ok"):
+        conn.close()
+        if first.get("error") in (None, "unknown command"):
+            return None  # старый процесс без listen
+        raise SystemExit(first["error"])
+    conn.settimeout(None)
+
+    def events():
+        try:
+            for line in stream:
+                yield json.loads(line)
+        finally:
+            conn.close()
+
+    return first.get("names") or {}, events()
+
+
 class RemoteRecognizer:
     """Распознавание фраз `chat` в фоновом процессе; без него - своя модель."""
 
@@ -265,10 +300,12 @@ class Server:
     play(samples, rate, speaker, host), write(path, samples, rate) - подменяются в тестах.
     """
 
-    def __init__(self, synthesize, play, write, idle_min=IDLE_MIN, recognize=None, warm=None):
+    def __init__(self, synthesize, play, write, idle_min=IDLE_MIN, recognize=None, warm=None, hub=None):
         """recognize(message) -> значение ответа на "recognize" и "transcribe", LocalOnly - пусть клиент сам;
-        warm(kind, message) - загрузить модели заранее ("tts" при запуске, "asr" по запросу warm)."""
+        warm(kind, message) - загрузить модели заранее ("tts" при запуске, "asr" по запросу warm);
+        hub - подписки на звук (hub.Hub) для "listen"."""
         self.synthesize, self.play, self.write = synthesize, play, write
+        self.hub = hub
         self.recognize, self.warm = recognize, warm
         self.asr_jobs = queue.Queue()
         self.idle_s = idle_min * 60
@@ -384,6 +421,9 @@ class Server:
         elif cmd == "say":
             self._touch(+1)
             self.jobs.put((conn, msg))
+        elif cmd == "listen" and self.hub:
+            self._touch(+1)  # пока слушают, процесс не выходит по простою
+            threading.Thread(target=self._listen, args=(conn, msg), daemon=True).start()
         elif cmd in ("recognize", "transcribe", "warm") and self.recognize:
             if cmd == "warm":
                 conn.sendall(b'{"ok": true}\n')
@@ -394,6 +434,38 @@ class Server:
         else:
             conn.sendall(b'{"ok": false, "error": "unknown command"}\n')
             conn.close()
+
+    def _listen(self, conn, msg):
+        """listen: подписка на источники звука, фразы - строками JSON, пока клиент не закрыл соединение."""
+        lock = threading.Lock()
+
+        def send(event):
+            try:
+                with lock:
+                    conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+            except OSError:
+                pass  # клиент ушёл - подписку снимет цикл ниже
+
+        sid = None
+        try:
+            specs = [(kind, msg.get("mic") if kind == "mic" else msg.get("speaker"),
+                      msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
+            try:
+                sid, names = self.hub.subscribe(specs, send, msg.get("asr"))
+            except SystemExit as e:
+                send({"ok": False, "error": str(e)})
+                return
+            send({"ok": True, "names": names})
+            while True:  # клиент ничего не шлёт, ждём закрытия
+                if not conn.recv(1024):
+                    break
+        except OSError:
+            pass
+        finally:
+            if sid is not None:
+                self.hub.unsubscribe(sid)
+            conn.close()
+            self._touch(-1)
 
     def run(self, on_ready=None):
         workers = [threading.Thread(target=self._synth_loop, daemon=True),
@@ -417,6 +489,8 @@ class Server:
             self._touch()
             self._handle(conn)
         self.sock.close()
+        if self.hub:
+            self.hub.close()
         self.asr_jobs.put(None)
         self.jobs.put(None)  # доиграть принятое и выйти
         for w in workers:
@@ -473,6 +547,7 @@ def serve(idle_min=None):
         return synth(text), synth.rate
 
     recognizers = {}
+    asr_lock = threading.Lock()  # одна модель на запросы и на фразы подписок
 
     def recognizer(name):
         from . import stt
@@ -482,6 +557,10 @@ def serve(idle_min=None):
             recognizers[name] = stt.Recognizer(model=name)
         return recognizers[name]
 
+    def recognize_phrase(samples, asr):
+        with asr_lock:
+            return recognizer(asr)(samples)
+
     def recognize(msg):
         from . import transcribe
 
@@ -490,11 +569,12 @@ def serve(idle_min=None):
 
             import numpy as np
 
-            return recognizer(msg.get("asr"))(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"))
+            return recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
         if transcribe.duration(msg["path"]) > MAX_FILE_S:
             raise LocalOnly
-        return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",
-                                          them=msg.get("them") or "собеседник")
+        with asr_lock:
+            return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",
+                                              them=msg.get("them") or "собеседник")
 
     def warm(kind, msg):
         if kind == "tts":
@@ -503,7 +583,10 @@ def serve(idle_min=None):
         else:
             recognizer(msg.get("asr"))
 
-    server = Server(synthesize, talk.play_marked, talk.write_audio, idle_min, recognize, warm)
+    from .hub import Hub
+
+    hub = Hub(recognize_phrase, talk._is_echo)
+    server = Server(synthesize, talk.play_marked, talk.write_audio, idle_min, recognize, warm, hub)
 
     def ready(srv):
         path = _info_path()

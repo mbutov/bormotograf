@@ -114,7 +114,8 @@ sherpa-onnx.
   Подключение: `{"command": "bormo", "args": ["mcp"]}`, подробно:
   <https://mbutov.github.io/bormotograf/#agents-mcp>
 - `--mic`, `--speaker` - устройство по части имени из `bormo devices`.
-  `--ssh user@host` у `chat` и `say` - микрофон и динамики другой Linux-машины.
+  `--ssh user@host` у `chat`, `live` и `say` - микрофон, звук выхода и динамики
+  другой Linux-машины.
 
 Звонок с записью и агентом:
 `bormo record` и `bormo live` работают одновременно и не мешают друг другу.

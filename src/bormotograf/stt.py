@@ -156,8 +156,9 @@ class Segmenter:
     MIN_SPEECH = 6  # меньше 0.18 с речи - щелчок
     NOISE_WINDOW = 300
 
-    def __init__(self, on_phrase):
+    def __init__(self, on_phrase, clock=time.time):
         self.on_phrase = on_phrase  # (время начала, звук)
+        self.clock = clock  # время конца последнего кадра: живой поток - часы, журнал - его отметки
         self.frames, self.levels, self.history = [], [], []
         self.started = None
         self.speech = self.silence = 0
@@ -179,7 +180,7 @@ class Segmenter:
 
         if self.started is None:
             if is_speech:
-                self.started = time.time() - len(self.frames) * FRAME / RATE
+                self.started = self.clock() - len(self.frames) * FRAME / RATE
                 self.speech, self.silence = 1, 0
             elif len(self.frames) > self.PRE_ROLL:
                 del self.frames[0], self.levels[0]
@@ -205,7 +206,7 @@ class Segmenter:
         if self.speech >= self.MIN_SPEECH:
             self.on_phrase(self.started, np.concatenate(head))
         if rest and max(rest_levels) > self.threshold():
-            self.started = time.time() - len(rest) * FRAME / RATE
+            self.started = self.clock() - len(rest) * FRAME / RATE
             self.frames, self.levels = rest, rest_levels
             self.speech = sum(1 for db in rest_levels if db > self.threshold())
             self.silence = 0

@@ -4,9 +4,9 @@
   <rect width="64" height="64" rx="14" fill="#3d405b"/>
   <!-- лента под катушками -->
   <path d="M7 43 H57" stroke="#f2cc8f" stroke-width="5" stroke-linecap="round"/>
-  <!-- катушки с крупной втулкой: читаются и в 16 пикселях -->
+  <!-- катушки с тремя отверстиями вокруг втулки, как у бобины; в 16 пикселях - favicon.ico попроще -->
   <g fill="#f2cc8f"><circle cx="18.5" cy="25.5" r="13"/><circle cx="45.5" cy="25.5" r="13"/></g>
-  <g fill="#3d405b"><circle cx="18.5" cy="25.5" r="5"/><circle cx="45.5" cy="25.5" r="5"/></g>
+  <g fill="#3d405b"><circle cx="18.5" cy="25.5" r="2.2"/><circle cx="18.50" cy="18.50" r="3.8"/><circle cx="24.56" cy="29.00" r="3.8"/><circle cx="12.44" cy="29.00" r="3.8"/><circle cx="45.5" cy="25.5" r="2.2"/><circle cx="45.50" cy="18.50" r="3.8"/><circle cx="51.56" cy="29.00" r="3.8"/><circle cx="39.44" cy="29.00" r="3.8"/></g>
   <!-- головка записи -->
   <rect x="26.5" y="47.5" width="11" height="8" rx="2.5" fill="#e07a5f"/>
 </g>

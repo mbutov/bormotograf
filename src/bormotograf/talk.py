@@ -123,9 +123,31 @@ def chat(mic=None, host=None, out=None):
     """
     import os
 
-    from .server import RemoteRecognizer
+    from . import server
 
-    recognize = RemoteRecognizer(os.environ.get("BORMO_ASR"))
+    stream = server.listen(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"))
+    if stream:  # фоновый процесс слушает сам: эхо и голос агента он уже отсеял
+        names, events = stream
+        print(f"# слушаю: {names.get('mic', host or mic)}", file=sys.stderr, flush=True)
+        stt.stop_on_term()
+        file = open(out, "a", encoding="utf-8") if out else None
+        try:
+            for event in events:
+                if "error" in event:
+                    raise SystemExit(event["error"])
+                line = f"[{datetime.fromtimestamp(event['t']):%H:%M:%S}] {event['text']}"
+                print(line, flush=True)
+                if file:
+                    file.write(line + "\n")
+                    file.flush()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if file:
+                file.close()
+        return
+
+    recognize = server.RemoteRecognizer(os.environ.get("BORMO_ASR"))
     phrases = []
     ready = threading.Event()
     stop = threading.Event()

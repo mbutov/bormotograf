@@ -34,6 +34,7 @@ dependencies = [
     "av>=12",
     "num2words>=0.5.14",
     "huggingface-hub>=0.34",
+    "livekit>=1.0",
 ]
 
 [project.urls]

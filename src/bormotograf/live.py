@@ -14,7 +14,38 @@ from datetime import datetime
 from . import audio, stt
 
 
-def live(mic=None, speaker=None, me="я", them="собеседник", out=None):
+def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None):
+    import os
+
+    from . import server
+
+    stream = server.listen(sources=["out", "mic"], mic=mic, speaker=speaker, ssh=host,
+                           asr=os.environ.get("BORMO_ASR"))
+    if stream:  # фоновый процесс: одна модель на всех, эхо собеседника в микрофоне отсеяно
+        names, events = stream
+        labels = {"mic": me, "out": them}
+        for kind in ("out", "mic"):
+            print(f"# {labels[kind]}: {names.get(kind, kind)}", file=sys.stderr, flush=True)
+        stt.stop_on_term()
+        file = open(out, "a", encoding="utf-8") if out else None
+        try:
+            for event in events:
+                if "error" in event:
+                    raise SystemExit(event["error"])
+                line = f"[{datetime.fromtimestamp(event['t']):%H:%M:%S} {labels[event['who']]}] {event['text']}"
+                print(line, flush=True)
+                if file:
+                    file.write(line + "\n")
+                    file.flush()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if file:
+                file.close()
+        return
+
+    if host:
+        raise SystemExit("--ssh у live работает только через фоновый процесс (bormo serve)")
     recognize = stt.Recognizer()
     phrases = queue.Queue()
     stop = threading.Event()

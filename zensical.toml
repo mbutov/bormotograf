@@ -18,7 +18,7 @@ site_dir = "local/site"
 custom_dir = "overrides"
 language = "ru"
 logo = "assets/logo.svg"
-favicon = "assets/logo.svg"
+favicon = "favicon.ico"
 features = [
   "content.action.edit",
   "content.code.copy",

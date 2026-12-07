@@ -77,10 +77,14 @@ def frames(device, stop):
             yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)
 
 
-def ssh_frames(host, stop):
-    """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там)."""
+def ssh_frames(host, stop, output=False):
+    """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там).
+
+    output - то, что играет на её выходе по умолчанию (monitor-источник).
+    """
+    device = "-d @DEFAULT_MONITOR@ " if output else ""
     command = (
-        "XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec --format=s16le "
+        f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
         f"--rate={RATE} --channels=1 --latency-msec=30"
     )
     proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
