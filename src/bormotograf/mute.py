@@ -7,8 +7,9 @@
 говорит, собеседники не слышат и пользователя.
 
 Выключается микрофон, который слушает bormo (--mic, BORMO_MIC, по умолчанию -
-вход гарнитуры), а с --ssh - микрофон по умолчанию на той машине. Пока только
-Linux (PulseAudio, PipeWire): `pactl set-source-mute`.
+вход гарнитуры), а с --ssh - микрофон по умолчанию на той машине (Linux).
+Linux (PulseAudio, PipeWire) и --ssh - `pactl set-source-mute`, Windows и
+macOS - API системы (sysmute.py).
 
 Надёжность: команду, которая вернёт микрофон, фоновый процесс отдаёт сторожу
 и пишет в файл (muted.json). Упал рабочий процесс - микрофон возвращает
@@ -20,23 +21,32 @@ import os
 import subprocess
 import sys
 
-from . import models
+from . import models, sysmute
 
 TAIL_S = 0.4  # после фразы: отражения в комнате ещё доходят до микрофона
 PACTL = "XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
 
 
+NATIVE = None  # prefix: микрофон этой машины через API системы (Windows, macOS), а не pactl
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+
+
 def supported(host=None):
-    return bool(host) or sys.platform.startswith("linux")
+    return bool(host) or sys.platform.startswith("linux") or sysmute.supported()
 
 
 def target(mic=None, host=None):
-    """Команда pactl для нужного микрофона: [аргументы до "pactl ..."], имя источника."""
+    """Нужный микрофон: (prefix, source).
+
+    prefix - аргументы до "pactl ..." ([] - здесь, ["ssh", host] - там) или
+    NATIVE; source - имя источника PulseAudio или id устройства.
+    """
     if host:
         return ["ssh", host], "@DEFAULT_SOURCE@"
     from . import audio
 
-    return [], audio.microphone(mic or os.environ.get("BORMO_MIC")).id
+    source = audio.microphone(mic or os.environ.get("BORMO_MIC")).id
+    return ([] if sys.platform.startswith("linux") else NATIVE), source
 
 
 def _pactl(prefix, *args):
@@ -46,17 +56,24 @@ def _pactl(prefix, *args):
 
 
 def is_muted(prefix, source):
+    if prefix is NATIVE:
+        return sysmute.is_muted(source)
     out = subprocess.run(_pactl(prefix, "get-source-mute", source), capture_output=True, text=True,
                          timeout=10).stdout
     return "yes" in out.lower()
 
 
 def set_muted(prefix, source, muted):
+    if prefix is NATIVE:
+        sysmute.set_muted(source, muted)
+        return
     subprocess.run(_pactl(prefix, "set-source-mute", source, "1" if muted else "0"), check=True,
                    capture_output=True, timeout=10)
 
 
 def restore_command(prefix, source):
+    if prefix is NATIVE:
+        return sysmute.unmute_command(source)
     return _pactl(prefix, "set-source-mute", source, "0")
 
 
@@ -99,7 +116,7 @@ def restore_all():
         return 0
     for command in data.values():
         try:
-            subprocess.run(command, capture_output=True, timeout=10)
+            subprocess.run(command, capture_output=True, timeout=10, **NO_WINDOW)
         except (OSError, subprocess.TimeoutExpired):
             pass
     path.unlink(missing_ok=True)
@@ -115,7 +132,7 @@ class Muted:
 
     def __enter__(self):
         if not supported(self.host):
-            print("# --mute-mic пока только для Linux", file=sys.stderr, flush=True)
+            print("# --mute-mic: в этой системе микрофон не выключить", file=sys.stderr, flush=True)
             return self
         try:
             self.prefix, self.source = target(self.mic, self.host)

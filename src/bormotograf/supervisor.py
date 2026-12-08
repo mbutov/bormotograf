@@ -83,7 +83,7 @@ class Supervisor:
             commands, self.muted = list(self.muted.values()), {}
         for command in commands:
             try:
-                subprocess.run(command, capture_output=True, timeout=10)
+                subprocess.run(command, capture_output=True, timeout=10, **NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 pass
         if commands:

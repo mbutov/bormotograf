@@ -49,7 +49,7 @@ def main():
     p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
     p.add_argument("-n", "--dry-run", action="store_true", help="только напечатать, как текст будет прочитан")
     p.add_argument("--mute-mic", action="store_true",
-                   help="выключить микрофон, пока звучит фраза: подсказка на звонке без наушников (Linux)")
+                   help="выключить микрофон, пока звучит фраза: подсказка на звонке без наушников")
     p.add_argument("--mic", help="какой микрофон выключать с --mute-mic, по умолчанию тот, что слушает bormo")
 
     p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает say)")

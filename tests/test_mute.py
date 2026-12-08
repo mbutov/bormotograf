@@ -20,7 +20,7 @@ esac
 """
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "--mute-mic пока только для Linux (pactl)")
+@unittest.skipUnless(sys.platform.startswith("linux"), "подменный pactl - скрипт sh")
 class MuteTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -63,6 +63,37 @@ class MuteTest(unittest.TestCase):
         self.assertTrue(self.muted())
         self.assertEqual(mute.restore_all(), 1)
         self.assertFalse(self.muted())
+
+
+class NativeMuteTest(unittest.TestCase):
+    """Windows и macOS: микрофон этой машины - через API системы (sysmute), не pactl."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = {"dev": False}
+        for patcher in (mock.patch.dict(os.environ, {"BORMO_MODELS": self.tmp.name}),
+                        mock.patch.object(mute, "target", return_value=(mute.NATIVE, "dev")),
+                        mock.patch.object(mute, "TAIL_S", 0),
+                        mock.patch.object(mute, "supported", return_value=True),
+                        mock.patch.object(mute.sysmute, "is_muted", side_effect=self.state.__getitem__),
+                        mock.patch.object(mute.sysmute, "set_muted", side_effect=self.state.__setitem__),
+                        mock.patch.object(mute.subprocess, "run", side_effect=AssertionError("pactl не нужен"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_muted_during_phrase_and_restored(self):
+        commands = []
+        with mute.Muted(notify=lambda key, command: commands.append(command)):
+            self.assertTrue(self.state["dev"])
+        self.assertFalse(self.state["dev"])
+        self.assertEqual(commands[0][-3:], ["bormotograf.sysmute", "unmute", "dev"])  # сторожу - чем вернуть
+
+    def test_user_muted_stays_muted(self):
+        self.state["dev"] = True
+        with mute.Muted(notify=lambda key, command: self.fail("не трогали - сторожу нечего сообщать")):
+            pass
+        self.assertTrue(self.state["dev"])
 
 
 # рабочий выключает "микрофон" и падает: сторож должен вернуть его
