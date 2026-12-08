@@ -36,7 +36,6 @@
 import collections
 import json
 import queue
-import shutil
 import subprocess
 import sys
 import threading
@@ -144,6 +143,14 @@ def default_capture():
     return SupervisedCapture if supervisor.address() else Capture
 
 
+DEBUG = bool(__import__("os").environ.get("BORMO_DEBUG"))
+
+
+def debug(*args):
+    if DEBUG:
+        print("# hub:", *args, file=sys.stderr, flush=True)
+
+
 RECENT = 300  # столько последних фраз источника помнить: переподключившемуся клиенту
 ADOPT_GRACE_S = 60  # подхваченный захват без подписчиков столько ждёт переподключения
 
@@ -162,6 +169,10 @@ class Source:
         else:
             self.capture = hub.start_capture(*key, self.path)
         self.recent = collections.deque(maxlen=RECENT)
+        self.inflight = {}  # фраза отрезана, но ещё не отдана: номер -> её первый сэмпл журнала
+        self.inflight_lock = threading.Lock()
+        self.serial = 0
+        self.safe = self.reader.position  # с этого сэмпла начать новому рабочему: ничего не потеряется
         self.stop = threading.Event()
         self.name = None
         self.thread = threading.Thread(target=self._run, daemon=True)
@@ -222,17 +233,35 @@ class Source:
             for i in range(0, whole, stt.FRAME):
                 end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
+                self.frame_end = end_index
                 seg.push(chunk[i:i + stt.FRAME])
             buf = buf[whole:]
+            # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
+            self.safe = self.reader.position - (len(buf) + len(seg.frames) * stt.FRAME) * factor
             self.save_state()
         seg.flush()
 
     def _phrase(self, started, samples):
-        self.hub.phrases.put((self, started, samples, getattr(self, "aec", False)))
+        first = getattr(self, "frame_end", self.reader.position) - len(samples) * self.reader.factor
+        with self.inflight_lock:
+            self.serial += 1
+            serial = self.serial
+            self.inflight[serial] = first
+        debug(f"{self.kind}: фраза {serial} отрезана, сэмплы {first}..{getattr(self, 'frame_end', '?')}, t={started:.2f}")
+        self.hub.phrases.put((self, started, samples, getattr(self, "aec", False), serial))
+
+    def done(self, serial):
+        """Фраза отдана (или отброшена): позиция для нового рабочего может уйти дальше."""
+        with self.inflight_lock:
+            self.inflight.pop(serial, None)
+        self.save_state()
 
     def save_state(self):
+        """Позиция, с которой новый рабочий процесс начнёт без потерь: до самой ранней неотданной фразы."""
+        with self.inflight_lock:
+            position = min([self.safe, *self.inflight.values()])
         try:
-            (self.path / "state.json").write_text(json.dumps({"position": self.reader.position}), encoding="utf-8")
+            (self.path / "state.json").write_text(json.dumps({"position": max(position, 0)}), encoding="utf-8")
         except OSError:
             pass
 
@@ -241,7 +270,9 @@ class Source:
         self.capture.close()
         if self.thread.is_alive():
             self.thread.join(2)
-        shutil.rmtree(self.path, ignore_errors=True)  # звук разговора не храним
+        from . import models
+
+        models.remove_tree(self.path)  # звук разговора не храним
 
 
 class Hub:
@@ -261,12 +292,14 @@ class Hub:
         self.sources = {}  # ключ -> Source
         self.subscribers = {}  # ключ -> {id подписки: (send, asr)}
         self.orphans = {}  # ключ -> до какого времени ждать подписчиков
+        self.raw = {}  # id подписки записи -> send: ей только сказать, что процесс остановлен
         self.phrases = queue.Queue()
         self.ids = 0
         threading.Thread(target=self._worker, daemon=True).start()
         for desc in adopt:
             key = (desc["kind"], desc.get("spec"), desc.get("host"))
             source = Source(self, key, desc["path"])
+            debug(f"{key[0]}: подхвачен с сэмпла {source.reader.position}")
             source.name = source.reader.info().get("name") or key[0]
             self.sources[key] = source
             self.orphans[key] = time.time() + ADOPT_GRACE_S
@@ -312,15 +345,18 @@ class Hub:
                         source = Source(self, key)
                         self.sources[key] = source
                     self.subscribers.setdefault(key, {})[sid] = (None if raw else send, asr)
+                    if raw:
+                        self.raw[sid] = send
+                    missed = [e for e in source.recent if since is not None and e["t"] > since]
                 if fresh:
                     source.wait_ready()
                     source.thread.start()
                 names[key[0]] = source.name or key[0]
                 paths[key[0]] = str(source.path)
                 if since is not None and asr is None and not raw:
-                    for event in list(source.recent):
-                        if event["t"] > since:
-                            send(event)
+                    debug(f"{key[0]}: подписка since={since:.2f}, пропущено {len(missed)}")
+                    for event in missed:
+                        send(event)
         except BaseException:
             self.unsubscribe(sid)
             raise
@@ -329,6 +365,7 @@ class Hub:
     def unsubscribe(self, sid):
         closing = []
         with self.lock:
+            self.raw.pop(sid, None)
             for key in list(self.subscribers):
                 self.subscribers[key].pop(sid, None)
                 if not self.subscribers[key]:
@@ -343,11 +380,18 @@ class Hub:
         with self.lock:
             return bool(self.subscribers)
 
-    def close(self):
+    def close(self, reason=None):
+        """Закрыть всё; reason - сказать подписчикам, почему (им не переподключаться)."""
         with self.lock:
             sources = list(self.sources.values())
+            targets = [send for subs in self.subscribers.values() for send, _ in subs.values() if send]
+            targets += list(self.raw.values())
+            self.raw.clear()
             self.sources.clear()
             self.subscribers.clear()
+        if reason:
+            for send in targets:
+                send({"error": reason, "stopped": True})
         for source in sources:
             source.close()
 
@@ -360,7 +404,9 @@ class Hub:
             if send:
                 send({"error": error})
         source.capture.close()
-        shutil.rmtree(source.path, ignore_errors=True)
+        from . import models
+
+        models.remove_tree(source.path)
 
     def paired_out(self, mic):
         """Источник выхода той же машины, что микрофон (для подавителя эха)."""
@@ -386,7 +432,7 @@ class Hub:
 
     def _worker(self):
         while True:
-            source, started, samples, aec = self.phrases.get()
+            source, started, samples, aec, serial = self.phrases.get()
             end = started + len(samples) / stt.RATE
             try:
                 if self.is_playback(started, end):
@@ -394,19 +440,27 @@ class Hub:
                 if source.kind == "mic" and self._echo_of_out(source, started, samples, aec):
                     continue
                 with self.lock:
-                    targets = [t for t in self.subscribers.get(source.key, {}).values() if t[0]]
-                if not targets and self.subscribers.get(source.key):
+                    subs = self.subscribers.get(source.key, {})
+                    raw_only = bool(subs) and not any(send for send, _ in subs.values())
+                if raw_only:
                     continue  # слушает только запись: распознавать некому
-                texts = {None: self.recognize(samples, None)} if not any(a is None for _, a in targets) else {}
+                texts = {None: self.recognize(samples, None)}  # и для памяти недавних фраз
+                # подписчики - после распознавания (оно бывает долгим) и вместе с записью в
+                # память: переподключившийся клиент получит фразу ровно один раз
+                with self.lock:
+                    targets = [t for t in self.subscribers.get(source.key, {}).values() if t[0]]
+                    if texts[None]:
+                        source.recent.append({"t": started, "who": source.kind, "text": texts[None]})
                 for send, asr in targets:
                     if asr not in texts:
                         texts[asr] = self.recognize(samples, asr)
                     if texts[asr]:
                         send({"t": started, "who": source.kind, "text": texts[asr]})
-                if texts.get(None):  # помнить для переподключившихся клиентов
-                    source.recent.append({"t": started, "who": source.kind, "text": texts[None]})
+                debug(f"{source.kind}: фраза {serial} отдана {len(targets)} подписчикам: {texts}")
             except Exception as e:  # noqa: BLE001 - одна фраза не должна остановить остальные
                 print(f"# фраза {source.kind}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            finally:
+                source.done(serial)
 
 
 def open_device(kind, spec=None, host=None):

@@ -23,9 +23,14 @@ def main():
     parser.add_argument("--spec")
     parser.add_argument("--ssh")
     args = parser.parse_args()
+    if sys.platform == "win32":
+        sys.stderr.reconfigure(encoding="utf-8")
+
+    import warnings
 
     from . import journal, stt
 
+    warnings.filterwarnings("ignore", message="data discontinuity")  # soundcard в Windows: шум в журнале
     stop = threading.Event()
 
     def watch_parent():

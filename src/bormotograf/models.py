@@ -332,6 +332,32 @@ def embedding():
     return _file(home() / EMBEDDING.name, f"{RELEASES}/{EMBEDDING.release}/{EMBEDDING.name}")
 
 
+def journals():
+    """Каталог журналов звука (journal.py): в памяти, только для владельца."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    if base and Path(base).is_dir():
+        path = Path(base) / "bormotograf" / "journal"
+    else:
+        user = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
+        path = Path(tempfile.gettempdir()) / f"bormotograf-{user}" / "journal"
+    path.mkdir(parents=True, exist_ok=True)
+    if sys.platform != "win32":
+        os.chmod(path.parent, 0o700)
+    return path
+
+
+def remove_tree(path, wait_s=5):
+    """Удалить каталог; в Windows файлы отпускаются не сразу после выхода процесса."""
+    import time
+
+    deadline = time.time() + wait_s
+    while True:
+        shutil.rmtree(path, ignore_errors=True)
+        if not Path(path).exists() or time.time() > deadline:
+            return
+        time.sleep(0.2)
+
+
 def voices():
     """Отпечатки голосов - биометрия: только здесь, наружу не выводить."""
     path = home() / "voices"

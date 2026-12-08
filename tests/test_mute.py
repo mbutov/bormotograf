@@ -20,13 +20,14 @@ esac
 """
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "--mute-mic пока только для Linux (pactl)")
 class MuteTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         bin_dir = Path(self.tmp.name)
         pactl = bin_dir / "pactl"
-        pactl.write_text(PACTL)
+        pactl.write_text(PACTL, encoding="utf-8")
         pactl.chmod(pactl.stat().st_mode | stat.S_IEXEC)
         self.state, self.history = bin_dir / "state", bin_dir / "history"
         for patcher in (mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",

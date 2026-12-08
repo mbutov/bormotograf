@@ -21,7 +21,6 @@ captures по локальному сокету с ключом (адрес - п
 import json
 import os
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
@@ -68,7 +67,9 @@ class Supervisor:
             item = self.captures.pop(path, None)
         if item:
             _close(item[1])
-        shutil.rmtree(path, ignore_errors=True)  # звук разговора не храним
+        from . import models
+
+        models.remove_tree(path)  # звук разговора не храним
 
     def listing(self):
         with self.lock:
@@ -175,7 +176,7 @@ class Supervisor:
                     if fails < PING_FAILS:
                         continue
                     print("# сторож: рабочий процесс не отвечает, перезапускаю", file=sys.stderr, flush=True)
-                    self.worker.kill()
+                    kill_tree(self.worker)
                     code = self.worker.wait()
                 self.worker.stdin.close()
                 self.unmute_all()
@@ -194,7 +195,7 @@ class Supervisor:
             self.stopping.set()
             self.sock.close()
             if self.worker and self.worker.poll() is None:
-                self.worker.kill()
+                kill_tree(self.worker)
                 self.worker.wait()
             if self.worker and not self.worker.stdin.closed:
                 self.worker.stdin.close()
@@ -211,12 +212,20 @@ def _capture_cmd(kind, spec, host, path):
     return cmd
 
 
+def kill_tree(proc):
+    """Убить процесс с потомками: в Windows python.exe окружения - запускатель настоящего."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+    else:
+        proc.kill()
+
+
 def _close(proc):
     try:
         proc.stdin.close()
         proc.wait(5)
     except (OSError, subprocess.TimeoutExpired):
-        proc.kill()
+        kill_tree(proc)
 
 
 # --- клиент для рабочего процесса ------------------------------------------
@@ -260,10 +269,18 @@ def watch_stdin():
 
 
 def main():
+    if sys.platform == "win32":  # журнал server.log - в UTF-8, а не \u-последовательностями
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
     from . import models, mute
 
     if mute.restore_all():  # прошлый запуск упал целиком, не вернув микрофон
         print("# сторож: включила микрофон, оставшийся выключенным после сбоя", file=sys.stderr, flush=True)
+    stale = list(models.journals().iterdir())  # захваты держит только сторож: прежних уже нет
+    for path in stale:
+        models.remove_tree(path, wait_s=1)
+    if stale:
+        print(f"# сторож: удалила журналы звука прошлых запусков: {len(stale)}", file=sys.stderr, flush=True)
 
     idle = sys.argv[1:]  # --idle N - рабочему процессу
     cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]

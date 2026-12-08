@@ -20,8 +20,6 @@
 
 import json
 import os
-import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -62,16 +60,9 @@ class Downsampler:
 
 def root():
     """Каталог журналов: в памяти, только для владельца."""
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    if base and Path(base).is_dir():
-        path = Path(base) / "bormotograf" / "journal"
-    else:
-        user = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
-        path = Path(tempfile.gettempdir()) / f"bormotograf-{user}" / "journal"
-    path.mkdir(parents=True, exist_ok=True)
-    if sys.platform != "win32":
-        os.chmod(path.parent, 0o700)
-    return path
+    from . import models
+
+    return models.journals()
 
 
 class Writer:

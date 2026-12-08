@@ -172,6 +172,34 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(self.wait_events(3), [])
 
+    def test_saved_position_waits_for_recognition(self):
+        import json
+
+        gate = threading.Event()
+        slow = hub.Hub(lambda samples, asr: gate.wait(10) and "фраза", lambda a, b: False, FakeCapture,
+                       echo_canceller=None)
+        self.addCleanup(slow.close)
+        FakeCapture.signals = {"mic": bursts([0.5], 2.5)}
+        slow.subscribe([("mic", None, None)], self.send)
+        time.sleep(2.5)  # фраза отрезана, распознавание стоит
+        source = next(iter(slow.sources.values()))
+        saved = json.loads((source.path / "state.json").read_text())["position"]
+        self.assertLessEqual(saved, int(0.5 * stt.RATE))  # новый рабочий начнёт до фразы
+        self.assertGreater(source.reader.position, stt.RATE * 2)  # хотя прочитано дальше
+        gate.set()
+        time.sleep(0.5)
+        saved = json.loads((source.path / "state.json").read_text())["position"]
+        self.assertGreater(saved, stt.RATE)  # фраза отдана - позиция ушла дальше
+        self.assertEqual([e["text"] for e in self.wait_events(0)], ["фраза"])
+
+    def test_stop_tells_subscribers_and_recording(self):
+        FakeCapture.signals = {"mic": bursts([], 2.0)}
+        raw = []
+        self.hub.subscribe([("mic", None, None)], self.send)
+        self.hub.subscribe([("mic", None, None)], raw.append, raw=True)
+        self.hub.close("остановлен")
+        self.assertEqual([e.get("stopped") for e in self.events + raw], [True, True])
+
     def test_device_error(self):
         FakeCapture.fail = "нет устройства 'usb'"
         with self.assertRaises(SystemExit) as caught:

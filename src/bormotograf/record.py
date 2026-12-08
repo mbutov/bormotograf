@@ -553,13 +553,14 @@ def record(reconfigure=False, out=None):
             """Рабочий процесс перезапустился - снова взять источники: сторож отдаст те же журналы."""
             nonlocal hold_conn
             while not keeper.is_set():
+                stopped = False
                 try:
-                    while hold_conn.recv(1024):
-                        pass
+                    while data := hold_conn.recv(1024):
+                        stopped = stopped or b'"stopped"' in data
                 except OSError:
                     pass
-                if keeper.is_set():
-                    return
+                if keeper.is_set() or stopped:  # остановлен намеренно: не поднимать заново, журналы кончатся -
+                    return  # запись перейдёт на свои устройства
                 deadline = time.time() + 60
                 while not keeper.is_set() and time.time() < deadline:
                     time.sleep(1)

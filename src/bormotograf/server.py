@@ -237,6 +237,8 @@ def listen(**message):
         try:
             for line in stream:
                 yield json.loads(line)
+        except OSError:  # Windows: процесс пропал - соединение сброшено, а не закрыто
+            pass
         finally:
             conn.close()
 
@@ -254,6 +256,7 @@ def follow(**message):
     Оборвалась связь (рабочий процесс упал, сторож его перезапускает) -
     переподключиться и попросить фразы после последней полученной.
     """
+    began = time.time()
     first = listen(**message)
     if first is None:
         return None
@@ -266,6 +269,8 @@ def follow(**message):
                 if "error" in event:
                     yield event
                     return
+                if last is not None and event["t"] <= last:
+                    continue  # новый рабочий распознал заново то, что уже пришло
                 last = event["t"]
                 yield event
             print("# связь с фоновым процессом прервалась, переподключаюсь", file=sys.stderr, flush=True)
@@ -274,7 +279,8 @@ def follow(**message):
             while again is None and time.time() < deadline:
                 time.sleep(1)
                 try:
-                    again = listen(**message, since=last)
+                    # ещё ни одной фразы - все с момента подключения
+                    again = listen(**message, since=last if last is not None else began - 1)
                 except SystemExit as e:
                     yield {"error": str(e)}
                     return
@@ -557,8 +563,9 @@ class Server:
             self._touch()
             self._handle(conn)
         self.sock.close()
-        if self.hub:
-            self.hub.close()
+        if self.hub:  # подписчики (chat, live) должны выйти, а не поднимать процесс заново
+            self.hub.close("фоновый процесс остановлен (bormo serve --stop)" if self.stopping.is_set() else
+                           "фоновый процесс вышел")
         self.asr_jobs.put(None)
         self.jobs.put(None)  # доиграть принятое и выйти
         for w in workers:

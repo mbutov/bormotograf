@@ -62,15 +62,23 @@ def write_audio(path, samples, rate):
         container.mux(stream.encode(None))
 
 
+MARK_SLACK_S = 5  # отметка "сейчас играет" живёт не дольше фразы и этого запаса
+
+
 def play_marked(samples, rate, speaker=None, host=None):
-    """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа."""
+    """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа.
+
+    В отметке - начало и ожидаемый конец: если процесс упадёт посреди фразы,
+    отметка сама перестанет действовать, а не будет глушить все фразы.
+    """
     now = _state() / f"now.{time.time_ns()}"
-    now.write_text(str(time.time()))
+    started = time.time()
+    now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S}")
     try:
         audio.play(samples, rate, speaker, host)
     finally:
-        start = float(now.read_text())
-        now.unlink()
+        start = started
+        now.unlink(missing_ok=True)
         with open(_state() / "log", "a") as log:
             log.write(f"{start} {time.time()}\n")
         from .server import trim
@@ -110,9 +118,15 @@ def _playback():
             intervals.append((start, end))
     for now in _state().glob("now.*"):
         try:
-            intervals.append((float(now.read_text()), float("inf")))
-        except (FileNotFoundError, ValueError):
-            pass
+            parts = now.read_text().split()
+            start = float(parts[0])
+            until = float(parts[1]) if len(parts) > 1 else start + 60  # старый вид отметки
+        except (FileNotFoundError, ValueError, IndexError):
+            continue
+        if until < time.time():  # процесс упал посреди фразы: отметка просрочена
+            now.unlink(missing_ok=True)
+            continue
+        intervals.append((start, float("inf")))
     return intervals
 
 
