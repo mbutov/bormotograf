@@ -573,7 +573,10 @@ class Hub:
         reference = journal.Reader(out.path, rate=stt.RATE).audio(started, end)  # своё чтение: у потока выхода своя позиция
         if aec == "out":  # микрофон уже очищен: остаток эха - намного тише выхода
             out_db = level_db(reference)
-            return out_db > QUIET_DB and level_db(samples) - out_db < AEC_RESIDUAL_DB
+            echo = out_db > QUIET_DB and level_db(samples) - out_db < AEC_RESIDUAL_DB
+            debug(f"mic: фраза {started:.2f}: после подавителя {level_db(samples):.1f} дБ, выход {out_db:.1f} дБ"
+                  f" - {'остаток эха' if echo else 'речь'}")
+            return echo
         return echo_similarity(samples, reference) > ECHO_ENVELOPE
 
     def _worker(self):

@@ -195,14 +195,20 @@ class Reader:
 
         Отметки пишутся в момент записи кадра и дрожат на 10-20 мс. По одной
         ближайшей отметке время скачет при переходе к следующей, а подавителю
-        эха нужен ровный образец: смещение усредняется по MARKS_FIT отметкам
+        эха нужен ровный образец: смещение - медиана по MARKS_FIT отметкам
         рядом (по сэмплу key=0 или по времени key=1), частота - номинальная.
+        Медиана, а не среднее: устройство в Windows отдаёт первый кадр и
+        замолкает почти на секунду, пока запускается, - одна такая отметка
+        сдвигала бы время на десятые доли секунды, пока не уйдёт из окна.
         """
         rate = self.native if self._rate() else RATE
         keys = [m[key] for m in self.marks]
         at = bisect.bisect_left(keys, value)
         near = self.marks[max(at - MARKS_FIT // 2, 0):at + MARKS_FIT // 2] or self.marks[-1:]
-        return sum(t - i / rate for i, t in near) / len(near), rate
+        offsets = sorted(t - i / rate for i, t in near)
+        mid = len(offsets) // 2
+        offset = offsets[mid] if len(offsets) % 2 else (offsets[mid - 1] + offsets[mid]) / 2
+        return offset, rate
 
     def time_of(self, index):
         """Время сэмпла журнала по часам."""

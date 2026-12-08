@@ -157,6 +157,23 @@ class JournalTest(unittest.TestCase):
             self.assertTrue(r.ended())
 
 
+    def test_time_after_device_stall(self):
+        """Windows: устройство отдаёт первый кадр и замолкает почти на секунду - время дальше ровное."""
+        with tempfile.TemporaryDirectory() as tmp:
+            w = journal.Writer(Path(tmp) / "mic", "тест")
+            t0, stall = time.time(), 0.9
+            frame = np.zeros(stt.FRAME, dtype=np.float32)
+            for k in range(15 * stt.RATE // stt.FRAME):
+                i = k * stt.FRAME
+                now = t0 + (i + stt.FRAME) / stt.RATE + (stall if k else 0)
+                with mock.patch.object(journal.time, "time", return_value=now):
+                    w.write(frame)
+            r = journal.Reader(Path(tmp) / "mic")
+            for second in range(2, 14):
+                i = second * stt.RATE
+                self.assertAlmostEqual(r.time_of(i), t0 + stall + i / stt.RATE, delta=0.01)
+            w.close()
+
     def test_audio_window_before_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = journal.Writer(Path(tmp) / "out", "тест")
