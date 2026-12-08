@@ -31,6 +31,8 @@ from .stt import RATE
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
 MARKS_FIT = 20  # по стольким отметкам рядом усредняются часы журнала
+REPLACE_TRIES = 50  # write_json: попыток подменить файл, занятый читателем (Windows)
+REPLACE_PAUSE_S = 0.01
 CAPTURE_RATE = 48000  # частота журнала: качество записи; распознаванию - RATE через Downsampler
 
 
@@ -77,8 +79,7 @@ class Writer:
         self.path.mkdir(parents=True, exist_ok=True)
         self.rate = rate
         self.segment = SEGMENT_S * rate  # сэмплов в сегменте
-        (self.path / "info.json").write_text(json.dumps({"name": name, "pid": os.getpid(), "rate": rate},
-                                                        ensure_ascii=False), encoding="utf-8")
+        write_json(self.path / "info.json", {"name": name, "pid": os.getpid(), "rate": rate})
         self.count = 0  # сэмплов записано
         self.file = None
         self.clock = open(self.path / "clock", "a", encoding="utf-8")
@@ -117,6 +118,26 @@ class Writer:
             self.file.close()
         self.clock.close()
         (self.path / "end").touch()
+
+
+def write_json(path, data):
+    """JSON целиком или никак: читатель не увидит файл пустым или недописанным.
+
+    Пишем рядом и подменяем (os.replace). В Windows подмена не проходит, пока
+    файл открыт читателем, - несколько коротких повторов, потом OSError.
+    """
+    path = Path(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(REPLACE_PAUSE_S)
 
 
 def fail(path, error):

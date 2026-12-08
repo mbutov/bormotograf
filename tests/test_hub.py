@@ -90,6 +90,34 @@ class FakeCapture:
 
 
 class JournalTest(unittest.TestCase):
+    def test_write_json_whole(self):
+        """Читатель state.json никогда не видит файл пустым: запись - подменой."""
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            journal.write_json(path, {"position": 0})
+            stop, broken = threading.Event(), []
+
+            def writer():
+                for i in range(1, 400):
+                    journal.write_json(path, {"position": i * 1000})
+                stop.set()
+
+            thread = threading.Thread(target=writer)
+            thread.start()
+            while not stop.is_set():
+                try:
+                    json.loads(path.read_text(encoding="utf-8"))
+                except ValueError as error:
+                    broken.append(error)
+                except OSError:
+                    pass  # Windows: файл в момент подмены
+            thread.join()
+            self.assertEqual(broken, [])
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"position": 399000})
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["state.json"])
+
     def test_downsampler_chunking_and_band(self):
         rng = np.random.default_rng(5)
         x = rng.normal(0, 0.1, 48000).astype(np.float32)
@@ -169,11 +197,17 @@ class HubTest(unittest.TestCase):
         with self.got:
             return list(self.events)
 
+    def wait_count(self, count, seconds):
+        """Не меньше count событий или сколько пришло за seconds: на медленной машине - дольше."""
+        with self.got:
+            self.got.wait_for(lambda: len(self.events) >= count, seconds)
+            return list(self.events)
+
     def test_mic_phrases_delivered_and_device_closed(self):
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
         sid, names, _ = self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(names, {"mic": "fake mic"})
-        events = self.wait_events(4)
+        events = self.wait_count(2, 15)
         self.assertEqual([e["who"] for e in events], ["mic", "mic"])
         self.assertLess(events[0]["t"], events[1]["t"])
         self.hub.unsubscribe(sid)
@@ -204,7 +238,7 @@ class HubTest(unittest.TestCase):
     def test_own_speech_with_out_kept(self):
         FakeCapture.signals = {"out": bursts([0.4], 3.0, seed=1), "mic": bursts([1.6], 3.0, seed=3)}
         self.hub.subscribe([("out", None, None), ("mic", None, None)], self.send)
-        events = self.wait_events(4)
+        events = self.wait_count(2, 15)
         self.assertEqual(sorted(e["who"] for e in events), ["mic", "out"])
 
     def test_agent_voice_dropped(self):

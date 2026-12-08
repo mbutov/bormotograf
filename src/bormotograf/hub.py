@@ -396,7 +396,7 @@ class Source:
         with self.inflight_lock:
             position = min([self.safe, *self.inflight.values()])
         try:
-            (self.path / "state.json").write_text(json.dumps({"position": max(position, 0)}), encoding="utf-8")
+            journal.write_json(self.path / "state.json", {"position": max(position, 0)})
         except OSError:
             pass
 
