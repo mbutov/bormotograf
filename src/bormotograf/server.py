@@ -429,9 +429,9 @@ class Server:
                     from . import mute
 
                     with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor):
-                        self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
+                        self.play(samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"))
                 else:
-                    self.play(samples, rate, msg.get("speaker"), msg.get("ssh"))
+                    self.play(samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"))
                 self._answer(conn, {"ok": True})
             except Exception as e:  # noqa: BLE001
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
@@ -682,7 +682,12 @@ def serve(idle_min=None):
         if adopt:
             print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
     hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt)
-    server = Server(synthesize, talk.play_marked, talk.write_audio, idle_min, recognize, warm, hub)
+
+    def play(samples, rate, speaker=None, host=None, text=""):
+        hub.played(samples, rate, host, text=text)  # образец голоса агента: вычесть из микрофона
+        talk.play_marked(samples, rate, speaker, host)
+
+    server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
 
     def ready(srv):
         path = _info_path()

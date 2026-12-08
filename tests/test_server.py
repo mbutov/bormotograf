@@ -31,7 +31,7 @@ class ServerTest(unittest.TestCase):
             self.synthesized.append(text)
             return text, 1
 
-        def play(samples, rate, speaker, host):
+        def play(samples, rate, speaker, host, text=None):
             time.sleep(play_s)
             self.played.append(samples)
 

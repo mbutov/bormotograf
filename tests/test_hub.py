@@ -24,6 +24,22 @@ def bursts(starts, total_s, level=0.3, length_s=0.6, seed=0):
     return out
 
 
+def voiced(starts, total_s, f0, level=0.3, seed=0):
+    """Как голос: гармоники плавающей высоты со слогами.
+
+    Шум против шума и строго периодичный тон подавитель эха различает плохо:
+    задержку эха по ним не оценить.
+    """
+    rng = np.random.default_rng(seed)
+    n = int(total_s * stt.RATE)
+    t = np.arange(n) / stt.RATE
+    contour = f0 * (1 + 0.25 * np.sin(2 * np.pi * 2.3 * t + rng.uniform(0, 6)) + 0.1 * np.sin(2 * np.pi * 5.1 * t))
+    phase = 2 * np.pi * np.cumsum(contour) / stt.RATE
+    x = sum(np.sin(k * phase + rng.uniform(0, 6)) / k for k in range(1, 25)) + rng.normal(0, 0.05, n)
+    env = np.convolve(np.abs(bursts(starts, total_s, level=1, seed=seed)), np.ones(160) / 160, mode="same")
+    return (x * env * level / np.max(np.abs(x)) * 3).astype(np.float32)
+
+
 class FakeCapture:
     """Как процесс захвата: пишет заданный сигнал в журнал в реальном времени."""
 
@@ -97,12 +113,15 @@ class JournalTest(unittest.TestCase):
             t0 = time.time()
             signal = np.linspace(-0.5, 0.5, stt.RATE * 2).astype(np.float32)
             for i in range(0, len(signal), stt.FRAME):
-                w.write(signal[i:i + stt.FRAME])
+                # часы как у захвата в реальном времени: кадр пишется, когда он записан
+                with mock.patch.object(journal.time, "time", return_value=t0 + (i + stt.FRAME) / stt.RATE):
+                    w.write(signal[i:i + stt.FRAME])
             r = journal.Reader(Path(tmp) / "mic")
             data = r.read(10 * stt.RATE)
             self.assertEqual(len(data), len(signal))
             self.assertLess(np.max(np.abs(data - signal)), 1e-3)
-            self.assertAlmostEqual(r.time_of(0), t0, delta=0.5)
+            self.assertAlmostEqual(r.time_of(0), t0, delta=0.001)
+            self.assertAlmostEqual(r.index_of(t0 + 1), stt.RATE, delta=2)  # отметки - с точностью 0.1 мс
             window = r.audio(r.time_of(stt.RATE), r.time_of(stt.RATE) + 0.5)
             self.assertEqual(len(window), stt.RATE // 2)
             self.assertEqual(r.info()["name"], "тест")
@@ -193,6 +212,59 @@ class HubTest(unittest.TestCase):
         self.playback = True
         self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(self.wait_events(3), [])
+
+    def agent_echo(self, user_at=None):
+        """Агент играет 2.4 с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
+
+        Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его.
+        """
+        agent = voiced([0.0, 0.6, 1.2, 1.8], 2.4, 120, seed=4)
+        start, delay = int(0.5 * stt.RATE), int(0.04 * stt.RATE)
+        mic = bursts([], 5.0, seed=5)
+        if user_at is not None:
+            mic += voiced([user_at], 5.0, 210, level=0.15, seed=5)
+        mic[start + delay:start + delay + len(agent)] += agent * 0.15
+        FakeCapture.signals = {"mic": mic.astype(np.float32)}
+        self.playback = True  # отметки воспроизведения: агент говорит
+        self.hub.subscribe([("mic", None, None)], self.send)
+        self.hub.played(agent, stt.RATE, start=FakeCapture.opened[0].t0 + 0.5)
+        return self.wait_events(6)
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_agent_voice_subtracted(self):
+        self.assertEqual(self.agent_echo(), [])
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_user_interrupting_agent_heard(self):
+        events = self.agent_echo(user_at=2.0)
+        self.assertEqual([e["who"] for e in events], ["mic"])  # раньше пропадала вместе с голосом агента
+        self.assertAlmostEqual(events[0]["t"] - FakeCapture.opened[0].t0, 2.0, delta=0.4)
+
+    def test_said_reference(self):
+        said = hub.Said()
+        voice = np.ones(stt.RATE, dtype=np.float32)
+        now = time.time()
+        said.add(None, now, voice)
+        window = said.audio(None, now - 0.5, stt.RATE)
+        self.assertEqual(window[: stt.RATE // 2].sum(), 0)  # до начала - тишина
+        self.assertEqual(window[stt.RATE // 2:].sum(), stt.RATE // 2)
+        self.assertFalse(said.audio("laptop", now - 0.5, 100).any())  # другая машина
+        resampled = hub.to_rate(np.sin(np.arange(22050) * 2 * np.pi * 440 / 22050), 22050)
+        self.assertEqual(len(resampled), stt.RATE)
+
+    def test_agent_words_dropped(self):
+        self.assertTrue(hub.repeats("Сейчас я расскажу, как устроен", "Сейчас я расскажу, как устроен фоновый процесс."))
+        self.assertFalse(hub.repeats("Плюс добавила задачку по", "Сейчас я расскажу, как устроен фоновый процесс."))
+        self.assertFalse(hub.repeats("стоп", ""))
+        said = hub.Said()
+        now = time.time()
+        said.add(None, now, np.zeros(stt.RATE, np.float32), "Привет.")
+        self.assertEqual(said.text(None, now + 1.5, now + 3), "Привет.")  # эхо доходит с задержкой
+        self.assertEqual(said.text(None, now + 2.5, now + 3), "")
+        FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
+        self.hub.subscribe([("mic", None, None)], self.send)
+        self.hub.said.add(None, FakeCapture.opened[0].t0, np.zeros(stt.RATE, np.float32), "фраза 1.0, фраза 1.5")
+        self.assertEqual(self.wait_events(3), [])  # распознана "фраза 1.x" - слова агента
 
     def test_saved_position_waits_for_recognition(self):
         import json

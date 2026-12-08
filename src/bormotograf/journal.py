@@ -18,6 +18,7 @@
 на диске, доступен только владельцу и удаляется после остановки захвата.
 """
 
+import bisect
 import json
 import os
 import time
@@ -29,6 +30,7 @@ from .stt import RATE
 
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
+MARKS_FIT = 20  # по стольким отметкам рядом усредняются часы журнала
 CAPTURE_RATE = 48000  # частота журнала: качество записи; распознаванию - RATE через Downsampler
 
 
@@ -167,13 +169,35 @@ class Reader:
         self.clock_offset += end + 1
         del self.marks[:-(KEEP_SEGMENTS * SEGMENT_S + 10)]
 
+    def _offset(self, key, value):
+        """Смещение часов журнала: время сэмпла i - offset + i / частота.
+
+        Отметки пишутся в момент записи кадра и дрожат на 10-20 мс. По одной
+        ближайшей отметке время скачет при переходе к следующей, а подавителю
+        эха нужен ровный образец: смещение усредняется по MARKS_FIT отметкам
+        рядом (по сэмплу key=0 или по времени key=1), частота - номинальная.
+        """
+        rate = self.native if self._rate() else RATE
+        keys = [m[key] for m in self.marks]
+        at = bisect.bisect_left(keys, value)
+        near = self.marks[max(at - MARKS_FIT // 2, 0):at + MARKS_FIT // 2] or self.marks[-1:]
+        return sum(t - i / rate for i, t in near) / len(near), rate
+
     def time_of(self, index):
-        """Время сэмпла по ближайшей отметке (между отметками - по частоте)."""
+        """Время сэмпла журнала по часам."""
         self._read_clock()
         if not self.marks:
             return time.time()
-        best = min(self.marks, key=lambda m: abs(m[0] - index))
-        return best[1] + (index - best[0]) / (self.native if self._rate() else RATE)
+        offset, rate = self._offset(0, index)
+        return offset + index / rate
+
+    def index_of(self, t):
+        """Сэмпл журнала, записанный в момент t (может быть до начала или после конца)."""
+        self._read_clock()
+        if not self.marks:
+            return 0
+        offset, rate = self._offset(1, t)
+        return int(round((t - offset) * rate))
 
     def read(self, max_samples=RATE):
         """Новые сэмплы после позиции (может быть пусто), float32, в частоте rate."""
@@ -214,11 +238,15 @@ class Reader:
         if not self._rate():
             return np.zeros(max(int((end_t - start_t) * (self.wanted or RATE)), 0), dtype=np.float32)
         n = max(int((end_t - start_t) * self.rate), 0)
-        out = np.zeros(n, dtype=np.float32)
         if not self.marks or n == 0:
+            return np.zeros(n, dtype=np.float32)
+        return self.samples(self.index_of(start_t), n)
+
+    def samples(self, first, n):
+        """n сэмплов в частоте rate с сэмпла журнала first; тишина там, где журнала нет."""
+        out = np.zeros(n, dtype=np.float32)
+        if not self._rate() or n == 0:
             return out
-        base_i, base_t = min(self.marks, key=lambda m: abs(m[1] - start_t))
-        first = base_i + int(round((start_t - base_t) * self.native))
         warm = len(self.down.h)  # фильтру нужно чуть-чуть звука до начала
         lead = -(min(first, 0) // self.factor)  # окно начинается раньше журнала - там тишина
         if lead >= n:
