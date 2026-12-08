@@ -46,6 +46,7 @@ class FakeCapture:
             return
         rate = FakeCapture.rate
         writer = journal.Writer(self.path, f"fake {self.kind}", rate)
+        self.t0 = time.time()
         signal = FakeCapture.signals[self.kind]
         if rate != stt.RATE:  # как настоящий захват: 48 кГц
             signal = np.repeat(signal, rate // stt.RATE)
@@ -81,6 +82,8 @@ class JournalTest(unittest.TestCase):
         parts = np.concatenate([down(x[a:b]) for a, b in ((0, 1000), (1000, 1001), (1001, 30000), (30000, 48000))])
         self.assertEqual(len(whole), 16000)
         self.assertLess(np.max(np.abs(whole - parts)), 1e-5)  # куски не влияют на результат
+        empty = journal.Downsampler(3)
+        self.assertEqual(sum(len(empty(np.zeros(0, np.float32))) for _ in range(10)), 0)  # опрос пустого журнала
         t = np.arange(48000) / 48000
         low = journal.Downsampler(3)(np.sin(2 * np.pi * 1000 * t).astype(np.float32))
         high = journal.Downsampler(3)(np.sin(2 * np.pi * 12000 * t).astype(np.float32))
@@ -164,7 +167,11 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("mic", None, None)], self.send)
         events = self.wait_events(4)
         self.assertEqual([e["who"] for e in events], ["mic", "mic"])
-        self.assertAlmostEqual(events[1]["t"] - events[0]["t"], 1.3, delta=0.15)  # время по журналу 48 кГц
+        t0 = FakeCapture.opened[0].t0  # время по журналу 48 кГц: начало фразы - за 0-0.4 с до вспышки
+        self.assertTrue(0.1 <= events[0]["t"] - t0 <= 0.5 and 1.4 <= events[1]["t"] - t0 <= 1.8,
+                        [e["t"] - t0 for e in events])
+        lengths = [float(e["text"].split()[1]) for e in events]  # распознаванию - звук в 16 кГц, без лишних сэмплов
+        self.assertTrue(all(0.6 <= x <= 1.8 for x in lengths), lengths)
 
     def test_echo_of_out_in_mic_dropped(self):
         out = bursts([0.5, 1.8], 3.0, seed=1)

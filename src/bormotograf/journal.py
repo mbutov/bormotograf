@@ -50,6 +50,8 @@ class Downsampler:
     def __call__(self, x):
         if self.factor == 1:
             return x
+        if len(x) == 0:  # иначе np.convolve(valid) по одному хвосту фильтра даёт лишний сэмпл
+            return np.zeros(0, dtype=np.float32)
         buf = np.concatenate([self.tail, x])
         y = np.convolve(buf, self.h, mode="valid")  # y[k] - фильтр, кончающийся на x[k]
         out = y[(-self.count) % self.factor::self.factor]  # глобальные номера, кратные factor
