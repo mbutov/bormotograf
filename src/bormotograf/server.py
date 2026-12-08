@@ -211,7 +211,7 @@ def ask(**message):
 def listen(**message):
     """Подписка на фразы в фоновом процессе: (имена устройств, итератор событий) или None - слушать самому.
 
-    События: {"t": начало, "who": "mic"|"out", "text": ...} или {"error": ...}.
+    События: {"t": начало, "who": "mic"|"out", "text": ...}, {"note": ...} или {"error": ...}.
     """
     if os.environ.get("BORMO_NO_SERVER"):
         return None
@@ -271,6 +271,9 @@ def follow(**message):
                 if "error" in event:
                     yield event
                     return
+                if "note" in event:  # предупреждение (микрофон молчит нулями): фразы идут дальше
+                    print(f"# {event['note']}", file=sys.stderr, flush=True)
+                    continue
                 who = event.get("who")
                 if who in last and event["t"] <= last[who]:
                     continue  # новый рабочий распознал заново то, что уже пришло

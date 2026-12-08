@@ -352,6 +352,25 @@ class HubTest(unittest.TestCase):
         self.assertIn("usb", str(caught.exception))
         self.assertFalse(self.hub.listening())
 
+    def test_silent_mic_note(self):
+        """Микрофон отдаёт ровные нули (macOS без разрешения): клиентам - предупреждение, один раз."""
+        FakeCapture.signals = {"mic": np.zeros(int(4 * stt.RATE), dtype=np.float32)}
+        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.mute.active", return_value=False):
+            self.hub.subscribe([("mic", None, None)], self.send)
+            events = self.wait_count(1, 10)
+            self.assertEqual(len(events), 1, events)
+            self.assertIn("ровную тишину", events[0]["note"])
+            late = []  # подписавшийся позже тоже узнаёт
+            self.hub.subscribe([("mic", None, None)], late.append)
+            self.assertEqual(late, events)
+            self.assertEqual(self.wait_events(1.5), events)  # не повторяется
+
+    def test_quiet_live_mic_no_note(self):
+        FakeCapture.signals = {"mic": bursts([], 2.5)}  # тишина, но живой микрофон шумит
+        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.mute.active", return_value=False):
+            self.hub.subscribe([("mic", None, None)], self.send)
+            self.assertEqual(self.wait_events(2), [])
+
 
 if __name__ == "__main__":
     unittest.main()

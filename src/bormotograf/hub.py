@@ -248,7 +248,18 @@ def debug(*args):
 
 
 RECENT = 300  # столько последних фраз источника помнить: переподключившемуся клиенту
+SILENT_MIC_S = 3.0  # микрофон с начала отдаёт столько ровных нулей - сказать клиентам
 ADOPT_GRACE_S = 60  # подхваченный захват без подписчиков столько ждёт переподключения
+
+
+def silent_mic_note(name):
+    """Микрофон отдаёт ровные нули: живой микрофон даже в тишине шумит."""
+    if sys.platform == "darwin":
+        return (f"внимание: микрофон {name} отдаёт ровную тишину - похоже, у программы, из которой "
+                f"запущен bormo, нет разрешения на микрофон (\"Системные настройки\" > \"Конфиденциальность и "
+                f"безопасность\" > \"Микрофон\"). Фоновый процесс, запущенный по ssh, не слышит: "
+                f"bormo serve --stop и запустить bormo из терминала на самом Mac")
+    return f"внимание: микрофон {name} отдаёт ровную тишину - похоже, он выключен в системе или к нему нет доступа"
 
 
 class Source:
@@ -271,6 +282,9 @@ class Source:
         self.safe = self.reader.position  # с этого сэмпла начать новому рабочему: ничего не потеряется
         self.stop = threading.Event()
         self.name = None
+        self.note = None  # предупреждение о микрофоне: и тем, кто подпишется позже
+        self.heard = self.kind != "mic"  # для микрофона: был ли хоть один не нулевой сэмпл
+        self.silent = 0  # ровных нулей с начала, сэмплов
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def _saved_position(self):
@@ -317,6 +331,8 @@ class Source:
                 time.sleep(POLL_S)
                 continue
             buf = np.concatenate([buf, data])
+            if not self.heard:
+                self._check_silence(data)
             # образец для вычитания: звук выхода той же машины, а если выход не слушается -
             # голос агента, сыгранный недавно (say)
             out = self.hub.paired_out(self) if self.kind == "mic" else None
@@ -349,6 +365,20 @@ class Source:
             self.safe = self.reader.position - (len(buf) + len(seg.frames) * stt.FRAME) * factor
             self.save_state()
         seg.flush()
+
+    def _check_silence(self, data):
+        """Микрофон с начала отдаёт ровные нули: выключен или нет доступа (macOS - без разрешения)."""
+        if data.any():
+            self.heard = True
+            return
+        self.silent += len(data)
+        if self.silent < SILENT_MIC_S * stt.RATE:
+            return
+        self.heard = True  # сказать один раз
+        from . import mute
+
+        if not mute.active():  # выключили мы сами на время подсказки (say --mute-mic)
+            self.hub.source_note(self, silent_mic_note(self.name or self.kind))
 
     def _reference(self, start, whole):
         """Образец для подавителя к куску микрофона с сэмпла start: звук выхода или голос агента.
@@ -484,6 +514,7 @@ class Hub:
                     if raw:
                         self.raw[sid] = send
                     missed = [e for e in source.recent if since is not None and e["t"] > since]
+                    note = None if raw else source.note
                 if fresh:
                     source.wait_ready()
                     source.thread.start()
@@ -493,6 +524,8 @@ class Hub:
                     debug(f"{key[0]}: подписка since={since:.2f}, пропущено {len(missed)}")
                     for event in missed:
                         send(event)
+                if note:
+                    send({"note": note})
         except BaseException:
             self.unsubscribe(sid)
             raise
@@ -543,6 +576,16 @@ class Hub:
         from . import models
 
         models.remove_tree(source.path)
+
+    def source_note(self, source, note):
+        """Предупреждение об источнике: клиенты печатают его, фразы идут дальше."""
+        print(f"# {note}", file=sys.stderr, flush=True)
+        with self.lock:
+            source.note = note
+            targets = list(self.subscribers.get(source.key, {}).values())
+        for send, _ in targets:
+            if send:
+                send({"note": note})
 
     def played(self, samples, rate, host=None, start=None, text=""):
         """Агент начинает играть samples (на машине host): образец для микрофона той машины."""

@@ -107,6 +107,11 @@ def forget(key):
         path.unlink(missing_ok=True)
 
 
+def active():
+    """Микрофон сейчас выключен нами (say --mute-mic) или не возвращён после сбоя."""
+    return _state().exists()
+
+
 def restore_all():
     """Вернуть все микрофоны, выключенные нами и не возвращённые (после сбоя)."""
     path = _state()

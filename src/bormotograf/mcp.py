@@ -325,6 +325,11 @@ class Stream:
             lines, self.lines[:] = list(self.lines), []
             return lines
 
+    def notes(self):
+        """Предупреждения bormo (\"# внимание: ...\" в stderr), например микрофон молчит нулями."""
+        with self.cond:
+            return [line[2:] for line in self.err if line.startswith("# внимание: ")]
+
     def failure(self):
         with self.cond:
             return _tail("\n".join(self.err)) or f"bormo {self.label}: код {self.proc.returncode}"
@@ -522,7 +527,9 @@ class Server:
         lines = stream.wait_lines(call, timeout, pause)
         if not stream.alive() and not lines:
             raise ToolError(stream.failure())
-        return "\n".join(lines) if lines else f"за {timeout:g} с пользователь ничего не сказал"
+        if lines:
+            return "\n".join(lines)
+        return "\n".join([f"за {timeout:g} с пользователь ничего не сказал", *stream.notes()])
 
     def stop_listening(self, call=None):
         if self.listener and self.listener.alive():
@@ -597,7 +604,7 @@ class Server:
         lines = self.live.wait_lines(call, wait) if wait else self.live.take()
         if not self.live.alive() and not lines:
             raise ToolError(f"расшифровка остановилась: {self.live.failure()}")
-        return "\n".join(lines) if lines else "новых фраз нет"
+        return "\n".join(lines) if lines else "\n".join(["новых фраз нет", *self.live.notes()])
 
     def live_stop(self, call):
         if not self.live:
