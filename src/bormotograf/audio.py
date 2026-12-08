@@ -88,9 +88,17 @@ def loopback(spec=None):
         )
 
 
+MAC_MAX_BLOCK = 512  # CoreAudio (soundcard в macOS): буфер устройства не больше 512 кадров
+
+
+def device_block(block):
+    """Буфер устройства для записи: в macOS не больше 512 кадров; кадр нужной длины собирает record()."""
+    return min(block, MAC_MAX_BLOCK) if sys.platform == "darwin" else block
+
+
 def frames(device, stop, rate=RATE, block=FRAME):
     """Кадры по 30 мс (float32, моно, по умолчанию 16 кГц), пока не выставлен stop."""
-    with device.recorder(samplerate=rate, channels=1, blocksize=block) as rec:
+    with device.recorder(samplerate=rate, channels=1, blocksize=device_block(block)) as rec:
         while not stop.is_set():
             data = rec.record(numframes=block)
             yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)

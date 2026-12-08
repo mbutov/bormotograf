@@ -305,7 +305,7 @@ class Feeder:
             conn, _ = self.server.accept()
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
-            with conn, self.device.recorder(samplerate=RATE, channels=1, blocksize=1024) as rec:
+            with conn, self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
                 lag = time.monotonic() - Feeder.started
                 conn.sendall(bytes(4 * int(lag * RATE)))
                 while not self.stop.is_set():
@@ -388,7 +388,7 @@ class JournalFeeder:
         warnings.filterwarnings("ignore", message="data discontinuity")
         self.switched = True
         print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
-        with self.device.recorder(samplerate=RATE, channels=1, blocksize=1024) as rec:
+        with self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
             gap = int((time.time() - t0) * RATE) - sent
             if gap > 0:
                 conn.sendall(bytes(4 * gap))
