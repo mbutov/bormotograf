@@ -41,15 +41,24 @@ def voiced(starts, total_s, f0, level=0.3, seed=0):
 
 
 class FakeCapture:
-    """Как процесс захвата: пишет заданный сигнал в журнал в реальном времени."""
+    """Как процесс захвата: пишет заданный сигнал в журнал в реальном времени.
+
+    Сигналы идут по общим часам (world - их начало), как звук в комнате:
+    устройство, открытое позже других, не слышит того, что было до него.
+    Иначе под нагрузкой микрофон, открытый на 0.8 с позже выхода, слышал бы
+    "эхо" с такой задержкой - в жизни так не бывает.
+    """
 
     signals = {}
     fail = None
     opened = []
     rate = stt.RATE
+    world = None
 
     def __init__(self, kind, spec, host, path):
         self.kind, self.path = kind, path
+        if FakeCapture.world is None:
+            FakeCapture.world = time.time()
         self.stop = threading.Event()
         self.closed = False
         FakeCapture.opened.append(self)
@@ -62,13 +71,13 @@ class FakeCapture:
             return
         rate = FakeCapture.rate
         writer = journal.Writer(self.path, f"fake {self.kind}", rate)
-        self.t0 = time.time()
+        self.t0 = t0 = FakeCapture.world
         signal = FakeCapture.signals[self.kind]
         if rate != stt.RATE:  # как настоящий захват: 48 кГц
             signal = np.repeat(signal, rate // stt.RATE)
         frame = stt.FRAME * rate // stt.RATE
-        t0 = time.time()
-        for i in range(0, len(signal) - frame + 1, frame):
+        late = int((time.time() - t0) * rate) // frame * frame  # открыт позже начала: начало не слышно
+        for i in range(late, len(signal) - frame + 1, frame):
             if self.stop.is_set():
                 break
             writer.write(signal[i:i + frame])
@@ -197,6 +206,7 @@ class HubTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
         FakeCapture.signals, FakeCapture.fail, FakeCapture.opened, FakeCapture.rate = {}, None, [], stt.RATE
+        FakeCapture.world = None
         self.playback = False
         self.hub = hub.Hub(lambda samples, asr: f"фраза {len(samples) * 10 // stt.RATE / 10:.1f}",
                            lambda start, end: self.playback, FakeCapture)
