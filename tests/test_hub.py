@@ -259,8 +259,8 @@ class HubTest(unittest.TestCase):
         said = hub.Said()
         now = time.time()
         said.add(None, now, np.zeros(stt.RATE, np.float32), "Привет.")
-        self.assertEqual(said.text(None, now + 1.5, now + 3), "Привет.")  # эхо доходит с задержкой
-        self.assertEqual(said.text(None, now + 2.5, now + 3), "")
+        self.assertEqual(said.text(None, now + 0.5, now + 1.4), "Привет.")  # эхо доходит с задержкой
+        self.assertEqual(said.text(None, now + 1.2, now + 3), "")  # пользователь повторяет подсказку после неё
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         self.hub.subscribe([("mic", None, None)], self.send)
         self.hub.said.add(None, FakeCapture.opened[0].t0, np.zeros(stt.RATE, np.float32), "фраза 1.0, фраза 1.5")

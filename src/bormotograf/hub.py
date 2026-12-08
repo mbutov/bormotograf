@@ -93,7 +93,7 @@ class EchoCanceller:
 
 
 SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
-SAID_SLACK_S = 1.0  # звук агента доходит до микрофона с задержкой, а фраза режется с запасом
+SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
 REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
 
 
@@ -155,11 +155,17 @@ class Said:
         return out
 
     def text(self, host, start, end):
-        """Что агент говорил в [start, end] (с запасом на задержку звука)."""
+        """Что говорил агент, пока звучала фраза [start, end]: ответы, на которые она хотя бы
+        наполовину пришлась (с запасом на задержку звука).
+
+        Суфлёр: пользователь повторяет подсказку собеседнику сразу после неё. Такая фраза
+        лишь краем задевает ответ и не должна считаться его эхом.
+        """
         with self.lock:
             items = list(self.items.get(host, ()))
+        need = (end - start) / 2
         return " ".join(text for t, samples, text in items
-                        if t - SAID_SLACK_S < end and start < t + len(samples) / stt.RATE + SAID_SLACK_S)
+                        if min(end, t + len(samples) / stt.RATE + SAID_TAIL_S) - max(start, t) >= need)
 
 
 def repeats(phrase, said):
