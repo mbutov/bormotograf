@@ -107,6 +107,21 @@ class JournalTest(unittest.TestCase):
             self.assertTrue(r.ended())
 
 
+    def test_audio_window_before_journal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            w = journal.Writer(Path(tmp) / "out", "тест")
+            t0 = time.time()
+            for _ in range(20):
+                w.write(np.full(stt.FRAME, 0.5, dtype=np.float32))
+            r = journal.Reader(Path(tmp) / "out")
+            self.assertFalse(r.audio(t0 - 5, t0 - 4).any())  # целиком до начала - тишина
+            part = r.audio(t0 - 0.1, t0 + 0.1)
+            self.assertAlmostEqual(len(part), int(0.2 * stt.RATE), delta=1)
+            self.assertFalse(part[:stt.RATE // 20].any())
+            self.assertAlmostEqual(float(part[-1]), 0.5, delta=0.01)
+            w.close()
+
+
 class HubTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

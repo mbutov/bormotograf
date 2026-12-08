@@ -218,12 +218,15 @@ class Reader:
         base_i, base_t = min(self.marks, key=lambda m: abs(m[1] - start_t))
         first = base_i + int(round((start_t - base_t) * self.native))
         warm = len(self.down.h)  # фильтру нужно чуть-чуть звука до начала
-        reader = Reader(self.path, max(first - warm, 0), self.rate)
+        lead = -(min(first, 0) // self.factor)  # окно начинается раньше журнала - там тишина
+        if lead >= n:
+            return out
+        begin = max(first - warm, 0)
+        reader = Reader(self.path, begin, self.rate)
         data = reader.read(n + warm // self.factor + 1)
-        skip = (first - max(first - warm, 0)) // self.factor
-        lead = max(-first, 0) // self.factor
-        data = data[skip:]
-        out[lead:lead + len(data)] = data[: n - lead]
+        skip = (first + lead * self.factor - begin) // self.factor  # data[skip] - сэмпл out[lead]
+        data = data[skip:][: n - lead]
+        out[lead:lead + len(data)] = data
         return out
 
     def _oldest_segment(self):

@@ -199,6 +199,15 @@ class Source:
         raise SystemExit(f"устройство {self.kind} не открылось за {START_TIMEOUT_S} с")
 
     def _run(self):
+        try:
+            self._read_loop()
+        except Exception as e:  # noqa: BLE001 - не умирать молча: клиенты ждали бы фраз вечно
+            import traceback
+
+            traceback.print_exc()
+            self.hub.source_failed(self, f"ошибка обработки звука {self.kind}: {type(e).__name__}: {e}")
+
+    def _read_loop(self):
         seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position))
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
