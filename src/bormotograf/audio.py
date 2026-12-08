@@ -19,15 +19,24 @@ from .stt import FRAME, RATE
 
 
 def _sc():
+    import warnings
+
     import soundcard
 
+    # macOS: soundcard предупреждает при каждом include_loopback - звук выхода там с BlackHole
+    warnings.filterwarnings("ignore", message="macOS does not support loopback")
     return soundcard
+
+
+def _id(device):
+    """id устройства строкой: в PulseAudio и WASAPI - строка, в CoreAudio (macOS) - число."""
+    return str(device.id)
 
 
 def _match(devices, spec, kind):
     spec = spec.lower()
     for device in devices:
-        if spec in device.id.lower() or spec in device.name.lower():
+        if spec in _id(device).lower() or spec in device.name.lower():
             return device
     names = "\n  ".join(f"{d.name} ({d.id})" for d in devices)
     raise SystemExit(f"нет устройства '{spec}' среди {kind}:\n  {names}")
@@ -45,22 +54,32 @@ def microphone(spec=None):
     mics = sc.all_microphones()
     if spec:
         return _match(sc.all_microphones(include_loopback=True), spec, "входов")
-    out = sc.default_speaker().id
+    if not mics:
+        raise SystemExit("нет микрофона: подключите микрофон или гарнитуру (bormo devices - список входов)")
+    out = _id(sc.default_speaker())
     if out.startswith("alsa_output."):
         pair = out.replace("alsa_output.", "alsa_input.", 1)
         for mic in mics:
-            if mic.id == pair:
+            if _id(mic) == pair:
                 return mic
-    return sc.default_microphone()
+    try:
+        return sc.default_microphone()
+    except Exception:  # noqa: BLE001 - macOS без входа по умолчанию: AssertionError CoreAudio
+        return mics[0]
 
 
 def loopback(spec=None):
     """Звук, который играет на выходе (собеседник в звонке)."""
     sc = _sc()
     out = speaker(spec)
+    if sys.platform == "darwin":
+        # macOS не пишет звук выхода; у виртуального устройства (BlackHole) вход - то же устройство
+        for mic in sc.all_microphones():
+            if _id(mic) == _id(out):
+                return mic
     for mic in sc.all_microphones(include_loopback=True):
         # Linux: <выход>.monitor; Windows: тот же id, что у выхода
-        if mic.isloopback and mic.id in (out.id, out.id + ".monitor"):
+        if mic.isloopback and _id(mic) in (_id(out), _id(out) + ".monitor"):
             return mic
     else:
         raise SystemExit(
@@ -117,8 +136,11 @@ def list_devices():
     for d in sc.all_speakers():
         print(f"  {d.name}  [{d.id}]")
     print("Входы (--mic):")
-    for d in sc.all_microphones():
+    mics = sc.all_microphones()
+    for d in mics:
         print(f"  {d.name}  [{d.id}]")
-    print(f"По умолчанию: выход '{speaker().name}', вход '{microphone().name}'")
+    if not mics:
+        print("  нет")
+    print(f"По умолчанию: выход '{speaker().name}', вход " + (f"'{microphone().name}'" if mics else "- нет"))
     if sys.platform == "darwin":
         print("macOS: для записи звонка нужен BlackHole, см. README")

@@ -46,7 +46,7 @@ else:
 class McpTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        self.tmp = Path(self.dir.name)
+        self.tmp = Path(self.dir.name).resolve()  # macOS: /var - ссылка на /private/var
         fake = self.tmp / "fake_bormo.py"
         fake.write_text(FAKE, encoding="utf-8")
         self.sent = []
