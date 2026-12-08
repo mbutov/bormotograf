@@ -4,10 +4,19 @@
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
 $ErrorActionPreference = "Stop"
 
+# GitHub Pages отдаёт файл без кодировки, и irm в Windows PowerShell 5.1 читает
+# его как Latin-1: русские сообщения пришли бы кракозябрами. Тогда в строке
+# "ё" два символа, и сообщения перекодируются обратно в UTF-8.
+$latin1 = "ё".Length -ne 1
+function Say($text) {
+    if ($latin1) { $text = [Text.Encoding]::UTF8.GetString([Text.Encoding]::GetEncoding(28591).GetBytes($text)) }
+    Write-Host $text
+}
+
 $package = if ($env:BORMO_VERSION) { "bormotograf==$env:BORMO_VERSION" } else { "bormotograf" }
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-    Write-Host "ставлю uv"
+    Say "ставлю uv"
     powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
     $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
 }
@@ -15,7 +24,7 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 # сертификаты системы: за прокси компании PyPI открывается только с ними
 if ((uv help | Out-String) -match "--system-certs") { $env:UV_SYSTEM_CERTS = "1" } else { $env:UV_NATIVE_TLS = "1" }
 
-Write-Host "ставлю $package"
+Say "ставлю $package"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.
 # --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия).
@@ -26,4 +35,4 @@ bormo setup
 # try: при $ErrorActionPreference = "Stop" вывод bormo в stderr прервал бы скрипт
 $version = try { bormo --version 2>$null } catch { $null }
 if (-not $version) { $version = $package }
-Write-Host "готово: $version, справка - bormo --help"
+Say "готово: $version, справка - bormo --help"
