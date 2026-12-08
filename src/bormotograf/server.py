@@ -263,15 +263,18 @@ def follow(**message):
     names, events = first
 
     def run(events):
-        last = None
+        # по источникам: фраза микрофона может прийти позже фразы собеседника,
+        # начавшейся чуть позже неё, - это не повтор
+        last = {}
         while True:
             for event in events:
                 if "error" in event:
                     yield event
                     return
-                if last is not None and event["t"] <= last:
+                who = event.get("who")
+                if who in last and event["t"] <= last[who]:
                     continue  # новый рабочий распознал заново то, что уже пришло
-                last = event["t"]
+                last[who] = event["t"]
                 yield event
             print("# связь с фоновым процессом прервалась, переподключаюсь", file=sys.stderr, flush=True)
             deadline = time.time() + RECONNECT_S
@@ -279,8 +282,9 @@ def follow(**message):
             while again is None and time.time() < deadline:
                 time.sleep(1)
                 try:
-                    # ещё ни одной фразы - все с момента подключения
-                    again = listen(**message, since=last if last is not None else began - 1)
+                    # с самой ранней из последних фраз источников; у источника без фраз - с подключения
+                    since = min([last.get(who, began - 1) for who in names] or [began - 1])
+                    again = listen(**message, since=since)
                 except SystemExit as e:
                     yield {"error": str(e)}
                     return

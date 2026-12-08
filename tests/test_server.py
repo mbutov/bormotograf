@@ -111,3 +111,35 @@ class ServerTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FollowTest(unittest.TestCase):
+    """follow(): переподключение без потерь и повторов, когда источников два."""
+
+    def test_sources_interleaved_and_reconnect(self):
+        from unittest import mock
+
+        from bormotograf import server
+
+        calls = []
+        first = [{"t": 10.0, "who": "out", "text": "a"}, {"t": 12.0, "who": "out", "text": "b"},
+                 {"t": 11.0, "who": "mic", "text": "я"}]  # фраза микрофона распознана позже
+        again = [{"t": 11.0, "who": "mic", "text": "я"}, {"t": 12.0, "who": "out", "text": "b"},
+                 {"t": 13.0, "who": "mic", "text": "ещё"}]
+
+        def listen(**message):
+            calls.append(message.get("since"))
+            events = first if len(calls) == 1 else again if len(calls) == 2 else [{"error": "конец"}]
+            return {"mic": "m", "out": "o"}, iter(events)
+
+        with mock.patch.object(server, "listen", listen), mock.patch.object(server.time, "sleep"):
+            names, events = server.follow(sources=["mic", "out"])
+            got = []
+            for event in events:
+                if "error" in event:
+                    break
+                got.append((event["who"], event["text"]))
+                if len(got) == 4:
+                    break
+        self.assertEqual(got, [("out", "a"), ("out", "b"), ("mic", "я"), ("mic", "ещё")])
+        self.assertEqual(calls[1], 11.0)  # с самой ранней из последних фраз источников
