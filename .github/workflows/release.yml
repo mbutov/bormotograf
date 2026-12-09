@@ -1,5 +1,7 @@
 # Выпуск по метке версии X.Y.Z: пакет на PyPI (Trusted Publishing, без
-# токенов) и GitHub Release с пакетами и описанием версии из docs/changes.md.
+# токенов), server.json в реестре MCP (вход по токену GitHub Actions, без
+# логина владельца) и GitHub Release с пакетами и описанием версии из
+# docs/changes.md.
 # На PyPI один раз заводится доверенный издатель: проект bormotograf,
 # репозиторий mbutov/bormotograf, workflow release.yml, окружение pypi.
 
@@ -15,12 +17,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Версия пакета совпадает с меткой, описана в docs/changes.md и указана в скилле
+      - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "метка $GITHUB_REF_NAME, версия пакета $V"; exit 1; }
           grep -qx "## $V" docs/changes.md || { echo "нет раздела ## $V в docs/changes.md"; exit 1; }
           grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
+          [ "$(grep -c "\"version\": \"$V\"" server.json)" = 2 ] || { echo "в server.json другая версия, нужна $V (version и packages[0].version)"; exit 1; }
       - run: uv build
       - name: Описание версии
         run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md
@@ -42,6 +45,27 @@ jobs:
         with:
           name: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  # Реестр проверяет, что пакет этой версии есть на PyPI и в его описании
+  # есть строка mcp-name: io.github.mbutov/bormotograf (README.md).
+  mcp:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    env:
+      PUBLISHER: v1.8.23
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -sSfL "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - name: Публикация в реестр MCP (PyPI отдаёт новую версию не сразу)
+        run: |
+          for i in 1 2 3 4 5 6; do
+            ./mcp-publisher publish && exit 0
+            sleep 30
+          done
+          exit 1
 
   github:
     needs: pypi
