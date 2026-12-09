@@ -145,7 +145,8 @@ class Segmenter:
     """Режет поток кадров по 30 мс на фразы по паузам.
 
     Порог речи подстраивается под шум: 20-й перцентиль уровня за 9 с плюс
-    12 дБ. Фраза кончается после 0.6 с тишины; длиннее 8 с - режется в самом
+    12 дБ; если громкие кадры (95-й перцентиль) выше шума меньше чем на 24 дБ -
+    посередине между ними, но не меньше 6 дБ над шумом. Фраза кончается после 0.6 с тишины; длиннее 8 с - режется в самом
     тихом месте последних 40%. Детектор речи здесь не годится: на живом потоке
     он терял короткие "Да.", "Угу.".
     """
@@ -155,6 +156,8 @@ class Segmenter:
     MAX_FRAMES = 8 * RATE // FRAME
     MIN_SPEECH = 6  # меньше 0.18 с речи - щелчок
     NOISE_WINDOW = 300
+    MARGIN_DB = 12.0  # порог речи над шумом
+    MIN_MARGIN_DB = 6.0  # на ровном шуме - не меньше этого
 
     def __init__(self, on_phrase, clock=time.time):
         self.on_phrase = on_phrase  # (время начала, звук)
@@ -166,8 +169,12 @@ class Segmenter:
     def threshold(self):
         if len(self.history) < 30:
             return -50.0
-        floor = sorted(self.history)[len(self.history) // 5]
-        return max(floor + 12, -50.0)
+        levels = sorted(self.history)
+        floor, peak = levels[len(levels) // 5], levels[len(levels) * 19 // 20]
+        # речь на ровном шуме (собеседник из машины) не поднимается на 12 дБ над ним:
+        # порог - посередине между шумом и громкими кадрами, но не ниже шума + 6 дБ
+        margin = min(self.MARGIN_DB, max(self.MIN_MARGIN_DB, (peak - floor) / 2))
+        return max(floor + margin, -50.0)
 
     def push(self, frame):
         db = level_db(frame)
