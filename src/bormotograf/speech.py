@@ -11,7 +11,7 @@ Piper (espeak) читает числа без согласования ("чет�
 * даты, время, порядковые, проценты и единицы - словами, с согласованием
   по роду и падежу: "4 декабря" - "четвёртое декабря", "до 5 минут" -
   "до пяти минут";
-* аббревиатуры читаются по буквам: "ЖКУ" - "жэкаэу", "API" - "эйпиай";
+* аббревиатуры читаются по буквам: "ЖКУ" - "жэкэу", "API" - "эй пи ай";
 * английские слова - русскими буквами: по словарю частых слов ("Kafka" -
   "кафка") или по правилам чтения.
 """
@@ -26,9 +26,10 @@ from num2words import num2words
 
 URL = re.compile(r"\b(?:https?://|www\.)[^\s<>\"']+[^\s<>\"'.,;:!?)]", re.I)
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")
-# путь к файлу: с расширением в конце или от двух косых черт
+# путь к файлу: с расширением в конце или с явным началом (/, ~/, ./); без них слова через
+# косую черту - перечисление ("Linux/Windows/macOS", "да/нет/не знаю"), его читать целиком
 PATH = re.compile(r"(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/)+([\w-]+\.[A-Za-z]\w{0,4})\b"
-                  r"|(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/){2,}([\w.-]+)")
+                  r"|(?<![\w/])(?:~/|\.{1,2}/|/)(?:[\w.-]+/)+([\w.-]+)")
 # символы-знаки, которые читаются словами: не путать с эмодзи
 # знаки валют: перед числом ($20) и после (100 ₸); ¥ - юань (и иена), ₽ - российский
 # рубль; у белорусского знака в Unicode нет (по 18.0), пишут Br или BYN
@@ -89,7 +90,7 @@ ABBREVIATIONS = [
     (r"\bт\.\s?н\.", "так называемый"),
     (r"\bт\.\s?о\.", "таким образом"),
     (r"\bт\.\s?д\.", "так далее"),
-    (r"\bсм\.(?=\s+[^\d\s])", "смотри"),
+    (r"(?<!\d)(?<!\d\s)\bсм\.(?=\s+[^\d\s])", "смотри"),  # после числа - сантиметры
     (r"\bнапр\.", "например"),
     (r"\bприм\.", "примечание"),
     (r"\bстр\.(?=\s*\d)", "страница"),
@@ -105,7 +106,7 @@ ABBREVIATIONS = [
     (r"\bпн\s*[-–—]\s*пт\b", "с понедельника по пятницу"),
     (r"\bпн\s*[-–—]\s*сб\b", "с понедельника по субботу"),
     (r"\bvs\.?(?=\s)", "против"),
-    (r"\betc\.?", "и так далее"),
+    (r"\betc\b\.?", "и так далее"),
     (r"\be\.g\.", "например"),
     (r"\bi\.e\.", "то есть"),
 ]
@@ -207,6 +208,23 @@ UNITS = {
 UNIT_RE = "|".join(re.escape(u) for u in sorted(UNITS, key=len, reverse=True))
 
 # существительные женского рода, с которыми число согласуется ("две минуты")
+UNIT_AFTER = re.compile(rf"\s*({UNIT_RE})(?:\.|(?![\w/]))", re.I)
+
+
+def _unit_phrase(value, key, case):
+    """Целое число с единицей: "десять минут", "через одну минуту", "до двадцати одного рубля"."""
+    gender, one, few, many, frac = UNITS[key]
+    single = value % 10 == 1 and value % 100 != 11
+    if case == "accusative":  # "через одну минуту": у женского рода в единственном числе своя форма
+        one = re.sub(r"я$", "ю", re.sub(r"а$", "у", one)) if gender == "f" else one
+        return f"{cardinal(value, case, gender)} {plural(value, one, few, many)}"
+    if case == "genitive":  # frac - родительный единственного: "до двадцати одного рубля"
+        return f"{cardinal(value, case, gender)} {frac if single else many}"
+    if case != "nominative":
+        return f"{cardinal(value, case, gender)} {few}"
+    return f"{cardinal(value, gender=gender)} {plural(value, one, few, many)}"
+
+
 FEMININE = re.compile(r"(минут|секунд|недел|задач|ошиб|строк|верси|страниц|копе|штук|тысяч|"
                       r"встреч|запис|причин|проблем|команд|итераци|час(ть|ти|тей)|"
                       r"книг|машин|компани|систем|функци|таблиц|колонк|услуг|позици|"
@@ -230,14 +248,30 @@ def plural(n, one, few, many):
     return many
 
 
+DIGIT_NAMES = ["ноль", "один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять"]
+# у чисел от 34 цифр (длинные номера, идентификаторы) num2words не знает названий разрядов,
+# а длинную дробь не может разобрать (ValueError)
+TOO_LONG = (KeyError, IndexError, OverflowError, ValueError)
+
+
+def _by_digits(value):
+    """Число по цифрам: "один ноль ноль"."""
+    text = str(value) if isinstance(value, int) or abs(value) < 1e15 else f"{value:.0f}"
+    names = {"-": "минус", ".": "точка"}
+    return " ".join(DIGIT_NAMES[int(ch)] if ch.isdigit() else names[ch] for ch in text if ch.isdigit() or ch in names)
+
+
 def cardinal(value, case="nominative", gender="m"):
     # винительный при счёте предметов совпадает с именительным, кроме "одну"
     if case == "accusative" and not (gender == "f" and value % 10 == 1 and value % 100 != 11):
         case = "nominative"
     try:
-        words = num2words(value, lang="ru", case=case, gender=gender)
-    except (TypeError, NotImplementedError):
-        words = num2words(value, lang="ru")
+        try:
+            words = num2words(value, lang="ru", case=case, gender=gender)
+        except (TypeError, NotImplementedError):
+            words = num2words(value, lang="ru")
+    except TOO_LONG:
+        return _by_digits(value)
     # "одна тысяча пятьсот" так не говорят: "тысяча пятьсот"
     return re.sub(r"^(?:одн\w*|один) (тысяч\w*|миллион\w*|миллиард\w*)", r"\1", words)
 
@@ -257,9 +291,12 @@ def fraction(value, gender="m", case="nominative"):
 
 def ordinal(value, case="nominative", gender="m"):
     try:
-        return num2words(value, lang="ru", to="ordinal", case=case, gender=gender)
-    except (TypeError, NotImplementedError):
-        return num2words(value, lang="ru", to="ordinal")
+        try:
+            return num2words(value, lang="ru", to="ordinal", case=case, gender=gender)
+        except (TypeError, NotImplementedError):
+            return num2words(value, lang="ru", to="ordinal")
+    except TOO_LONG:
+        return _by_digits(value)
 
 
 # перед номером через точку: Python 3.12, версия 2.1, сборка 2.0, раздел 3.2 - "три точка два"
@@ -400,7 +437,10 @@ def _numbers(text):
     # даты: 04.12.2026, 04.12
     def date(m):
         if not m.group(3) and DOTTED_BEFORE.search(text[:m.start()]):
-            return _dotted(m.group(0).strip())  # Python 3.12 - не дата
+            return _dotted(f"{m.group(1)}.{m.group(2)}") + (m.group(4) or "")  # Python 3.12 - не дата
+        if not m.group(3) and not m.group(4) and (
+                UNIT_AFTER.match(text[m.end():]) or re.search(rf"[{re.escape(CURRENCY_SIGNS)}]\s?$", text[:m.start()])):
+            return m.group(0)  # 5.10 руб., $5.10, 1.05% - число с единицей, а не пятое октября
         day, month = int(m.group(1)), int(m.group(2))
         if not (1 <= day <= 31 and 1 <= month <= 12):
             return m.group(0)
@@ -441,7 +481,13 @@ def _numbers(text):
     def year(m):
         value, noun = int(m.group(1)), m.group(2)
         if noun.startswith("г."):
-            noun = "года" if re.search(rf"({MONTH_RE})\s*$", text[:m.start()]) else "год"
+            before = text[:m.start()]
+            if re.search(rf"({MONTH_RE})\s*$", before) or _case_before(text, m.start()) == "genitive":
+                noun = "года"  # 5 мая 2026 г., с 2020 г., до 2022 г.
+            elif re.search(r"\b(в|во|к)\s*$", before, re.I):
+                noun = "году"  # в 2026 г., к 2030 г.
+            else:
+                noun = "год"
         case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годе": "prepositional",
                 "годом": "instrumental"}.get(noun, "nominative")
         if noun == "году" and re.search(r"\bк\s*$", text[:m.start()]):
@@ -512,6 +558,17 @@ def _numbers(text):
             return f"{cardinal(a, gender=gender)} - {cardinal(b, gender=gender)}"
         return f"от {cardinal(a, 'genitive', gender)} до {cardinal(b, 'genitive', gender)}"
 
+    # диапазон с единицей: 10-15%, 2-3 км, $5-10 - единица раскрывается по второму числу
+    def unit_range(m, key):
+        a, b = int(m.group("a")), int(m.group("b"))
+        case = _case_before(text, m.start())
+        dot = _sentence_end(text, m.end(), m.group(0))
+        return f"{cardinal(a, case, UNITS[key][0])} - {_unit_phrase(b, key, case)}{dot}"
+
+    text = re.sub(rf"(?<![\w.,-])(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)\s*(?P<unit>{UNIT_RE})(?:\.|(?![\w/]))",
+                  lambda m: unit_range(m, m.group("unit").lower()), text, flags=re.I)
+    text = re.sub(rf"(?P<unit>[{re.escape(CURRENCY_SIGNS)}])\s?(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)(?![\w.,]\d)",
+                  lambda m: unit_range(m, m.group("unit")), text)
     text = re.sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
 
     # $5 млн - пять миллионов долларов, $20 - двадцать долларов
@@ -534,9 +591,7 @@ def _numbers(text):
             half = value - int(value) == 0.5  # полтора, два с половиной - как "два": белорусских рубля
             noun = many if case == "genitive" and half and int(value) > 1 else few if half else frac
             return f"{prefix}{fraction(value, gender, case)} {noun}{dot}"
-        if case != "nominative":
-            return f"{prefix}{cardinal(value, case, gender)} {many if case == 'genitive' else few}{dot}"
-        return f"{prefix}{cardinal(value, gender=gender)} {plural(value, one, few, many)}{dot}"
+        return f"{prefix}{_unit_phrase(value, key, case)}{dot}"
 
     text = re.sub(rf"(?<![\w.])(-)?(\d+(?:[  ]\d{{3}})*(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
                   with_unit, text, flags=re.I)
@@ -712,6 +767,16 @@ def _pronounceable_ru(word):
     return all(len(c) <= 2 for c in clusters) and sum(ch in RU_VOWELS for ch in upper) * 4 >= len(upper)
 
 
+# Обычные слова, которые пишут заглавными для выделения ("Я НЕ менял", "СТОП", "ЭТО важно"):
+# их читать словами. Предлогов из двух букв здесь нет: "ПО", "ОТ", "ТО" - ещё и аббревиатуры.
+SHOUTED = {word: word for word in """
+не да но он мы вы ты ни ну же ли бы что кто где всё все вся это эта эти этот как так там тут тот
+для без при про над под три два сто стоп срочно важно нужно нельзя можно очень только сейчас всегда
+здесь тогда когда чтобы ничего нигде никто зачем почему потому точно строго прямо сразу снова просто
+лучше хуже больше меньше плохо хорошо быстро
+""".split()}
+SHOUTED["ок"] = "окей"
+
 CONSONANTS = "bcdfghjklmnpqrstvwxz"
 
 
@@ -789,6 +854,8 @@ def _words(text):
 
     def cyrillic_abbr(m):
         word = m.group(0)
+        if word.lower() in SHOUTED:  # "Я НЕ менял": выделение, а не аббревиатура
+            return SHOUTED[word.lower()]
         if _pronounceable_ru(word):
             return word.lower()
         return _spell(word, RU_LETTERS)
