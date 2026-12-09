@@ -21,6 +21,11 @@ else
     export UV_NATIVE_TLS=1
 fi
 
+# фоновый процесс прежней версии остановить: новая запустит свой
+if command -v bormo >/dev/null 2>&1; then
+    bormo serve --stop >/dev/null 2>&1 </dev/null || true
+fi
+
 echo "ставлю $PACKAGE"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.

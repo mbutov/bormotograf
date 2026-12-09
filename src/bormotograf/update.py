@@ -242,14 +242,19 @@ if handle:
     kernel.WaitForSingleObject(handle, 60000)
     kernel.CloseHandle(handle)
 exe = job["exe"]
+free = False
 for _ in range(300):  # запускатель выходит следом за процессом
     try:
         if os.path.exists(exe):
             os.replace(exe, exe + ".check")
             os.replace(exe + ".check", exe)
+        free = True
         break
     except OSError:
         time.sleep(0.1)
+if not free:  # uv не смог бы заменить занятые файлы и оставил бы установку сломанной
+    print(job["busy"], file=sys.stderr, flush=True)
+    sys.exit(1)
 code = subprocess.run(job["command"], stdin=subprocess.DEVNULL).returncode
 print(job["fail"].format(code=code) if code else job["ok"], file=sys.stderr if code else sys.stdout, flush=True)
 sys.exit(code)
@@ -273,7 +278,9 @@ def _install_after_exit(uv, command, ok, fail):
         exe = Path(_uv_output(uv, "tool", "dir", "--bin").strip()) / "bormo.exe"
     except (OSError, subprocess.CalledProcessError):
         return False
-    job = {"pid": os.getpid(), "exe": str(exe), "command": command, "ok": ok, "fail": fail}
+    busy = (f"{PACKAGE} не обновлён: bormo ещё работает в другом окне (chat, live, record или mcp). "
+            f"Закройте его и повторите bormo update")
+    job = {"pid": os.getpid(), "exe": str(exe), "command": command, "ok": ok, "fail": fail, "busy": busy}
     subprocess.Popen([python, "-I", "-c", HELPER, json.dumps(job)], env=_uv_env(uv),
                      stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)

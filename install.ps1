@@ -24,6 +24,12 @@ if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
 # сертификаты системы: за прокси компании PyPI открывается только с ними
 if ((uv help | Out-String) -match "--system-certs") { $env:UV_SYSTEM_CERTS = "1" } else { $env:UV_NATIVE_TLS = "1" }
 
+# Работающий фоновый процесс держит файлы окружения: uv не смог бы их заменить и оставил бы
+# установку сломанной. Остановить его; bormo chat, live и mcp в других окнах закрыть самому.
+if (Get-Command bormo -ErrorAction SilentlyContinue) {
+    try { bormo serve --stop 2>$null | Out-Null } catch { }
+}
+
 Say "ставлю $package"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.
@@ -31,7 +37,10 @@ Say "ставлю $package"
 uv tool install --force --python 3.13 --refresh-package bormotograf $package
 # "Stop" не останавливает скрипт на коде возврата программы: без проверки дальше шли бы
 # setup прежней версии и "готово"
-if ($LASTEXITCODE) { Say "не удалось поставить $package"; throw "uv tool install: exit code $LASTEXITCODE" }
+if ($LASTEXITCODE) {
+    Say "не удалось поставить $package. Если bormo запущен в другом окне (chat, live, record, mcp) - закройте его и повторите."
+    throw "uv tool install: exit code $LASTEXITCODE"
+}
 $env:Path = "$(uv tool dir --bin);$env:Path"
 
 bormo setup
