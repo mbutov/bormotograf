@@ -11,10 +11,11 @@ from unittest import mock
 from bormotograf import models, mute, supervisor
 
 PACTL = """#!/bin/sh
-# подменный pactl: состояние микрофона в файле
+# подменный pactl: состояние микрофона в файле; ответ, как у настоящего, переведён по локали
 state="$(dirname "$0")/state"
+if [ "$LC_ALL" = C ]; then yes=yes; no=no; else yes=ja; no=nein; fi
 case "$1" in
-  get-source-mute) if [ "$(cat "$state" 2>/dev/null)" = 1 ]; then echo "Mute: yes"; else echo "Mute: no"; fi ;;
+  get-source-mute) if [ "$(cat "$state" 2>/dev/null)" = 1 ]; then echo "Mute: $yes"; else echo "Mute: $no"; fi ;;
   set-source-mute) echo "$3" > "$state"; echo "$3" >> "$(dirname "$0")/history" ;;
 esac
 """
@@ -56,6 +57,27 @@ class MuteTest(unittest.TestCase):
             pass
         self.assertTrue(self.muted())
         self.assertFalse(self.history.exists())  # не трогали
+
+    def test_user_muted_stays_muted_in_translated_locale(self):
+        """pactl переводит ответ ("Mute: да"): выключенный пользователем микрофон не включается после фразы."""
+        self.state.write_text("1")
+        with mock.patch.dict(os.environ, {"LC_ALL": "ru_RU.UTF-8", "LANG": "ru_RU.UTF-8"}):
+            with mute.Muted():
+                pass
+        self.assertTrue(self.muted())
+        self.assertFalse(self.history.exists())
+        self.assertIn("LC_ALL=C ", mute._pactl(["ssh", "host"], "get-source-mute", "@DEFAULT_SOURCE@")[-1])  # и по ssh
+
+    def test_failed_mute_leaves_no_mark_and_reports(self):
+        """Выключить не удалось: отметки "вернуть" не остаётся, а причина доступна для ответа say."""
+        told = []
+        with mock.patch.object(mute, "set_muted", side_effect=OSError("нет связи")):
+            with mute.Muted(notify=lambda key, command: told.append(command is not None)) as muted:
+                self.assertFalse(muted.active)
+        self.assertIn("нет связи", muted.problem)
+        self.assertFalse((models.home() / "muted.json").exists())  # иначе позже включили бы чужой выключатель
+        self.assertEqual(told, [True, False])
+        self.assertEqual(mute.restore_all(), 0)
 
     def test_restore_after_crash(self):
         m = mute.Muted()

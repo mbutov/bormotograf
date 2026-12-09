@@ -472,16 +472,20 @@ class Server:
             try:
                 self.stop_playing.clear()
                 args = (samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"), self.stop_playing)
+                answer = {"ok": True}
                 if msg.get("mute_mic"):  # подсказка на звонке без наушников: собеседники её не услышат
                     from . import mute
 
-                    with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor):
+                    with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor) as muted:
                         interrupted = self.play(*args)
+                    if muted.problem:  # микрофон не выключился: агент должен узнать, а не думать, что обошлось
+                        answer["note"] = muted.problem
                 else:
                     interrupted = self.play(*args)
                 if interrupted:
                     self.cut = time.time()
-                self._answer(conn, {"ok": True, "interrupted": True} if interrupted else {"ok": True})
+                    answer["interrupted"] = True
+                self._answer(conn, answer)
             except FAILURES as e:
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 

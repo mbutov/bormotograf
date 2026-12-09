@@ -24,7 +24,8 @@ import sys
 from . import models, sysmute
 
 TAIL_S = 0.4  # после фразы: отражения в комнате ещё доходят до микрофона
-PACTL = "XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
+# LC_ALL=C: pactl переводит ответ ("Mute: да" в русской локали), а состояние читается по "yes"
+PACTL = "LC_ALL=C XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
 
 
 NATIVE = None  # prefix: микрофон этой машины через API системы (Windows, macOS), а не pactl
@@ -58,9 +59,11 @@ def _pactl(prefix, *args):
 def is_muted(prefix, source):
     if prefix is NATIVE:
         return sysmute.is_muted(source)
+    # без перевода (LC_ALL=C, по ssh - в PACTL): в русской локали pactl отвечает "Mute: да", и
+    # выключенный пользователем микрофон считался бы включённым - после фразы мы включили бы его сами
     out = subprocess.run(_pactl(prefix, "get-source-mute", source), capture_output=True, text=True,
-                         timeout=10).stdout
-    return "yes" in out.lower()
+                         timeout=10, env={**os.environ, "LC_ALL": "C"}).stdout
+    return out.strip().lower().endswith(("yes", "да"))
 
 
 def set_muted(prefix, source, muted):
@@ -134,10 +137,15 @@ class Muted:
     def __init__(self, mic=None, host=None, notify=None):
         self.mic, self.host, self.notify = mic, host, notify  # notify(key, command|None) - сторожу
         self.active = False
+        self.problem = None  # что пошло не так: фоновый процесс отдаёт это команде say, а она - агенту
+
+    def _fail(self, problem):
+        self.problem = problem
+        print(f"# {problem}", file=sys.stderr, flush=True)
 
     def __enter__(self):
         if not supported(self.host):
-            print("# --mute-mic: в этой системе микрофон не выключить", file=sys.stderr, flush=True)
+            self._fail("--mute-mic: в этой системе микрофон не выключить, фраза звучит с включённым")
             return self
         try:
             self.prefix, self.source = target(self.mic, self.host)
@@ -148,10 +156,18 @@ class Muted:
             remember(self.key, command)  # сначала отметка, потом выключение
             if self.notify:
                 self.notify(self.key, command)
-            set_muted(self.prefix, self.source, True)
+            try:
+                set_muted(self.prefix, self.source, True)
+            except (OSError, subprocess.SubprocessError):
+                # не выключили - и возвращать нечего: оставшаяся отметка позже включила бы
+                # микрофон, который пользователь к тому времени выключил сам
+                forget(self.key)
+                if self.notify:
+                    self.notify(self.key, None)
+                raise
             self.active = True
         except (OSError, subprocess.SubprocessError) as e:
-            print(f"# не удалось выключить микрофон: {e}", file=sys.stderr, flush=True)
+            self._fail(f"не удалось выключить микрофон, фраза звучит с включённым: {e}")
         return self
 
     def __exit__(self, *exc):
@@ -163,7 +179,7 @@ class Muted:
         try:
             set_muted(self.prefix, self.source, False)
         except (OSError, subprocess.SubprocessError) as e:
-            print(f"# не удалось включить микрофон: {e}", file=sys.stderr, flush=True)
+            self._fail(f"не удалось включить микрофон после фразы, он остался выключенным: {e}")
             return False
         forget(self.key)
         if self.notify:

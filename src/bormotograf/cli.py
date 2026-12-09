@@ -190,8 +190,11 @@ def main():
             from .talk import say
 
             say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
-        elif answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
-            print(INTERRUPTED)
+        else:
+            if answer.get("note"):  # --mute-mic: микрофон не выключился - агент должен это знать
+                print(f"внимание: {answer['note']}")
+            if answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
+                print(INTERRUPTED)
     elif args.command == "serve":
         from . import server
 
