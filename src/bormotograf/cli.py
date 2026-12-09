@@ -117,7 +117,8 @@ def main():
     p.add_argument("--num-speakers", type=int, default=0, help="число говорящих (в записи bormo record - собеседников)")
     p.add_argument("--me", default="я", help="подпись дорожки микрофона в записи bormo record")
     p.add_argument("--them", default="собеседник", help="подпись дорожки собеседников без --speakers")
-    p.add_argument("-o", "--out", help="файл расшифровки (с --speakers по умолчанию <запись>.txt)")
+    p.add_argument("-o", "--out", help="файл расшифровки (с --speakers по умолчанию <запись>.txt рядом с записью, "
+                                         "если он уже есть - <запись>-2.txt)")
 
     p = sub.add_parser("speakers", help="говорящие расшифровки: число реплик и примеры")
     p.add_argument("transcript")

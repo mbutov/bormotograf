@@ -127,7 +127,8 @@ TOOLS = [
         "title": "Расшифровать файл",
         "description": "Распознать аудио- или видеофайл (ogg, m4a, mp3, wav, mp4, mkv и другие): "
                        "[ЧЧ:ММ:СС] текст от начала файла. speakers=true - разметить по говорящим "
-                       "и сохранить расшифровку рядом с записью (<запись>.txt); дальше speakers и name.",
+                       "и сохранить расшифровку рядом с записью (<запись>.txt, если он уже есть - <запись>-2.txt, "
+                       "путь - в ответе); дальше speakers и name.",
         "inputSchema": {"type": "object", "required": ["files"], "properties": {
             "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
                       "description": "абсолютные пути к файлам"},
@@ -252,6 +253,15 @@ def _tail(text, lines=10):
 
 def _path(value):
     return Path(value).expanduser().resolve()
+
+
+def _free_path(path):
+    """path, а если он занят - path-2, path-3 и т.д.; так же, как bormo transcribe --speakers."""
+    candidate, n = path, 1
+    while candidate.exists():
+        n += 1
+        candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
+    return candidate
 
 
 class Call:
@@ -589,7 +599,7 @@ class Server:
         # в файл - рядом с записью, а не в текущем каталоге сервера: по одному
         parts = []
         for path in paths:
-            target = _path(out) if out else path.with_suffix(".txt")
+            target = _path(out) if out else _free_path(path.with_suffix(".txt"))  # прежнюю расшифровку не затирать
             text = call.run("transcribe", str(path), *options, "-o", str(target)).strip()
             title = f"== {path}\n" if len(paths) > 1 else ""
             parts.append(f"{title}{text or 'речи не найдено'}\n\n# сохранено в {target}")

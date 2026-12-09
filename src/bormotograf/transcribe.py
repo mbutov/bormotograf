@@ -223,6 +223,15 @@ def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me=
     return [(start, None, text) for start, _, text in found]
 
 
+def free_path(path):
+    """path, а если он занят - path-2, path-3 и т.д. с тем же расширением."""
+    candidate, n = path, 1
+    while candidate.exists():
+        n += 1
+        candidate = path.with_name(f"{path.stem}-{n}{path.suffix}")
+    return candidate
+
+
 def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None, me="я", them="собеседник"):
     if out and len(paths) > 1:
         raise SystemExit("-o - только для одного файла")
@@ -231,7 +240,9 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
     recognizer = None
     for path in paths:
         path = Path(path)
-        target = Path(out) if out else (Path(f"{path.stem}.txt") if speakers else None)
+        # с --speakers - рядом с записью (так говорят скилл и MCP), а не в текущем каталоге;
+        # прежняя расшифровка (может быть, уже с именами) не затирается: следующее свободное имя
+        target = Path(out) if out else (free_path(path.with_suffix(".txt")) if speakers else None)
         key = None
         if speakers:
             from .speakers import record_key

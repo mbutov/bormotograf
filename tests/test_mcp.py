@@ -191,6 +191,15 @@ class McpTest(unittest.TestCase):
         self.assertTrue(error)
         self.assertIn("не удалось прочитать файл", text)
 
+    def test_transcript_not_overwritten(self):
+        """speakers=true: расшифровка рядом с записью, прежняя (может быть, уже с именами) не затирается (#42)."""
+        audio = self.tmp / "звонок.m4a"
+        audio.write_bytes(b"")
+        audio.with_suffix(".txt").write_text("[00:00:01] Анна: привет", encoding="utf-8")
+        text, error = self.tool("transcribe", files=[str(audio)], speakers=True)
+        self.assertFalse(error, text)
+        self.assertIn(f"# сохранено в {self.tmp / 'звонок-2.txt'}", text)
+
     def test_live(self):
         text, error = self.tool("live_start", mic="нет такого")
         self.assertTrue(error)
