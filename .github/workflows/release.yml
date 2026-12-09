@@ -15,11 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Версия пакета совпадает с меткой и описана в docs/changes.md
+      - name: Версия пакета совпадает с меткой, описана в docs/changes.md и указана в скилле
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "метка $GITHUB_REF_NAME, версия пакета $V"; exit 1; }
           grep -qx "## $V" docs/changes.md || { echo "нет раздела ## $V в docs/changes.md"; exit 1; }
+          grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
       - run: uv build
       - name: Описание версии
         run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md
