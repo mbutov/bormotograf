@@ -96,9 +96,57 @@ def device_block(block):
     return min(block, MAC_MAX_BLOCK) if sys.platform == "darwin" else block
 
 
-def frames(device, stop, rate=RATE, block=FRAME):
-    """Кадры по 30 мс (float32, моно, по умолчанию 16 кГц), пока не выставлен stop."""
-    with device.recorder(samplerate=rate, channels=1, blocksize=device_block(block)) as rec:
+AUDCLNT_STREAMOPTIONS_RAW = 1
+IID_IAUDIOCLIENT2 = "{726778CD-F60A-4eda-82DE-E47610CD78AA}"
+SET_CLIENT_PROPERTIES = 16  # номер метода IAudioClient2::SetClientProperties в таблице
+
+
+def _raw_recorder(device, rate, block):
+    """Запись микрофона Windows в режиме RAW: без шумоподавления и АРУ драйвера.
+
+    soundcard этого не умеет: свой IAudioClient, у него через IAudioClient2
+    SetClientProperties(AUDCLNT_STREAMOPTIONS_RAW), и запись soundcard поверх
+    него. Драйвер без RAW вернёт ошибку - тогда None, запись как обычно.
+    """
+    import ctypes
+
+    from soundcard import mediafoundation as mf
+
+    class Properties(ctypes.Structure):
+        _fields_ = [("cbSize", ctypes.c_uint32), ("bIsOffload", ctypes.c_int32), ("eCategory", ctypes.c_int32),
+                    ("Options", ctypes.c_int32)]
+
+    client = device._audio_client()
+    this = ctypes.c_void_p(int(mf._ffi.cast("uintptr_t", client[0])))
+    table = ctypes.cast(this, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    iid = (ctypes.c_byte * 16)()
+    ctypes.oledll.ole32.CLSIDFromString(IID_IAUDIOCLIENT2, ctypes.byref(iid))
+    client2 = ctypes.c_void_p()
+    query = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    if query(table[0])(this, ctypes.byref(iid), ctypes.byref(client2)) != 0:
+        return None
+    table2 = ctypes.cast(client2, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    props = Properties(ctypes.sizeof(Properties), 0, 0, AUDCLNT_STREAMOPTIONS_RAW)
+    set_props = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(Properties))
+    result = set_props(table2[SET_CLIENT_PROPERTIES])(client2, ctypes.byref(props))
+    ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(table2[2])(client2)  # Release IAudioClient2
+    if result != 0:
+        return None
+    return mf._Recorder(client, rate, 1, block, device.isloopback)
+
+
+def frames(device, stop, rate=RATE, block=FRAME, raw=False):
+    """Кадры по 30 мс (float32, моно, по умолчанию 16 кГц), пока не выставлен stop.
+
+    raw - микрофон Windows без обработки драйвера (шумоподавление глушит начала фраз).
+    """
+    recorder = None
+    if raw and sys.platform == "win32" and not device.isloopback:
+        recorder = _raw_recorder(device, rate, device_block(block))
+        if recorder is None:
+            print("# микрофон не поддерживает режим RAW, пишу как обычно", file=sys.stderr, flush=True)
+    recorder = recorder or device.recorder(samplerate=rate, channels=1, blocksize=device_block(block))
+    with recorder as rec:
         while not stop.is_set():
             data = rec.record(numframes=block)
             yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)
@@ -126,16 +174,46 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         proc.terminate()
 
 
-def play(audio, rate, spec=None, host=None):
-    """Проигрывает float32-звук здесь или на другой машине по ssh."""
+PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто
+PLAY_BUFFER_S = 0.2  # и держать в буфере устройства не больше
+
+
+def play(audio, rate, spec=None, host=None, stop=None):
+    """Проигрывает float32-звук здесь или на другой машине по ssh.
+
+    stop - событие: выставлено - замолчать (пользователь перебил агента).
+    True - замолчал по stop, не доиграв.
+    """
     if host:
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
-        subprocess.run(
-            ["ssh", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"],
-            input=pcm, check=True,
-        )
-        return
-    speaker(spec).play(audio, samplerate=rate)
+        command = ["ssh", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
+        if stop is None:
+            subprocess.run(command, input=pcm, check=True)
+            return False
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE)
+        step = int(PLAY_CHUNK_S * rate) * 2
+        try:
+            for i in range(0, len(pcm), step):
+                if stop.is_set():
+                    proc.kill()
+                    return True
+                proc.stdin.write(pcm[i:i + step])
+            proc.stdin.close()
+            proc.wait()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        return False
+    if stop is None:
+        speaker(spec).play(audio, samplerate=rate)
+        return False
+    step = int(PLAY_CHUNK_S * rate)
+    with speaker(spec).player(samplerate=rate, blocksize=int(PLAY_BUFFER_S * rate)) as player:
+        for i in range(0, len(audio), step):
+            if stop.is_set():
+                return True
+            player.play(audio[i:i + step])
+    return False
 
 
 def list_devices():

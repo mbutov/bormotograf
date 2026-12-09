@@ -106,6 +106,10 @@ TOOLS = [
             "pause": {"type": "number", "default": 2.0,
                       "description": "сколько секунд тишины после фразы считать концом реплики"},
             "mic": _text("микрофон: часть имени или id из devices"),
+            "interrupt": _flag("пользователь заговорил, пока звучит ответ say, - ответ обрывается "
+                               "(разговор без наушников)"),
+            "voice": _text("только фразы голосом этого человека из справочника голосов (voices): "
+                           "речь коллег рядом не попадёт"),
         }},
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
     },
@@ -390,6 +394,7 @@ class Server:
         self.calls = {}
         self.listener = None
         self.mic = None
+        self.listen_options = (False, None)
         self.live = None
         self.live_out = None
         self.closed = threading.Event()
@@ -509,18 +514,25 @@ class Server:
             args += ["--voice", voice]
         if out:
             args += ["-o", str(_path(out))]
-        call.run(*args, text=text)  # текст через stdin: начало с "-" не примут за ключ
-        return f"записано в {_path(out)}" if out else "сказано"
+        said = call.run(*args, text=text)  # текст через stdin: начало с "-" не примут за ключ
+        if out:
+            return f"записано в {_path(out)}"
+        return said.strip() or "сказано"  # перебили (listen с interrupt) - так и скажет
 
-    def listen(self, call, timeout=60, pause=2.0, mic=None):
+    def listen(self, call, timeout=60, pause=2.0, mic=None, interrupt=False, voice=None):
         if self.live and self.live.alive():
             raise ToolError("идёт расшифровка звонка: listen слышал бы реплики собеседникам как "
                             "указания агенту. Управлять агентом во время звонка - текстом, "
                             "после звонка - live_stop")
-        if not (self.listener and self.listener.alive() and mic in (None, self.mic)):
+        options = (interrupt, voice)
+        if not (self.listener and self.listener.alive() and mic in (None, self.mic)
+                and options == self.listen_options):
             self.stop_listening(call)
-            self.listener = Stream(self.spawn(["chat", *(["--mic", mic] if mic else [])]), "chat")
+            args = ["chat", *(["--mic", mic] if mic else []), *(["--interrupt"] if interrupt else []),
+                    *(["--voice", voice] if voice else [])]
+            self.listener = Stream(self.spawn(args), "chat")
             self.mic = mic
+            self.listen_options = options
         stream = self.listener
         stream.used = time.monotonic()
         call.progress("слушаю")

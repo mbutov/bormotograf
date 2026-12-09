@@ -154,6 +154,12 @@ class Segmenter:
     Фраза кончается после 0.6 с тишины; длиннее 8 с - режется в самом тихом
     месте последних 40%. Детектор речи здесь не годится: на живом потоке
     он терял короткие "Да.", "Угу.".
+
+    typing - рядом стучат по клавиатуре: внутри фразы речью считаются только
+    CLICK_RUN кадров выше порога подряд, щелчок (один кадр) фразу не
+    продлевает. Конец фразы с клавиатурой - на 0.25 с позже конца речи, а не на 1 с,
+    но на чистой речи фразы режутся чаще: ошибок распознавания 12.7% вместо
+    8.6%, поэтому только по просьбе.
     """
 
     PRE_ROLL = 10  # 0.3 с до начала речи, чтобы не съесть первый слог
@@ -163,13 +169,15 @@ class Segmenter:
     NOISE_WINDOW = 300
     MARGIN_DB = 12.0  # порог речи над шумом
     MIN_MARGIN_DB = 3.0  # на ровном шуме - не меньше этого
+    CLICK_RUN = 2  # typing: столько кадров речи подряд продлевают фразу
 
-    def __init__(self, on_phrase, clock=time.time):
+    def __init__(self, on_phrase, clock=time.time, typing=False):
         self.on_phrase = on_phrase  # (время начала, звук)
         self.clock = clock  # время конца последнего кадра: живой поток - часы, журнал - его отметки
+        self.typing = typing
         self.frames, self.levels, self.history = [], [], []
         self.started = None
-        self.speech = self.silence = 0
+        self.speech = self.silence = self.run = 0
 
     def threshold(self):
         if len(self.history) < 30:
@@ -187,6 +195,7 @@ class Segmenter:
         if len(self.history) > self.NOISE_WINDOW:
             del self.history[0]
         is_speech = db > self.threshold()
+        self.run = self.run + 1 if is_speech else 0
         self.frames.append(frame)
         self.levels.append(db)
 
@@ -198,7 +207,7 @@ class Segmenter:
                 del self.frames[0], self.levels[0]
             return
 
-        if is_speech:
+        if is_speech and (not self.typing or self.run >= self.CLICK_RUN):
             self.speech += 1
             self.silence = 0
         else:

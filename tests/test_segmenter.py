@@ -7,10 +7,10 @@ import numpy as np
 from bormotograf import stt
 
 
-def cut(signal):
+def cut(signal, typing=False):
     phrases, now = [], [0.0]
     seg = stt.Segmenter(lambda started, samples: phrases.append((started, started + len(samples) / stt.RATE)),
-                        clock=lambda: now[0])
+                        clock=lambda: now[0], typing=typing)
     for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
         now[0] = (i + stt.FRAME) / stt.RATE
         seg.push(signal[i:i + stt.FRAME])
@@ -44,3 +44,14 @@ class SegmenterTest(unittest.TestCase):
         self.assertEqual(len(starts), 2)
         self.assertAlmostEqual(starts[0], 2.0, delta=0.4)
         self.assertAlmostEqual(starts[1], 6.0, delta=0.4)
+
+    def test_typing_does_not_extend_phrase(self):
+        x = noise(10.0)
+        speech(x, 2.0, 1.5)
+        for k in range(20):  # стук клавиш после фразы: щелчок в один кадр каждые 0.15 с
+            a = int((3.6 + 0.15 * k) * stt.RATE)
+            x[a:a + stt.FRAME // 2] += 0.2
+        (_, usual_end), = cut(x)
+        (_, typing_end), = cut(x, typing=True)
+        self.assertGreater(usual_end, 6.0)  # щелчки продлевают фразу до конца стука
+        self.assertLess(typing_end, 4.5)  # с typing - конец речи и паузы 0.6 с

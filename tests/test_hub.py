@@ -55,8 +55,8 @@ class FakeCapture:
     rate = stt.RATE
     world = None
 
-    def __init__(self, kind, spec, host, path):
-        self.kind, self.path = kind, path
+    def __init__(self, kind, spec, host, path, flags=()):
+        self.kind, self.path, self.flags = kind, path, flags
         if FakeCapture.world is None:
             FakeCapture.world = time.time()
         self.stop = threading.Event()
@@ -274,12 +274,12 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(self.wait_events(3), [])
 
-    def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15):
-        """Агент играет 2.4 с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
+    def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4):
+        """Агент играет agent_s с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
 
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его.
         """
-        agent = voiced([0.0, 0.6, 1.2, 1.8], 2.4, 120, seed=4)
+        agent = voiced(list(np.arange(0.0, agent_s - 0.5, 0.6)), agent_s, 120, seed=4)
         start, delay = int(0.5 * stt.RATE), int(0.04 * stt.RATE)
         mic = bursts([], 5.0, seed=5)
         if user_at is not None:
@@ -287,9 +287,55 @@ class HubTest(unittest.TestCase):
         mic[start + delay:start + delay + len(agent)] += agent * coupling
         FakeCapture.signals = {"mic": mic.astype(np.float32)}
         self.playback = True  # отметки воспроизведения: агент говорит
-        self.hub.subscribe([("mic", None, None)], self.send)
+        self.hub.subscribe([("mic", None, None)], self.send, interrupt=interrupt)
         self.hub.played(agent, stt.RATE, start=FakeCapture.opened[0].t0 + 0.5)
         return self.wait_events(6)
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_interrupt_when_user_speaks(self):
+        stopped = []
+        self.hub.on_interrupt = lambda host: stopped.append(time.time() - FakeCapture.world)
+        events = self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
+        self.assertEqual(len(stopped), 1, stopped)
+        self.assertTrue(2.6 < stopped[0] < 3.6, stopped)  # через 0.45 с речи, с запасом на обработку
+        self.assertEqual([e["who"] for e in events], ["mic"])
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_interrupt_on_quiet_mic(self):
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.agent_echo(user_at=2.5, coupling=0.0066, user_level=0.021, interrupt=True, agent_s=4.0)
+        self.assertEqual(len(stopped), 1, stopped)
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_agent_alone_not_interrupted(self):
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.assertEqual(self.agent_echo(interrupt=True, agent_s=4.0), [])
+        self.assertEqual(stopped, [])
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_agent_alone_on_quiet_mic_not_interrupted(self):
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.assertEqual(self.agent_echo(coupling=0.0066, interrupt=True, agent_s=4.0), [])
+        self.assertEqual(stopped, [])
+
+    def test_voice_filter(self):
+        """chat --voice: только фразы голосом человека из справочника."""
+        me, other = np.eye(4, dtype=np.float32)[:2]
+        # "отпечаток" фразы - по её длине: короткая (0.6 с речи) - я, длинная (1.5 с) - коллега
+        self.hub.embed = lambda samples: me if len(samples) < 1.6 * stt.RATE else other
+        FakeCapture.signals = {"mic": bursts([0.5], 5.0) + bursts([2.5], 5.0, length_s=1.5, seed=7)}
+        with mock.patch("bormotograf.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
+            with self.assertRaises(SystemExit):
+                self.hub.subscribe([("mic", None, None)], self.send, voice="Кто-то")
+            mine, everything = [], []
+            self.hub.subscribe([("mic", None, None)], mine.append, voice="я сам")
+            self.hub.subscribe([("mic", None, None)], everything.append)
+            time.sleep(6)
+        self.assertEqual(len(everything), 2, everything)
+        self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_agent_voice_subtracted(self):

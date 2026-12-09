@@ -31,9 +31,10 @@ class ServerTest(unittest.TestCase):
             self.synthesized.append(text)
             return text, 1
 
-        def play(samples, rate, speaker, host, text=None):
+        def play(samples, rate, speaker, host, text=None, stop=None):
             time.sleep(play_s)
             self.played.append(samples)
+            return bool(stop and stop.is_set())
 
         def recognize(msg):
             time.sleep(asr_s)
@@ -81,6 +82,19 @@ class ServerTest(unittest.TestCase):
         first.close()
         time.sleep(0.2)
         self.assertEqual(self.played, ["первая"])
+
+    def test_interrupted_answer_drops_queued(self):
+        """Пользователь перебил агента: ответ обрывается, пришедшие до этого не играются."""
+        self.start(play_s=0.3)
+        conns = [call(self.server, {"cmd": "say", "text": f"фраза {i}"}, wait=False) for i in range(3)]
+        time.sleep(0.15)  # первая играет
+        self.server.stop_playing.set()
+        answers = [json.loads(c.makefile().readline()) for c in conns]
+        for c in conns:
+            c.close()
+        self.assertEqual(answers, [{"ok": True, "interrupted": True}] * 3)
+        self.assertEqual(self.played, ["фраза 0"])
+        self.assertEqual(call(self.server, {"cmd": "say", "text": "новый ответ"}), {"ok": True})  # после - играет
 
     def test_recognition_has_own_queue(self):
         self.start(play_s=0.5, asr_s=0.0)

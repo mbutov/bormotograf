@@ -39,7 +39,7 @@ WORKER_ID = "BORMO_WORKER_ID"  # метка запуска рабочего: о�
 
 class Supervisor:
     def __init__(self, worker_cmd, info_path, env=None, capture_cmd=None):
-        """capture_cmd(kind, spec, host, path) -> команда процесса захвата (подменяется в тестах)."""
+        """capture_cmd(kind, spec, host, path, flags) -> команда процесса захвата (подменяется в тестах)."""
         self.worker_cmd, self.info_path = worker_cmd, info_path
         self.capture_cmd = capture_cmd or _capture_cmd
         self.env = dict(env or os.environ)
@@ -56,13 +56,15 @@ class Supervisor:
 
     # --- захваты ------------------------------------------------------------
 
-    def capture(self, kind, spec, host, path):
+    def capture(self, kind, spec, host, path, flags=()):
+        """flags - флаги микрофона: raw - процессу захвата, все - рабочему, который подхватит захват."""
         with self.lock:
             if path in self.captures:
                 return
-            proc = subprocess.Popen(self.capture_cmd(kind, spec, host, path), stdin=subprocess.PIPE,
+            proc = subprocess.Popen(self.capture_cmd(kind, spec, host, path, list(flags)), stdin=subprocess.PIPE,
                                     stdout=subprocess.DEVNULL, **NO_WINDOW)
-            self.captures[path] = ({"kind": kind, "spec": spec, "host": host, "path": path}, proc)
+            self.captures[path] = ({"kind": kind, "spec": spec, "host": host, "path": path,
+                                    "flags": list(flags)}, proc)
 
     def release(self, path):
         with self.lock:
@@ -122,7 +124,7 @@ class Supervisor:
             if msg.get("key") != self.key:
                 answer = {"ok": False, "error": "wrong key"}
             elif msg.get("cmd") == "capture":
-                self.capture(msg["kind"], msg.get("spec"), msg.get("host"), msg["path"])
+                self.capture(msg["kind"], msg.get("spec"), msg.get("host"), msg["path"], msg.get("flags") or ())
                 answer = {"ok": True}
             elif msg.get("cmd") == "release":
                 self.release(msg["path"])
@@ -208,12 +210,14 @@ class Supervisor:
             self.release_all()
 
 
-def _capture_cmd(kind, spec, host, path):
+def _capture_cmd(kind, spec, host, path, flags=()):
     cmd = [sys.executable, "-m", "bormotograf.capture", kind, path]
     if spec:
         cmd += ["--spec", spec]
     if host:
         cmd += ["--ssh", host]
+    if "raw" in flags:
+        cmd += ["--raw"]
     return cmd
 
 

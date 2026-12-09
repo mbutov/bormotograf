@@ -14,13 +14,14 @@ from datetime import datetime
 from . import audio, stt
 
 
-def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None):
+def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):
+    """mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук клавиш не продлевает фразу)."""
     import os
 
     from . import server
 
     stream = server.follow(sources=["out", "mic"], mic=mic, speaker=speaker, ssh=host,
-                           asr=os.environ.get("BORMO_ASR"))
+                           asr=os.environ.get("BORMO_ASR"), mic_flags=list(mic_flags))
     if stream:  # фоновый процесс: одна модель на всех, эхо собеседника в микрофоне отсеяно
         names, events = stream
         labels = {"mic": me, "out": them}
@@ -51,8 +52,10 @@ def live(mic=None, speaker=None, me="я", them="собеседник", out=None,
     stop = threading.Event()
 
     def capture(label, device):
-        seg = stt.Segmenter(lambda started, samples: phrases.put((started, label, samples)))
-        for frame in audio.frames(device, stop):
+        mine = label == me
+        seg = stt.Segmenter(lambda started, samples: phrases.put((started, label, samples)),
+                            typing=mine and "typing" in mic_flags)
+        for frame in audio.frames(device, stop, raw=mine and "raw" in mic_flags):
             seg.push(frame)
         seg.flush()
 

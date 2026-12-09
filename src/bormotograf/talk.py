@@ -65,17 +65,18 @@ def write_audio(path, samples, rate):
 MARK_SLACK_S = 5  # отметка "сейчас играет" живёт не дольше фразы и этого запаса
 
 
-def play_marked(samples, rate, speaker=None, host=None):
+def play_marked(samples, rate, speaker=None, host=None, stop=None):
     """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа.
 
     В отметке - начало и ожидаемый конец: если процесс упадёт посреди фразы,
     отметка сама перестанет действовать, а не будет глушить все фразы.
+    stop - замолчать по событию (пользователь перебил); True - замолчал.
     """
     now = _state() / f"now.{time.time_ns()}"
     started = time.time()
     now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S}")
     try:
-        audio.play(samples, rate, speaker, host)
+        return audio.play(samples, rate, speaker, host, stop)
     finally:
         start = started
         now.unlink(missing_ok=True)
@@ -135,17 +136,23 @@ def _is_echo(start, end):
     return overlap > (end - start) / 2
 
 
-def chat(mic=None, host=None, out=None):
+def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None):
     """Печатает фразы владельца построчно, пока не прервут (Ctrl+C).
 
     Распознаёт фоновый процесс (`bormo serve`): микрофон слушается сразу,
     не дожидаясь загрузки модели.
+
+    mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
+    клавиш не продлевает фразу); interrupt - пользователь заговорил, пока
+    звучит ответ `say`, - ответ обрывается; voice - печатать только фразы
+    голосом этого человека из справочника голосов.
     """
     import os
 
     from . import server
 
-    stream = server.follow(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"))
+    stream = server.follow(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"),
+                           mic_flags=list(mic_flags), interrupt=interrupt, voice=voice)
     if stream:  # фоновый процесс слушает сам: эхо и голос агента он уже отсеял
         names, events = stream
         print(f"# слушаю: {names.get('mic', host or mic)}", file=sys.stderr, flush=True)
@@ -167,6 +174,8 @@ def chat(mic=None, host=None, out=None):
                 file.close()
         return
 
+    if interrupt or voice:
+        raise SystemExit("--interrupt и --voice работают только через фоновый процесс (bormo serve)")
     recognize = server.RemoteRecognizer(os.environ.get("BORMO_ASR"))
     phrases = []
     ready = threading.Event()
@@ -177,8 +186,9 @@ def chat(mic=None, host=None, out=None):
         ready.set()
 
     def capture():
-        source = audio.ssh_frames(host, stop) if host else audio.frames(audio.microphone(mic), stop)
-        seg = stt.Segmenter(on_phrase)
+        source = (audio.ssh_frames(host, stop) if host
+                  else audio.frames(audio.microphone(mic), stop, raw="raw" in mic_flags))
+        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags)
         for frame in source:
             seg.push(frame)
         seg.flush()

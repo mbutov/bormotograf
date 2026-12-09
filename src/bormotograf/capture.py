@@ -1,6 +1,6 @@
 """Процесс захвата звука: одно устройство -> журнал (journal.py).
 
-python -m bormotograf.capture ИСТОЧНИК КАТАЛОГ [--spec УСТРОЙСТВО] [--ssh ХОСТ]
+python -m bormotograf.capture ИСТОЧНИК КАТАЛОГ [--spec УСТРОЙСТВО] [--ssh ХОСТ] [--raw]
 
 ИСТОЧНИК - mic (микрофон, или микрофон другой машины по --ssh) или out (то,
 что играет на выходе). Процесс нарочно маленький: ни моделей, ни
@@ -22,6 +22,7 @@ def main():
     parser.add_argument("path")
     parser.add_argument("--spec")
     parser.add_argument("--ssh")
+    parser.add_argument("--raw", action="store_true", help="микрофон Windows без обработки драйвера")
     args = parser.parse_args()
     if sys.platform == "win32":
         sys.stderr.reconfigure(encoding="utf-8")
@@ -43,7 +44,7 @@ def main():
     try:
         from .hub import open_device
 
-        name, frames = open_device(args.kind, args.spec, args.ssh)
+        name, frames = open_device(args.kind, args.spec, args.ssh, args.raw)
         writer = journal.Writer(args.path, name, journal.CAPTURE_RATE)
         for frame in frames(stop):
             writer.write(frame)

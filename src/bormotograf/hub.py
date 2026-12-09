@@ -38,6 +38,16 @@
 После распознавания: фраза микрофона во время ответа, почти целиком из слов
 этого ответа, - его начало, которое подавитель не успел вычесть.
 
+По просьбе подписчика (`chat`):
+
+* interrupt - пользователь заговорил, пока агент отвечает, - ответ
+  обрывается (Hub.on_interrupt): подавителю не приходится разделять двойную
+  речь, при которой он глушит и пользователя (BargeIn);
+* voice - только фразы голосом этого человека из справочника голосов: речь
+  коллег рядом агенту не уходит (VOICE_THRESHOLD);
+* флаги микрофона (часть ключа источника, свой захват): raw - микрофон
+  Windows без обработки драйвера, typing - стук клавиш не продлевает фразу.
+
 Процессы захвата, распознавание и проверка воспроизведения подменяются в
 тестах.
 """
@@ -94,6 +104,13 @@ class EchoCanceller:
         return out
 
 
+BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
+BARGE_SPEECH = 0.7  # из них речь - не меньше такой доли кадров
+BARGE_GRACE_S = 1.0  # первую секунду ответа подавитель ещё не сошёлся: эхо проходит почти целиком
+# голос из справочника: близость отпечатка фразы к человеку. На созвонах (13 записей,
+# эталон по содержанию, отпечаток человека из другой записи) фразы 1-4 с: 17% фраз
+# человека не проходят, проходят 4-9% фраз других людей
+VOICE_THRESHOLD = 0.45
 SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
 SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
 REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
@@ -156,6 +173,22 @@ class Said:
                 out[lo:hi] += samples[lo - a:hi - a]
         return out
 
+    def playing(self, host, t):
+        """Начало ответа, который звучит в момент t, или None."""
+        with self.lock:
+            for start, samples, _ in self.items.get(host, ()):
+                if start <= t < start + len(samples) / stt.RATE:
+                    return start
+        return None
+
+    def cut(self, host, t):
+        """Ответ оборван в момент t: дальше его нет ни в образце, ни в тексте."""
+        with self.lock:
+            items = self.items.get(host, [])
+            for k, (start, samples, text) in enumerate(items):
+                if start <= t < start + len(samples) / stt.RATE:
+                    items[k] = (start, samples[:max(int((t - start) * stt.RATE), 0)], text)
+
     def text(self, host, start, end):
         """Что говорил агент, пока звучала фраза [start, end]: ответы, на которые она хотя бы
         наполовину пришлась (с запасом на задержку звука).
@@ -168,6 +201,13 @@ class Said:
         need = (end - start) / 2
         return " ".join(text for t, samples, text in items
                         if min(end, t + len(samples) / stt.RATE + SAID_TAIL_S) - max(start, t) >= need)
+
+
+def voice_ok(voice_print, emb):
+    """Фраза (отпечаток emb, None - не считали) голосом человека voice_print; без voice_print - любая."""
+    if voice_print is None:
+        return True
+    return emb is not None and float(voice_print @ emb) >= VOICE_THRESHOLD
 
 
 def repeats(phrase, said):
@@ -188,15 +228,44 @@ def default_canceller():
     return EchoCanceller
 
 
+class BargeIn:
+    """Пользователь заговорил поверх ответа агента: микрофон после подавителя.
+
+    Голос агента подавитель срезает на 10-15 дБ от сырого микрофона, речь
+    пользователя - на 1-5 дБ. Перебил - если за BARGE_FRAMES кадров речь
+    (выше порога нарезчика) занимает BARGE_SPEECH кадров, а подавитель
+    срезал меньше AEC_REMOVED_DB, и ответ звучит дольше BARGE_GRACE_S.
+    """
+
+    def __init__(self):
+        self.frames = collections.deque(maxlen=BARGE_FRAMES)
+
+    def push(self, raw, after, threshold):
+        """Кадр до и после подавителя; True - пользователь говорит."""
+        after_db = level_db(after)
+        self.frames.append((after_db > threshold, np.mean(raw.astype(np.float64) ** 2),
+                            np.mean(after.astype(np.float64) ** 2)))
+        if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
+            return False
+        before = 10 * np.log10(sum(f[1] for f in self.frames) + 1e-12)
+        kept = 10 * np.log10(sum(f[2] for f in self.frames) + 1e-12)
+        return kept - before > -AEC_REMOVED_DB
+
+    def reset(self):
+        self.frames.clear()
+
+
 class Capture:
     """Процесс захвата: закрытый stdin - сигнал закончить."""
 
-    def __init__(self, kind, spec, host, path):
+    def __init__(self, kind, spec, host, path, flags=()):
         cmd = [sys.executable, "-m", "bormotograf.capture", kind, str(path)]
         if spec:
             cmd += ["--spec", spec]
         if host:
             cmd += ["--ssh", host]
+        if "raw" in flags:
+            cmd += ["--raw"]
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **flags)
 
@@ -214,12 +283,14 @@ class Capture:
 class SupervisedCapture:
     """Процесс захвата у сторожа: переживает падение рабочего процесса."""
 
-    def __init__(self, kind, spec, host, path, adopt=False):
+    def __init__(self, kind, spec, host, path, flags=(), adopt=False):
+        """flags - флаги микрофона (ключ источника): сторож отдаёт их подхватившему рабочему."""
         from . import supervisor
 
         self.sv, self.path = supervisor, str(path)
         if not adopt:
-            supervisor.call({"cmd": "capture", "kind": kind, "spec": spec, "host": host, "path": self.path})
+            supervisor.call({"cmd": "capture", "kind": kind, "spec": spec, "host": host, "path": self.path,
+                             "flags": list(flags)})
 
     def alive(self):
         try:
@@ -268,15 +339,17 @@ class Source:
     """Один источник: процесс захвата, чтение его журнала, нарезка на фразы."""
 
     def __init__(self, hub, key, path=None):
+        """key - (вид, устройство, машина, флаги микрофона)."""
         self.hub, self.key, self.kind = hub, key, key[0]
+        self.flags = key[3]
         adopted = path is not None
         self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}" if path is None else journal.Path(path)
         self.reader = journal.Reader(self.path, self._saved_position() if adopted else 0, stt.RATE)
         if adopted:
             self.reader.clock_offset = 0
-            self.capture = SupervisedCapture(*key, self.path, adopt=True)
+            self.capture = SupervisedCapture(*key[:3], self.path, self.flags, adopt=True)
         else:
-            self.capture = hub.start_capture(*key, self.path)
+            self.capture = hub.start_capture(*key[:3], self.path, self.flags)
         self.recent = collections.deque(maxlen=RECENT)
         self.inflight = {}  # фраза отрезана, но ещё не отдана: номер -> её первый сэмпл журнала
         self.inflight_lock = threading.Lock()
@@ -320,9 +393,11 @@ class Source:
             self.hub.source_failed(self, f"ошибка обработки звука {self.kind}: {type(e).__name__}: {e}")
 
     def _read_loop(self):
-        seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position))
+        seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
+                            typing="typing" in self.flags)
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
+        barge = BargeIn()
         while not self.stop.is_set():
             data = self.reader.read()
             if len(data) == 0:
@@ -357,16 +432,31 @@ class Source:
             if canceller:
                 ref = self._reference(start, whole)
                 chunk = canceller.process(chunk, ref)
+            watch = self.aec == "said" and self.hub.interrupting(self.key)
             for i in range(0, whole, stt.FRAME):
                 end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
                 self.frame_end = end_index
                 seg.push(chunk[i:i + stt.FRAME])
+                if watch:
+                    self._watch_barge_in(barge, buf[i:i + stt.FRAME], chunk[i:i + stt.FRAME], seg, end_index)
             buf = buf[whole:]
             # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
             self.safe = self.reader.position - (len(buf) + len(seg.frames) * stt.FRAME) * factor
             self.save_state()
         seg.flush()
+
+    def _watch_barge_in(self, barge, raw, after, seg, index):
+        """Пользователь заговорил, пока звучит ответ агента: оборвать ответ."""
+        t = self.reader.time_of(index)
+        started = self.hub.said.playing(self.key[2], t)
+        if started is None or t - started < BARGE_GRACE_S:
+            barge.reset()
+            return
+        if barge.push(raw, after, seg.threshold()):
+            barge.reset()
+            debug(f"mic: пользователь перебил агента, t={t:.2f}")
+            self.hub.interrupt(self.key[2], t)
 
     def _check_silence(self, data):
         """Микрофон с начала отдаёт ровные нули: выключен или нет доступа (macOS - без разрешения)."""
@@ -446,13 +536,19 @@ class Hub:
     """Подписки на источники звука и рассылка распознанных фраз.
 
     recognize(samples, asr) -> текст; is_playback(start, end) -> фраза пришлась
-    на воспроизведение say; start_capture(kind, spec, host, path) -> объект с
+    на воспроизведение say; start_capture(kind, spec, host, path, flags) -> объект с
     alive() и close().
     """
 
-    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller="default", adopt=()):
-        """adopt - захваты, которые уже идут у сторожа (после перезапуска рабочего процесса)."""
+    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller="default", adopt=(),
+                 embed=None, on_interrupt=None):
+        """adopt - захваты, которые уже идут у сторожа (после перезапуска рабочего процесса);
+        embed(samples) -> нормированный отпечаток голоса фразы (для подписки с voice);
+        on_interrupt(host) - пользователь перебил агента на машине host: замолчать."""
         self.recognize, self.is_playback = recognize, is_playback
+        self.embed, self.on_interrupt = embed, on_interrupt
+        self.interrupters = {}  # id подписки -> ключ источника: обрывать ответ агента
+        self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
         self.start_capture = start_capture or default_capture()
         self.echo_canceller = default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
@@ -465,7 +561,7 @@ class Hub:
         self.ids = 0
         threading.Thread(target=self._worker, daemon=True).start()
         for desc in adopt:
-            key = (desc["kind"], desc.get("spec"), desc.get("host"))
+            key = (desc["kind"], desc.get("spec"), desc.get("host"), tuple(desc.get("flags") or ()))
             source = Source(self, key, desc["path"])
             debug(f"{key[0]}: подхвачен с сэмпла {source.reader.position}")
             source.name = source.reader.info().get("name") or key[0]
@@ -491,21 +587,31 @@ class Hub:
             for source in closing:
                 source.close()
 
-    def subscribe(self, specs, send, asr=None, since=None, raw=False):
+    def subscribe(self, specs, send, asr=None, since=None, raw=False, mic_flags=(), interrupt=False, voice=None):
         """specs: [(kind, spec, host)]; send(dict) - в соединение клиента; since - время
         последней полученной фразы: переподключившемуся клиенту прислать пропущенные.
 
         raw - нужен только звук (запись звонка): фразы такому подписчику не
         распознаются и не шлются, источник просто держится открытым.
+        mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
+        клавиш не продлевает фразу); interrupt - обрывать ответ агента, когда
+        пользователь заговорил; voice - только фразы голосом этого человека из справочника.
 
         Возвращает id подписки, имена устройств и пути журналов; ошибка устройства - SystemExit.
         """
+        voice_print = self._voice_print(voice) if voice else None
         with self.lock:
             self.ids += 1
             sid = self.ids
+            if voice_print is not None:
+                self.voices[sid] = (voice, voice_print)
         names, paths = {}, {}
         try:
-            for key in specs:
+            for kind, spec, host in specs:
+                key = (kind, spec, host, tuple(sorted(mic_flags)) if kind == "mic" else ())
+                if interrupt and kind == "mic":
+                    with self.lock:
+                        self.interrupters[sid] = key
                 with self.lock:
                     source = self.sources.get(key)
                     fresh = source is None
@@ -515,7 +621,8 @@ class Hub:
                     self.subscribers.setdefault(key, {})[sid] = (None if raw else send, asr)
                     if raw:
                         self.raw[sid] = send
-                    missed = [e for e in source.recent if since is not None and e["t"] > since]
+                    missed = [e for e, emb in source.recent
+                              if since is not None and e["t"] > since and voice_ok(voice_print, emb)]
                     note = None if raw else source.note
                 if fresh:
                     source.wait_ready()
@@ -533,10 +640,37 @@ class Hub:
             raise
         return sid, names, paths
 
+    def _voice_print(self, name):
+        """Отпечаток человека из справочника; нет такого - SystemExit."""
+        from . import speakers
+
+        reference = speakers.load_reference()
+        found = [n for n in reference if n.lower() == name.lower()]
+        if not found:
+            raise SystemExit(f"в справочнике голосов нет '{name}': bormo voices - список, "
+                             f"как добавить себя - bormo name")
+        if self.embed is None:
+            raise SystemExit("фоновый процесс не умеет сравнивать голоса: обновите bormo")
+        v = np.mean(reference[found[0]], axis=0)
+        return v / (np.linalg.norm(v) or 1)
+
+    def interrupting(self, key):
+        """Кто-то из подписчиков источника просит обрывать ответ агента."""
+        with self.lock:
+            return key in self.interrupters.values()
+
+    def interrupt(self, host, t):
+        """Пользователь перебил агента на машине host в момент t."""
+        self.said.cut(host, t)
+        if self.on_interrupt:
+            self.on_interrupt(host)
+
     def unsubscribe(self, sid):
         closing = []
         with self.lock:
             self.raw.pop(sid, None)
+            self.interrupters.pop(sid, None)
+            self.voices.pop(sid, None)
             for key in list(self.subscribers):
                 self.subscribers[key].pop(sid, None)
                 if not self.subscribers[key]:
@@ -626,12 +760,18 @@ class Hub:
         return all(verdicts)
 
     def paired_out(self, mic):
-        """Источник выхода той же машины, что микрофон (для подавителя эха)."""
+        """Источник выхода той же машины, что микрофон (для подавителя эха): с любыми флагами микрофона."""
         with self.lock:
             for source in self.sources.values():
                 if source.kind == "out" and source.key[2] == mic.key[2]:
                     return source
         return None
+
+    def _phrase_print(self, source, samples):
+        """Отпечаток голоса фразы, если его ждёт подписчик с voice."""
+        with self.lock:
+            wanted = any(sid in self.voices for sid in self.subscribers.get(source.key, {}))
+        return self.embed(samples) if wanted and self.embed else None
 
     def _echo_of_out(self, source, started, samples, aec):
         """Фраза микрофона - эхо собеседника из динамиков."""
@@ -668,13 +808,19 @@ class Hub:
                 if source.kind == "mic" and texts[None] and repeats(texts[None], self.said.text(source.key[2], started, end)):
                     debug(f"mic: фраза {serial} - слова агента, отброшена: {texts[None]}")
                     continue
+                emb = self._phrase_print(source, samples) if texts[None] else None
                 # подписчики - после распознавания (оно бывает долгим) и вместе с записью в
                 # память: переподключившийся клиент получит фразу ровно один раз
                 with self.lock:
-                    targets = [t for t in self.subscribers.get(source.key, {}).values() if t[0]]
+                    targets = [(sid, t) for sid, t in self.subscribers.get(source.key, {}).items() if t[0]]
                     if texts[None]:
-                        source.recent.append({"t": started, "who": source.kind, "text": texts[None]})
-                for send, asr in targets:
+                        source.recent.append(({"t": started, "who": source.kind, "text": texts[None]}, emb))
+                with self.lock:
+                    voices = {sid: self.voices.get(sid) for sid, _ in targets}
+                for sid, (send, asr) in targets:
+                    if voices[sid] and not voice_ok(voices[sid][1], emb):
+                        debug(f"{source.kind}: фраза {serial} - не голос {voices[sid][0]}, не отдана")
+                        continue
                     if asr not in texts:
                         texts[asr] = self.recognize(samples, asr)
                     if texts[asr]:
@@ -686,8 +832,11 @@ class Hub:
                 source.done(serial)
 
 
-def open_device(kind, spec=None, host=None):
-    """Настоящие устройства (в процессе захвата): имя и функция stop -> кадры."""
+def open_device(kind, spec=None, host=None, raw=False):
+    """Настоящие устройства (в процессе захвата): имя и функция stop -> кадры.
+
+    raw - микрофон Windows без обработки драйвера (в других системах ничего не меняет).
+    """
     from . import audio
 
     rate, block = journal.CAPTURE_RATE, journal.CAPTURE_RATE * stt.FRAME // stt.RATE
@@ -695,4 +844,4 @@ def open_device(kind, spec=None, host=None):
         name = host if kind == "mic" else f"{host}: выход"
         return name, lambda stop: audio.ssh_frames(host, stop, output=kind == "out", rate=rate, block=block)
     device = audio.microphone(spec) if kind == "mic" else audio.loopback(spec)
-    return device.name, lambda stop: audio.frames(device, stop, rate=rate, block=block)
+    return device.name, lambda stop: audio.frames(device, stop, rate=rate, block=block, raw=raw and kind == "mic")

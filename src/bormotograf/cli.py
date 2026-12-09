@@ -17,6 +17,29 @@ def version():
         return "неизвестна"
 
 
+INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
+
+
+def mic_options(parser):
+    parser.add_argument("--raw-mic", action="store_true",
+                        help="Windows: микрофон без обработки драйвера - его шумоподавление глушит начала фраз")
+    parser.add_argument("--typing", action="store_true",
+                        help="рядом стучат по клавиатуре: стук не продлевает фразу, она печатается раньше")
+
+
+def mic_flags(args):
+    """Флаги микрофона из --raw-mic и --typing."""
+    flags = []
+    if args.raw_mic:
+        if sys.platform != "win32" or args.ssh:
+            print("# --raw-mic действует только на микрофоне Windows", file=sys.stderr)
+        else:
+            flags.append("raw")
+    if args.typing:
+        flags.append("typing")
+    return flags
+
+
 def main():
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
@@ -63,6 +86,11 @@ def main():
     p.add_argument("--mic", help="вход: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон другой машины (Linux)")
     p.add_argument("-o", "--out", help="дописывать фразы ещё и в файл")
+    p.add_argument("--interrupt", action="store_true",
+                   help="заговорили, пока агент отвечает (say), - ответ обрывается: без наушников")
+    p.add_argument("--voice", metavar="ИМЯ",
+                   help="только фразы голосом этого человека из справочника (bormo voices): коллеги рядом не мешают")
+    mic_options(p)
 
     p = sub.add_parser("live", help="расшифровка звонка: вы и собеседник")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
@@ -72,6 +100,7 @@ def main():
     p.add_argument("--them", default="собеседник")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон и звук выхода другой машины (Linux)")
     p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
+    mic_options(p)
 
     p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows)")
     p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
@@ -98,6 +127,9 @@ def main():
 
     p = sub.add_parser("voices", help="справочник голосов (только имена)")
     p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
+    p.add_argument("--add", nargs=2, metavar=("ИМЯ", "ФАЙЛ"),
+                   help="запомнить голос по записи, где говорит только этот человек "
+                        "(в записи bormo record - дорожка микрофона)")
 
     sub.add_parser("mcp", help="MCP-сервер для агентов (stdio): say, listen, transcribe, live и др.")
 
@@ -140,12 +172,16 @@ def main():
 
             update.ensure_torch()
             silero_model()
-        if text.strip() and not server.request(cmd="say", text=text, engine=args.engine, voice=args.voice,
-                                               speed=args.speed, speaker=args.speaker, ssh=args.ssh, out=out,
-                                               mute_mic=args.mute_mic, mic=args.mic):
+        if not text.strip():
+            return
+        answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
+                               speaker=args.speaker, ssh=args.ssh, out=out, mute_mic=args.mute_mic, mic=args.mic)
+        if answer is None:
             from .talk import say
 
             say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
+        elif answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
+            print(INTERRUPTED)
     elif args.command == "serve":
         from . import server
 
@@ -157,11 +193,13 @@ def main():
     elif args.command == "chat":
         from .talk import chat
 
-        chat(args.mic, args.ssh, args.out)
+        if args.voice:
+            models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
+        chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice)
     elif args.command == "live":
         from .live import live
 
-        live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh)
+        live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh, mic_flags(args))
     elif args.command == "record":
         from .record import record, request_stop
 
@@ -179,9 +217,12 @@ def main():
 
         name(args.transcript, args.pairs)
     elif args.command == "voices":
-        from .speakers import list_voices
+        from .speakers import add_voice, list_voices
 
-        list_voices(args.forget)
+        if args.add:
+            add_voice(*args.add)
+        else:
+            list_voices(args.forget)
     elif args.command == "mcp":  # stdout занят протоколом, сообщение о новой версии - в stderr
         from .mcp import serve
 

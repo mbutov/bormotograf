@@ -44,24 +44,35 @@ KEEP_DAYS = 30
 LINE = re.compile(r"^\[(?P<t>[\d:]+)\] (?:(?P<who>[^:\[\]]{1,60}?): )?(?P<text>.*)$")
 
 
-def embeddings(phrases, samples):
-    """Нормированный отпечаток каждой фразы; короткие - по окну MIN_EMBED_S вокруг середины."""
+def extractor():
+    """Модель отпечатков голоса (CAM++)."""
     import sherpa_onnx
 
-    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(
+    return sherpa_onnx.SpeakerEmbeddingExtractor(
         sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(models.embedding()), num_threads=stt.threads())
     )
-    vectors = np.zeros((len(phrases), extractor.dim), dtype=np.float32)
+
+
+def embed(model, samples):
+    """Нормированный отпечаток голоса одного куска звука; слишком короткий - нули."""
+    stream = model.create_stream()
+    stream.accept_waveform(stt.RATE, np.asarray(samples, dtype=np.float32))
+    stream.input_finished()
+    if not model.is_ready(stream):
+        return np.zeros(model.dim, dtype=np.float32)
+    v = np.array(model.compute(stream), dtype=np.float32)
+    return v / (np.linalg.norm(v) or 1)
+
+
+def embeddings(phrases, samples):
+    """Нормированный отпечаток каждой фразы; короткие - по окну MIN_EMBED_S вокруг середины."""
+    model = extractor()
+    vectors = np.zeros((len(phrases), model.dim), dtype=np.float32)
     for i, (start, end, *_rest) in enumerate(phrases):
         if end - start < MIN_EMBED_S:
             middle = (start + end) / 2
             start, end = max(0.0, middle - MIN_EMBED_S / 2), middle + MIN_EMBED_S / 2
-        stream = extractor.create_stream()
-        stream.accept_waveform(stt.RATE, samples[int(start * stt.RATE):int(end * stt.RATE)])
-        stream.input_finished()
-        if extractor.is_ready(stream):
-            v = np.array(extractor.compute(stream))
-            vectors[i] = v / (np.linalg.norm(v) or 1)
+        vectors[i] = embed(model, samples[int(start * stt.RATE):int(end * stt.RATE)])
     return vectors
 
 
@@ -233,6 +244,36 @@ def name(path, pairs):
         save_reference(reference)
         voices_file.write_text(json.dumps(voices, ensure_ascii=False), encoding="utf-8")
     print(f"имена подставлены: {len(mapping)}, голосов запомнено: {remembered}")
+
+
+ADD_MIN_S = 10  # для отпечатка нужно хотя бы столько речи
+
+
+def add_voice(person, path):
+    """Запомнить голос человека по записи, где говорит только он.
+
+    В записи `bormo record` берётся дорожка микрофона: это вы.
+    """
+    from . import transcribe
+
+    titles = transcribe.track_titles(path)
+    samples = (transcribe._decode(path, titles.index(transcribe.MIC_TRACK)) if transcribe.MIC_TRACK in titles
+               else transcribe.load(path))
+    pieces = []
+    seg = stt.Segmenter(lambda started, chunk: pieces.append(chunk))
+    for i in range(0, len(samples) - stt.FRAME + 1, stt.FRAME):
+        seg.push(samples[i:i + stt.FRAME])
+    seg.flush()
+    pieces = [p for p in pieces if len(p) >= MIN_EMBED_S * stt.RATE]
+    seconds = sum(len(p) for p in pieces) / stt.RATE
+    if seconds < ADD_MIN_S:
+        raise SystemExit(f"в записи {seconds:.0f} с речи, нужно не меньше {ADD_MIN_S} с")
+    model = extractor()
+    v = sum(embed(model, p) * len(p) for p in pieces)
+    reference = load_reference()
+    reference.setdefault(person, []).append((v / (np.linalg.norm(v) or 1)).round(5).tolist())
+    save_reference(reference)
+    print(f"голос '{person}' запомнен: {seconds:.0f} с речи, записей у него {len(reference[person])}")
 
 
 def list_voices(forget=None):

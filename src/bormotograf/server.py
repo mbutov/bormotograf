@@ -202,6 +202,11 @@ def request(**message):
     return _request(message) is not None
 
 
+def answer(**message):
+    """Весь ответ фонового процесса или None - делать самому."""
+    return _request(message)
+
+
 def ask(**message):
     """Результат запроса в фоновом процессе или None - делать самому."""
     answer = _request(message)
@@ -377,7 +382,10 @@ class Server:
     def __init__(self, synthesize, play, write, idle_min=IDLE_MIN, recognize=None, warm=None, hub=None):
         """recognize(message) -> значение ответа на "recognize" и "transcribe", LocalOnly - пусть клиент сам;
         warm(kind, message) - загрузить модели заранее ("tts" при запуске, "asr" по запросу warm);
-        hub - подписки на звук (hub.Hub) для "listen"."""
+        hub - подписки на звук (hub.Hub) для "listen".
+
+        play(samples, rate, speaker, host, text, stop) -> True, если замолчал по stop: пользователь
+        перебил агента (interrupt). Тогда не играются и ответы, пришедшие до перебивания."""
         self.synthesize, self.play, self.write = synthesize, play, write
         self.hub = hub
         self.recognize, self.warm = recognize, warm
@@ -386,6 +394,8 @@ class Server:
         self.key = secrets.token_hex(16)
         self.jobs = queue.Queue()
         self.ready = queue.Queue(maxsize=2)  # синтезированные, ждут воспроизведения
+        self.stop_playing = threading.Event()  # пользователь перебил агента
+        self.cut = 0.0  # ответы, пришедшие раньше перебивания, не играть
         self.busy = 0
         self.last = time.time()
         self.lock = threading.Lock()
@@ -431,15 +441,22 @@ class Server:
             if _closed(conn):  # say прервали до начала воспроизведения - не играть
                 self._answer(conn, None)
                 continue
+            if msg.get("_t", 0) < self.cut:  # пользователь перебил агента: остаток ответа не нужен
+                self._answer(conn, {"ok": True, "interrupted": True})
+                continue
             try:
+                self.stop_playing.clear()
+                args = (samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"), self.stop_playing)
                 if msg.get("mute_mic"):  # подсказка на звонке без наушников: собеседники её не услышат
                     from . import mute
 
                     with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor):
-                        self.play(samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"))
+                        interrupted = self.play(*args)
                 else:
-                    self.play(samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"))
-                self._answer(conn, {"ok": True})
+                    interrupted = self.play(*args)
+                if interrupted:
+                    self.cut = time.time()
+                self._answer(conn, {"ok": True, "interrupted": True} if interrupted else {"ok": True})
             except Exception as e:  # noqa: BLE001
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 
@@ -500,6 +517,7 @@ class Server:
             conn.close()
         elif cmd == "say":
             self._touch(+1)
+            msg["_t"] = time.time()
             self.jobs.put((conn, msg))
         elif cmd == "listen" and self.hub:
             self._touch(+1)  # пока слушают, процесс не выходит по простою
@@ -532,7 +550,8 @@ class Server:
                       msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
             try:
                 sid, names, paths = self.hub.subscribe(specs, send, msg.get("asr"), msg.get("since"),
-                                                       bool(msg.get("raw")))
+                                                       bool(msg.get("raw")), msg.get("mic_flags") or (),
+                                                       bool(msg.get("interrupt")), msg.get("voice"))
             except SystemExit as e:
                 send({"ok": False, "error": str(e)})
                 return
@@ -688,13 +707,24 @@ def serve(idle_min=None):
             adopt = ()
         if adopt:
             print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
-    hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt)
+    extractor = []
 
-    def play(samples, rate, speaker=None, host=None, text=""):
+    def embed(samples):
+        """Нормированный отпечаток голоса фразы (chat --voice)."""
+        from . import speakers
+
+        if not extractor:
+            extractor.append(speakers.extractor())
+        return speakers.embed(extractor[0], samples)
+
+    hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt, embed=embed)
+
+    def play(samples, rate, speaker=None, host=None, text="", stop=None):
         hub.played(samples, rate, host, text=text)  # образец голоса агента: вычесть из микрофона
-        talk.play_marked(samples, rate, speaker, host)
+        return talk.play_marked(samples, rate, speaker, host, stop)
 
     server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
+    hub.on_interrupt = lambda host: server.stop_playing.set()
 
     def ready(srv):
         path = _info_path()
