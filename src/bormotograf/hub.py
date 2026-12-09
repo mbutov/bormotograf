@@ -321,6 +321,7 @@ def debug(*args):
 
 
 RECENT = 300  # столько последних фраз источника помнить: переподключившемуся клиенту
+RECENT_AUDIO_S = 120  # и столько секунд - звук фраз без отпечатка голоса: вернувшемуся клиенту с voice
 SILENT_MIC_S = 3.0  # микрофон с начала отдаёт столько ровных нулей - сказать клиентам
 ADOPT_GRACE_S = 60  # подхваченный захват без подписчиков столько ждёт переподключения
 
@@ -552,6 +553,7 @@ class Hub:
         self.start_capture = start_capture or default_capture()
         self.echo_canceller = default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
+        self.embed_lock = threading.Lock()  # отпечатки считают поток фраз и подписка
         self.sources = {}  # ключ -> Source
         self.subscribers = {}  # ключ -> {id подписки: (send, asr)}
         self.orphans = {}  # ключ -> до какого времени ждать подписчиков
@@ -622,8 +624,8 @@ class Hub:
                     self.subscribers.setdefault(key, {})[sid] = (None if raw else send, asr)
                     if raw:
                         self.raw[sid] = send
-                    missed = [e for e, emb in source.recent
-                              if since is not None and e["t"] > since and voice_ok(voice_print, emb)]
+                    # [событие, отпечаток, звук]: отпечаток недостающим посчитаем ниже, вне блокировки
+                    missed = [entry for entry in source.recent if since is not None and entry[0]["t"] > since]
                     note = None if raw else source.note
                 if fresh:
                     opening = source
@@ -634,8 +636,13 @@ class Hub:
                 paths[key[0]] = str(source.path)
                 if since is not None and not raw:  # своей модели (asr) - текст модели по умолчанию: лучше, чем потерять
                     debug(f"{key[0]}: подписка since={since:.2f}, пропущено {len(missed)}")
-                    for event in missed:
-                        send(event)
+                    for entry in missed:
+                        if voice_print is not None and entry[1] is None and entry[2] is not None and self.embed:
+                            # фраза распознана, пока клиента с voice не было (перезапуск рабочего процесса)
+                            with self.embed_lock:
+                                entry[1] = self.embed(entry[2])
+                        if voice_ok(voice_print, entry[1]):
+                            send(entry[0])
                 if note:
                     send({"note": note})
         except BaseException as e:
@@ -787,7 +794,10 @@ class Hub:
         """Отпечаток голоса фразы, если его ждёт подписчик с voice."""
         with self.lock:
             wanted = any(sid in self.voices for sid in self.subscribers.get(source.key, {}))
-        return self.embed(samples) if wanted and self.embed else None
+        if not (wanted and self.embed):
+            return None
+        with self.embed_lock:
+            return self.embed(samples)
 
     def _echo_of_out(self, source, started, samples, aec):
         """Фраза микрофона - эхо собеседника из динамиков."""
@@ -830,7 +840,14 @@ class Hub:
                 with self.lock:
                     targets = [(sid, t) for sid, t in self.subscribers.get(source.key, {}).items() if t[0]]
                     if texts[None]:
-                        source.recent.append(({"t": started, "who": source.kind, "text": texts[None]}, emb))
+                        # без отпечатка - со звуком: клиенту с voice, который вернётся позже, отпечаток
+                        # посчитается при досылке; звук старше RECENT_AUDIO_S не хранится
+                        keep = samples if emb is None and self.embed and source.kind == "mic" else None
+                        source.recent.append([{"t": started, "who": source.kind, "text": texts[None]}, emb, keep])
+                        for entry in source.recent:
+                            if entry[0]["t"] >= started - RECENT_AUDIO_S:
+                                break
+                            entry[2] = None
                 with self.lock:
                     voices = {sid: self.voices.get(sid) for sid, _ in targets}
                 for sid, (send, asr) in targets:

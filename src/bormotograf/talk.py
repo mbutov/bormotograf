@@ -5,6 +5,7 @@
 (при гарнитуре этого нет). Ответы играют строго по очереди вызова.
 """
 
+import os
 import sys
 import threading
 import time
@@ -87,9 +88,27 @@ def play_marked(samples, rate, speaker=None, host=None, stop=None):
         trim(_state() / "log", limit=64 << 10, keep=4 << 10)  # эху нужны последние 20 строк
 
 
+QUEUE_STALE_S = 3600  # отметка очереди без номера процесса (прежние версии) живёт не дольше
+
+
+def _waiting(ticket):
+    """Отметка очереди say принадлежит живому процессу.
+
+    Процесс, убитый посреди say, отметку не убирает: без этой проверки все следующие say
+    без фонового процесса ждали бы своей очереди вечно.
+    """
+    pid = ticket.name.split(".")[2:]
+    try:
+        if pid:
+            return models.pid_alive(int(pid[0]))
+        return time.time() - ticket.stat().st_mtime < QUEUE_STALE_S
+    except (OSError, ValueError):
+        return False  # отметку как раз убрали
+
+
 def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None, mute_mic=False, mic=None):
     """Озвучить в этом процессе (без фонового `bormo serve`)."""
-    ticket = _state() / f"queue.{time.time_ns()}"
+    ticket = _state() / f"queue.{time.time_ns()}.{os.getpid()}"
     ticket.touch()
     try:
         synth = tts.engine(engine, voice, speed)
@@ -97,7 +116,7 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
         if out:
             write_audio(out, samples, synth.rate)
             return
-        while any(t.name < ticket.name for t in _state().glob("queue.*")):
+        while any(t.name < ticket.name and _waiting(t) for t in _state().glob("queue.*")):
             time.sleep(0.1)
         if mute_mic:
             from . import mute

@@ -293,6 +293,31 @@ def watch_stdin():
     threading.Thread(target=run, daemon=True).start()
 
 
+JOURNAL_FRESH_S = 60  # живой захват пишет в журнал каждые 30 мс
+
+
+def journal_alive(path):
+    """Журнал пишет живой процесс захвата - возможно, другого экземпляра bormo (свой BORMO_MODELS,
+    serve --foreground): такой журнал не трогать. Остальные - остатки прошлых запусков.
+
+    Живой - если в каталог недавно писали и процесс захвата (pid из info.json) существует;
+    без info.json (устройство ещё открывается) - по одной свежести.
+    """
+    from . import models
+
+    try:
+        newest = max([path.stat().st_mtime, *(f.stat().st_mtime for f in path.iterdir())])
+    except OSError:
+        return False
+    if time.time() - newest > JOURNAL_FRESH_S:
+        return False
+    try:
+        pid = json.loads((path / "info.json").read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError):
+        return True
+    return bool(pid) and models.pid_alive(pid)
+
+
 def main():
     if sys.platform == "win32":  # журнал server.log - в UTF-8, а не \u-последовательностями
         sys.stdout.reconfigure(encoding="utf-8")
@@ -301,7 +326,7 @@ def main():
 
     if mute.restore_all():  # прошлый запуск упал целиком, не вернув микрофон
         print("# сторож: включила микрофон, оставшийся выключенным после сбоя", file=sys.stderr, flush=True)
-    stale = list(models.journals().iterdir())  # захваты держит только сторож: прежних уже нет
+    stale = [path for path in models.journals().iterdir() if not journal_alive(path)]
     for path in stale:
         models.remove_tree(path, wait_s=1)
     if stale:

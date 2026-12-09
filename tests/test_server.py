@@ -202,6 +202,27 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class ConnectTest(unittest.TestCase):
+    def test_gives_up_with_supervisor_and_does_not_wait_twice(self):
+        """Сторож сдался (рабочий процесс падает снова и снова): команда не ждёт весь срок запуска
+        и второй раз в том же запуске не ждёт вовсе."""
+        import tempfile
+        from unittest import mock
+
+        from bormotograf import server
+
+        alive = iter([False, True, True, False])  # до запуска нет, поднялся, сдался
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}), \
+                mock.patch.object(server, "_spawn") as spawn, mock.patch.object(server, "_gave_up", False), \
+                mock.patch.object(server, "_supervisor_alive", side_effect=lambda: next(alive, False)):
+            started = time.time()
+            self.assertIsNone(server._connect())
+            self.assertLess(time.time() - started, 10)  # а не START_TIMEOUT_S
+            self.assertEqual(spawn.call_count, 1)
+            with mock.patch.object(server, "_read_info", side_effect=AssertionError("второй раз не ждём")):
+                self.assertIsNone(server._connect())
+
+
 class FollowTest(unittest.TestCase):
     """follow(): переподключение без потерь и повторов, когда источников два."""
 

@@ -343,11 +343,50 @@ def journals():
         path = Path(base) / "bormotograf" / "journal"
     else:
         user = os.environ.get("USER") or os.environ.get("USERNAME") or "user"
-        path = Path(tempfile.gettempdir()) / f"bormotograf-{user}" / "journal"
+        parent = Path(tempfile.gettempdir()) / f"bormotograf-{user}"
+        if sys.platform != "win32" and not _own_dir(parent):
+            parent = home() / "runtime"  # имя в /tmp предсказуемо: каталог занял кто-то другой
+        path = parent / "journal"
     path.mkdir(parents=True, exist_ok=True)
     if sys.platform != "win32":
         os.chmod(path.parent, 0o700)
     return path
+
+
+def _own_dir(path):
+    """Каталог наш: создан сейчас или уже есть, настоящий (не ссылка) и принадлежит этому пользователю."""
+    import stat
+
+    try:
+        os.mkdir(path, 0o700)
+        return True
+    except FileExistsError:
+        info = os.lstat(path)
+        return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def pid_alive(pid):
+    """Процесс с таким номером существует (сам номер мог достаться другому процессу)."""
+    if sys.platform == "win32":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        kernel.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel.CloseHandle(handle)
+        return code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except OSError:  # чужой процесс - но он есть
+        return True
+    return True
 
 
 def remove_tree(path, wait_s=5):

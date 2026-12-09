@@ -153,8 +153,14 @@ def _supervisor_alive():
     return bool((_supervisor_call("ping") or {}).get("ok"))
 
 
+_gave_up = False  # фоновый процесс не поднялся: в этой команде больше не ждать
+
+
 def _connect(idle_min=None):
     """Данные живого процесса текущей версии; при необходимости запустить его."""
+    global _gave_up
+    if _gave_up:
+        return None
     info = _read_info()
     if _alive(info):
         if info.get("version") == _version():
@@ -164,7 +170,7 @@ def _connect(idle_min=None):
         except (OSError, ValueError):
             pass
     lock = models.home() / "server.lock"
-    owner, spawned = False, False
+    owner, spawned, seen = False, False, False
     deadline = time.time() + START_TIMEOUT_S
     try:
         while time.time() < deadline:
@@ -188,7 +194,13 @@ def _connect(idle_min=None):
                 if owner:
                     _spawn(idle_min)
                     spawned = True
+            elif spawned:
+                alive = _supervisor_alive()
+                seen = seen or alive
+                if seen and not alive:  # сторож сдался (рабочий процесс падает снова и снова): ждать нечего
+                    break
             time.sleep(0.2)
+        _gave_up = True
         return None
     finally:
         if owner:

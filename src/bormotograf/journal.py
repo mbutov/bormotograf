@@ -284,10 +284,13 @@ class Reader:
         if not self._rate() or n == 0:
             return out
         warm = len(self.down.h)  # фильтру нужно чуть-чуть звука до начала
-        lead = -(min(first, 0) // self.factor)  # окно начинается раньше журнала - там тишина
+        # окно начинается раньше журнала или в уже удалённом сегменте - там тишина, а не звук,
+        # к которому перескочило бы чтение
+        origin = (self._oldest_segment() or 0) * self.segment
+        lead = -(min(first - origin, 0) // self.factor)
         if lead >= n:
             return out
-        begin = max(first - warm, 0)
+        begin = max(first - warm, origin)
         reader = Reader(self.path, begin, self.rate)
         data = reader.read(n + warm // self.factor + 1)
         skip = (first + lead * self.factor - begin) // self.factor  # data[skip] - сэмпл out[lead]

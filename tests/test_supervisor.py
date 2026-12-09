@@ -131,6 +131,32 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual(len(sup.restarts), supervisor.MAX_RESTARTS + 1)
 
 
+class StaleJournalTest(unittest.TestCase):
+    def test_only_dead_journals_are_stale(self):
+        """Сторож при запуске удаляет остатки прошлых запусков, но не журнал живого захвата другого экземпляра."""
+        import subprocess
+
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        with tempfile.TemporaryDirectory() as tmp:
+            def make(name, pid=None, age=0):
+                path = Path(tmp) / name
+                path.mkdir()
+                if pid is not None:
+                    (path / "info.json").write_text(json.dumps({"pid": pid}))
+                (path / "000000.pcm").write_bytes(b"\0" * 10)
+                if age:
+                    for item in [*path.iterdir(), path]:
+                        os.utime(item, (time.time() - age, time.time() - age))
+                return path
+
+            self.assertTrue(supervisor.journal_alive(make("живой", os.getpid())))
+            self.assertTrue(supervisor.journal_alive(make("открывается")))  # info.json ещё нет
+            self.assertFalse(supervisor.journal_alive(make("процесса-нет", gone.pid)))
+            self.assertFalse(supervisor.journal_alive(make("давно-не-пишут", os.getpid(), age=600)))
+            self.assertFalse(supervisor.journal_alive(make("старый-без-описания", age=600)))
+
+
 class FakeAdopted:
     """Захват у сторожа, подхваченный после перезапуска."""
 

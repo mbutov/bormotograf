@@ -28,6 +28,23 @@ class PlayMarkTest(unittest.TestCase):
             self.assertTrue(talk._is_echo(now - 9, now - 6))
             self.assertFalse(talk._is_echo(now - 3, now - 1))
 
+    def test_queue_ticket_of_dead_process_ignored(self):
+        """Отметка очереди say от убитого процесса не держит следующие say вечно."""
+        import subprocess
+        import sys
+
+        gone = subprocess.Popen([sys.executable, "-c", "pass"])
+        gone.wait()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
+            state = talk._state()
+            dead, mine, legacy, old = (state / f"queue.1.{gone.pid}", state / f"queue.2.{os.getpid()}",
+                                       state / "queue.3", state / "queue.4")
+            for ticket in (dead, mine, legacy, old):
+                ticket.touch()
+            os.utime(old, (time.time() - 2 * talk.QUEUE_STALE_S,) * 2)
+            self.assertEqual([talk._waiting(t) for t in (dead, mine, legacy, old)], [False, True, True, False])
+            self.assertFalse(talk._waiting(state / "queue.6"))  # нет файла
+
 
 if __name__ == "__main__":
     unittest.main()

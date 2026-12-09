@@ -234,6 +234,27 @@ class JournalTest(unittest.TestCase):
             w.close()
 
 
+class OldWindowTest(unittest.TestCase):
+    def test_window_in_deleted_segment_is_silence(self):
+        """Окно в уже удалённом сегменте журнала - тишина, а не звук более позднего времени."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(journal, "SEGMENT_S", 1), \
+                mock.patch.object(journal, "KEEP_SEGMENTS", 2):
+            w = journal.Writer(Path(tmp) / "mic", "тест")
+            for second in range(5):  # в каждой секунде свой уровень: 0.1, 0.2, ...
+                for _ in range(stt.RATE // stt.FRAME + 1):
+                    w.write(np.full(stt.FRAME, (second + 1) / 10, dtype=np.float32))
+            r = journal.Reader(Path(tmp) / "mic")
+            oldest = r._oldest_segment()
+            self.assertGreater(oldest, 0)  # начало журнала удалено
+            self.assertFalse(r.samples(0, stt.RATE // 2).any())
+            kept = r.samples(oldest * stt.RATE + 1000, 2000)
+            self.assertGreater(float(kept.min()), 0.05)  # сохранённый сегмент читается как раньше
+            edge = r.samples(oldest * stt.RATE - 1000, 2000)  # окно через границу: тишина, затем звук
+            self.assertFalse(edge[:900].any())
+            self.assertGreater(float(edge[-500:].min()), 0.05)
+            w.close()
+
+
 class HubTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -371,6 +392,20 @@ class HubTest(unittest.TestCase):
             self.hub.subscribe([("mic", None, None)], everything.append)
             time.sleep(6)
         self.assertEqual(len(everything), 2, everything)
+        self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
+
+    def test_missed_phrases_for_voice_subscriber(self):
+        """Клиент с voice вернулся после перезапуска: фразам, распознанным без него, отпечаток
+        считается при досылке - раньше они отбрасывались все."""
+        me, other = np.eye(4, dtype=np.float32)[:2]
+        self.hub.embed = lambda samples: me if len(samples) < 1.6 * stt.RATE else other
+        FakeCapture.signals = {"mic": bursts([0.5], 5.0) + bursts([2.5], 5.0, length_s=1.5, seed=7)}
+        self.hub.subscribe([("mic", None, None)], self.send)  # без voice: отпечатки не считаются
+        everything = self.wait_count(2, 15)
+        self.assertEqual(len(everything), 2, everything)
+        mine = []
+        with mock.patch("bormotograf.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
+            self.hub.subscribe([("mic", None, None)], mine.append, since=0, voice="Я Сам")
         self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
