@@ -615,7 +615,12 @@ class Server:
             if value:
                 args += [key, value]
         self.live = Stream(self.spawn(args), "live")
-        devices = self.live.wait_err(call, "# ", 2, LIVE_START_S)  # live печатает их, загрузив модель
+        try:
+            devices = self.live.wait_err(call, "# ", 2, LIVE_START_S)  # live печатает их, загрузив модель
+        except Cancelled:  # клиент отменил вызов: не оставлять расшифровку работать без его ведома
+            self.live.stop()
+            self.live = None
+            raise
         if not self.live.alive():
             self.live.stop()
             raise ToolError(self.live.failure())

@@ -151,15 +151,33 @@ def _record_files():
             if (folder.name, file.name) != ("voices", "reference.json") and file != _reference_path()]
 
 
+def record_key(transcript):
+    """Имя файла отпечатков для расшифровки: её имя и хеш полного пути.
+
+    По одному имени записи с одинаковым названием в разных каталогах делили бы один файл,
+    и bormo name запоминал бы под именем человека голос из другой записи.
+    """
+    import hashlib
+
+    path = Path(transcript).resolve()
+    return f"{path.stem}-{hashlib.sha1(str(path).encode('utf-8')).hexdigest()[:8]}"
+
+
 def _record_path(key, create=False):
-    """Файл отпечатков записи key. В своём каталоге: запись с именем "reference" не затирает справочник."""
+    """Файл отпечатков записи key (record_key). В своём каталоге: запись с именем "reference"
+    не затирает справочник."""
     folder = models.voices() / "records"
     if create:
         folder.mkdir(exist_ok=True)
     path = folder / f"{key}.json"
-    legacy = models.voices() / f"{key}.json"
-    if not create and not path.exists() and legacy.exists() and legacy != _reference_path():
-        return legacy  # расшифровка сделана прежней версией
+    if create or path.exists():
+        return path
+    # расшифровку переместили или она сделана прежней версией (файл по одному имени)
+    stem = key.rsplit("-", 1)[0]
+    moved = sorted(folder.glob(f"{stem}-????????.json")) if folder.is_dir() else []
+    for old in (*(moved if len(moved) == 1 else ()), folder / f"{stem}.json", models.voices() / f"{stem}.json"):
+        if old.exists() and old != _reference_path():
+            return old
     return path
 
 
@@ -194,7 +212,7 @@ def match_reference(prints, reference):
 def label(phrases, samples, key, speakers=0):
     """Подписать фразы [(начало, конец, текст)] говорящими.
 
-    key - имя записи: под ним сохраняются её отпечатки для `bormo name`.
+    key - имя файла отпечатков записи (record_key расшифровки): по нему их находит `bormo name`.
     speakers - число говорящих, если известно. Возвращает [(начало, кто, текст)].
     """
     labels, prints = cluster(phrases, embeddings(phrases, samples), speakers)
@@ -260,7 +278,7 @@ def name(path, pairs):
         return f"{m.group(1) or ''}{mapping[who]}: "
 
     text = re.sub(r"^(\[[\d:]+\] )?([^:\[\]]{1,60}?): ", rename, path.read_text(encoding="utf-8"), flags=re.M)
-    voices_file = _record_path(path.stem)
+    voices_file = _record_path(record_key(path))
     voices = json.loads(voices_file.read_text(encoding="utf-8")) if voices_file.exists() else {}
     missing = [old for old in mapping if not replaced[old] and old not in voices]
     if missing:

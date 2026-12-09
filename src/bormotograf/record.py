@@ -218,7 +218,12 @@ def setup(previous):
         else:
             settings["video"], settings["screens"] = video, []
         if settings["video"] != "none":
-            settings["fps"] = int(ask("\nКадров в секунду (для показа экрана хватает 15)", settings["fps"]))
+            while True:
+                answer = ask("\nКадров в секунду (для показа экрана хватает 15)", settings["fps"])
+                if answer.isdigit() and 1 <= int(answer) <= 120:
+                    settings["fps"] = int(answer)
+                    break
+                print("  нужно число от 1 до 120")
 
     settings["dir"] = os.path.expanduser(ask("\nКаталог для записей", settings.get("dir") or videos_dir()))
     if not (settings["mic"] or settings["speaker"] or settings["video"] != "none"):

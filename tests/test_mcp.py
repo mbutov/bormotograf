@@ -25,6 +25,8 @@ elif cmd == "chat":
     print("[10:00:01] как дела", flush=True)
     time.sleep(60)
 elif cmd == "live":
+    if "медленно" in args:
+        time.sleep(60)
     if "--mic" in args:
         print("микрофон не найден", file=sys.stderr)
         sys.exit(1)
@@ -204,6 +206,19 @@ class McpTest(unittest.TestCase):
         self.assertIn("расшифровка остановлена", text)
         self.assertTrue(text.endswith(".txt"))
         self.assertTrue(os.path.dirname(text.split("файл ")[1]).startswith(self.dir.name))
+
+    def test_cancelled_live_start_stops_live(self):
+        """Клиент отменил live_start, пока расшифровка запускается: bormo live не остаётся работать."""
+        id_ = self.send("tools/call", {"name": "live_start", "arguments": {"me": "медленно"}})
+        deadline = time.monotonic() + 5
+        while self.server.live is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        proc = self.server.live.proc
+        self.send("notifications/cancelled", {"requestId": id_}, id_=False)
+        self.assertIsNone(self.answer(id_, timeout=1))
+        proc.wait(10)
+        self.assertIsNone(self.server.live)
+        self.assertFalse(self.tool("listen", timeout=0.3)[1])  # разговор с агентом снова доступен
 
     def test_no_listen_during_call(self):
         self.assertFalse(self.tool("listen", timeout=1, pause=0.5)[1])

@@ -44,7 +44,8 @@ class SpeakersTest(unittest.TestCase):
 
     def test_name_then_fix_and_swap(self):
         transcript = Path(self.tmp.name) / "созвон.txt"
-        lines = [f"[00:00:0{i}] {who}: {text}" for i, (_, who, text) in enumerate(self.label("созвон"))]
+        key = speakers.record_key(transcript)
+        lines = [f"[00:00:0{i}] {who}: {text}" for i, (_, who, text) in enumerate(self.label(key))]
         transcript.write_text("\n".join(lines) + "\n", encoding="utf-8")
         report = self.name(transcript, "Говорящий 1=Иванов", "Говорящий 2=Петров")
         self.assertIn("реплик: 3", report)
@@ -59,8 +60,25 @@ class SpeakersTest(unittest.TestCase):
         # исправление имени: у прежнего человека голос не остаётся
         self.name(transcript, "Петров=Сидоров")
         self.assertEqual(set(speakers.load_reference()), {"Иванов", "Сидоров"})
-        records = json.loads((models.voices() / "records" / "созвон.json").read_text(encoding="utf-8"))
+        records = json.loads((models.voices() / "records" / f"{key}.json").read_text(encoding="utf-8"))
         self.assertEqual(set(records), {"Иванов", "Сидоров"})
+
+    def test_same_name_in_two_folders_and_older_files(self):
+        """Расшифровки с одним именем в разных каталогах не делят файл отпечатков; файл прежней версии
+        (по одному имени) и файл перемещённой расшифровки находятся."""
+        first, second = Path(self.tmp.name) / "а" / "созвон.txt", Path(self.tmp.name) / "б" / "созвон.txt"
+        self.assertNotEqual(speakers.record_key(first), speakers.record_key(second))
+        self.assertEqual(speakers.record_key(first), speakers.record_key(str(first)))
+        self.label(speakers.record_key(first))
+        self.assertTrue(speakers._record_path(speakers.record_key(first)).exists())
+        self.assertEqual(speakers._record_path(speakers.record_key(second)).name,  # единственный с таким именем:
+                         speakers._record_path(speakers.record_key(first)).name)   # расшифровку переместили
+        self.label(speakers.record_key(second))
+        self.assertNotEqual(speakers._record_path(speakers.record_key(first)),
+                            speakers._record_path(speakers.record_key(second)))
+        legacy = models.voices() / "встреча.json"  # до 0.6.1 - рядом со справочником, по имени
+        legacy.write_text("{}", encoding="utf-8")
+        self.assertEqual(speakers._record_path(speakers.record_key(Path(self.tmp.name) / "встреча.txt")), legacy)
 
     def test_name_unknown_speaker_is_error(self):
         transcript = Path(self.tmp.name) / "встреча.txt"

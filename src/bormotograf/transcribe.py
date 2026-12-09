@@ -232,7 +232,11 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
     for path in paths:
         path = Path(path)
         target = Path(out) if out else (Path(f"{path.stem}.txt") if speakers else None)
-        key = (target or path).stem
+        key = None
+        if speakers:
+            from .speakers import record_key
+
+            key = record_key(target)
         # короткие файлы - в фоновом процессе: модель там уже загружена
         labeled = None if speakers else server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them,
                                                      asr=os.environ.get("BORMO_ASR"))
