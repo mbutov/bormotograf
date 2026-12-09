@@ -61,7 +61,7 @@ jobs:
       - run: ./mcp-publisher login github-oidc
       - name: Публикация в реестр MCP (PyPI отдаёт новую версию не сразу)
         run: |
-          for i in 1 2 3 4 5 6; do
+          for _ in 1 2 3 4 5 6; do
             ./mcp-publisher publish && exit 0
             sleep 30
           done
