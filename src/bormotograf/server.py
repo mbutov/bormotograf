@@ -721,7 +721,8 @@ def serve(idle_min=None):
 
     def play(samples, rate, speaker=None, host=None, text="", stop=None):
         hub.played(samples, rate, host, text=text)  # образец голоса агента: вычесть из микрофона
-        return talk.play_marked(samples, rate, speaker, host, stop)
+        # кусками, с проверкой stop, - только если кто-то слушает с interrupt; иначе как всегда, целиком
+        return talk.play_marked(samples, rate, speaker, host, stop if hub.interrupts_on(host) else None)
 
     server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
     hub.on_interrupt = lambda host: server.stop_playing.set()

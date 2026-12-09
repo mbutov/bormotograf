@@ -659,6 +659,11 @@ class Hub:
         with self.lock:
             return key in self.interrupters.values()
 
+    def interrupts_on(self, host):
+        """Кто-то слушает микрофон машины host с interrupt: ответ агента там нужно уметь оборвать."""
+        with self.lock:
+            return any(key[2] == host for key in self.interrupters.values())
+
     def interrupt(self, host, t):
         """Пользователь перебил агента на машине host в момент t."""
         self.said.cut(host, t)
