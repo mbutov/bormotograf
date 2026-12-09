@@ -274,7 +274,7 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(self.wait_events(3), [])
 
-    def agent_echo(self, user_at=None):
+    def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15):
         """Агент играет 2.4 с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
 
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его.
@@ -283,8 +283,8 @@ class HubTest(unittest.TestCase):
         start, delay = int(0.5 * stt.RATE), int(0.04 * stt.RATE)
         mic = bursts([], 5.0, seed=5)
         if user_at is not None:
-            mic += voiced([user_at], 5.0, 210, level=0.15, seed=5)
-        mic[start + delay:start + delay + len(agent)] += agent * 0.15
+            mic += voiced([user_at], 5.0, 210, level=user_level, seed=5)
+        mic[start + delay:start + delay + len(agent)] += agent * coupling
         FakeCapture.signals = {"mic": mic.astype(np.float32)}
         self.playback = True  # отметки воспроизведения: агент говорит
         self.hub.subscribe([("mic", None, None)], self.send)
@@ -300,6 +300,16 @@ class HubTest(unittest.TestCase):
         events = self.agent_echo(user_at=2.0)
         self.assertEqual([e["who"] for e in events], ["mic"])  # раньше пропадала вместе с голосом агента
         self.assertAlmostEqual(events[0]["t"] - FakeCapture.opened[0].t0, 2.0, delta=0.4)
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_user_on_quiet_mic_heard(self):
+        # тихий микрофон: пользователь на 23 дБ тише цифрового образца голоса агента
+        events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021)
+        self.assertEqual([e["who"] for e in events], ["mic"])
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_agent_voice_on_quiet_mic_subtracted(self):
+        self.assertEqual(self.agent_echo(coupling=0.0066), [])
 
     def test_said_reference(self):
         said = hub.Said()

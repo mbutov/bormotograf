@@ -61,6 +61,8 @@ START_TIMEOUT_S = 10  # устройство не открылось за это
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
 AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
 AEC_RESIDUAL_DB = -22.0
+AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
+RESIDUAL_WINDOW_S = 0.5
 RESYNC_S = 0.03  # образец разошёлся с часами микрофона больше - сдвинуть
 QUIET_DB = -50.0  # выход тише - собеседник молчит, сравнивать не с чем
 
@@ -592,10 +594,32 @@ class Hub:
         self.said.add(host, time.time() if start is None else start, to_rate(samples, rate), text)
 
     def _agent_voice(self, source, started, samples):
-        """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя."""
-        reference = self.said.audio(source.key[2], started, len(samples))
-        said_db = level_db(reference)
-        return said_db > QUIET_DB and level_db(samples) - said_db < AEC_RESIDUAL_DB
+        """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя.
+
+        Остаток - если в каждом окне RESIDUAL_WINDOW_S, где что-то слышно, фраза и намного тише
+        голоса агента (AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал
+        больше AEC_REMOVED_DB. Одного сравнения с голосом агента мало: это цифровой образец,
+        а на тихом микрофоне (массив микрофонов ноутбука) живой пользователь тоже тише его на
+        20 дБ и больше. По окнам - потому что остаток начала ответа и перебивший пользователь
+        бывают одной фразой.
+        """
+        n = len(samples)
+        tail = int(SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
+        reference = self.said.audio(source.key[2], started - SAID_TAIL_S, n + tail)
+        raw = journal.Reader(source.path, rate=stt.RATE).audio(started, started + n / stt.RATE)
+        step = int(RESIDUAL_WINDOW_S * stt.RATE)
+        verdicts = []
+        for i in range(0, n - step // 5, step):
+            after = level_db(samples[i:i + step])
+            if after <= QUIET_DB:
+                continue
+            said_db = level_db(reference[i:i + step + tail])
+            before = level_db(raw[i:i + step]) if len(raw) > i else after
+            verdicts.append(said_db > QUIET_DB and after - said_db < AEC_RESIDUAL_DB
+                            and after - before < -AEC_REMOVED_DB)
+            debug(f"mic: фраза {started:.2f} +{i / stt.RATE:.1f} с: после подавителя {after:.1f} дБ,"
+                  f" до {before:.1f} дБ, голос агента {said_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
+        return all(verdicts)
 
     def paired_out(self, mic):
         """Источник выхода той же машины, что микрофон (для подавителя эха)."""
