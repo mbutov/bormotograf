@@ -56,7 +56,7 @@ def main():
     p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
     p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
 
-    p = sub.add_parser("update", help="обновить bormo с сайта проекта")
+    p = sub.add_parser("update", help="обновить bormo с PyPI")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
     p.add_argument("--check-period", metavar="СРОК",
                    help="как часто проверять новую версию: 12h, 3d, 2w, 1m (месяц), 0 - не проверять; "
@@ -80,7 +80,7 @@ def main():
     p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает say)")
     p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
     p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
-    p.add_argument("--idle", type=float, help=f"выйти после стольких минут простоя (по умолчанию {30})")
+    p.add_argument("--idle", type=float, help="выйти после стольких минут простоя (по умолчанию 30)")
     p.add_argument("--foreground", action="store_true", help="в этом терминале, до Ctrl+C: для отладки")
 
     p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")

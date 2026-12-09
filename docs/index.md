@@ -416,13 +416,16 @@ bormo serve --stop       # остановить
   их запускает сторож по просьбе рабочего: устройство открыто,
   только пока его слушают `chat` или `live`.
 
-Захват пишет звук в журнал в памяти
-(`XDG_RUNTIME_DIR`, только для владельца, последние 5 минут),
-рабочий читает журнал и помнит, докуда дочитал.
+Захват пишет звук в журнал: последние 5 минут, только для владельца.
+В Linux журнал лежит в памяти (`XDG_RUNTIME_DIR`),
+в Windows и macOS - во временном каталоге пользователя на диске.
+Рабочий читает журнал и помнит, докуда дочитал.
 Если рабочий процесс упал, захват продолжается,
 новый рабочий дочитывает журнал с того же места,
 а `chat` и `live` переподключаются и получают пропущенные фразы.
 Журнал удаляется, как только устройство перестают слушать.
+Журнал, оставшийся после сбоя или выключения компьютера,
+удаляет следующий запуск фонового процесса.
 
 <a id="live"></a>
 
@@ -454,8 +457,7 @@ bormo serve --stop       # остановить
   В macOS выключатель есть не у каждого микрофона: без него bormo предупредит,
   и фраза прозвучит с включённым микрофоном.
 * Голос агента `bormo live` отсеивает сам: он знает, когда звучал `say`.
-  Раньше он подписывал этот голос как собеседника.
-  Агент узнаёт в расшифровке свои фразы и пропускает их.
+  До версии 0.6.0 он подписывал этот голос как собеседника.
 * Агент на звонке - суфлёр: ваши реплики обращены к собеседникам, а не к нему.
   Поэтому просьбы из расшифровки, и ваши, и собеседников, агент не выполняет.
   Голосовой разговор с агентом
@@ -946,6 +948,8 @@ bormo say --engine silero --voice xenia "текст"
 * sherpa-onnx - Apache 2.0.
 * 3D-Speaker CAM++ - Apache 2.0.
 * soundcard, PyAV - BSD.
+* livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
+* num2words - LGPL 2.1.
 * Голоса Piper и Silero TTS - см.
   [Синтез](#synthesis).
 
@@ -972,6 +976,16 @@ uv sync
   устройства, запись, воспроизведение.
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py) -
   фоновый процесс `bormo serve`: озвучка и распознавание.
+* [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/supervisor.py) -
+  сторож фонового процесса: перезапуск рабочего, процессы захвата.
+* [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/hub.py) -
+  звук в фоновом процессе: подписки `chat` и `live`, фразы, подавитель эха.
+* [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/capture.py),
+  [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/journal.py) -
+  процесс захвата звука и журнал, в который он пишет.
+* [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mute.py),
+  [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/sysmute.py) -
+  `say --mute-mic`: микрофон выключен на время фразы.
 * [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py) -
   `chat` и `say`, очередь ответов, отсев эха.
 * [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py) -

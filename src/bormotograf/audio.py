@@ -2,7 +2,8 @@
 
 Работает через soundcard: PulseAudio/PipeWire на Linux, WASAPI на Windows,
 CoreAudio на macOS. Звук звонка (то, что слышно в наушниках) пишется с
-loopback-устройства выхода; на macOS его нет - нужен BlackHole (см. README).
+loopback-устройства выхода; на macOS его нет - нужен BlackHole (см. документацию,
+раздел "Расшифровка звонка" - macOS).
 
 Устройства задаются частью имени или id: --mic/BORMO_MIC, --speaker/BORMO_SPEAKER.
 На Linux по умолчанию берётся вход, парный выходу по умолчанию (гарнитура),
@@ -84,10 +85,11 @@ def loopback(spec=None):
     else:
         raise SystemExit(
             f"у выхода '{out.name}' нет loopback-записи; на macOS поставьте BlackHole "
-            "и выведите звук звонка через него (см. README)"
+            f"и выведите звук звонка через него: {MACOS_DOC}"
         )
 
 
+MACOS_DOC = "https://mbutov.github.io/bormotograf/#live-macos"
 MAC_MAX_BLOCK = 512  # CoreAudio (soundcard в macOS): буфер устройства не больше 512 кадров
 
 
@@ -229,4 +231,4 @@ def list_devices():
         print("  нет")
     print(f"По умолчанию: выход '{speaker().name}', вход " + (f"'{microphone().name}'" if mics else "- нет"))
     if sys.platform == "darwin":
-        print("macOS: для записи звонка нужен BlackHole, см. README")
+        print(f"macOS: для расшифровки звонка нужен BlackHole: {MACOS_DOC}")
