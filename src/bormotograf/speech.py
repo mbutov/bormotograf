@@ -35,10 +35,12 @@ PATH = re.compile(r"(?<![\w/])(?:~|\.{1,2})?/?(?:[\w.-]+/)+([\w-]+\.[A-Za-z]\w{0
 # рубль; у белорусского знака в Unicode нет (по 18.0), пишут Br или BYN
 CURRENCY_SIGNS = "$€₽£¥₸₴₺₹₾₼₩₿֏\u20c0\u20c3"
 KEEP_SYMBOLS = set("№°%©" + CURRENCY_SIGNS)
+EMOJI_PARTS = "\ufe0e\ufe0f\u200d\u20e3"  # варианты начертания, склейка, рамка клавиши
 MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 CODE_BLOCK = re.compile(r"```.*?```", re.S)
 # HTML: <b>, </i>, <a href="...">, <br/> - текст Telegram и писем
-HTML_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s[^<>]*)?/?>")
+# открывающий тег - не сразу после буквы или цифры: "если a<b и c>d" - сравнение, а не тег
+HTML_TAG = re.compile(r"(?<!\w)<[A-Za-z][\w-]*(?:\s[^<>]*)?/?>|</[A-Za-z][\w-]*\s*>")
 
 
 def _strip_markup(text):
@@ -73,7 +75,8 @@ def _strip_markup(text):
     text = " ".join(blocks)
     # эмодзи и прочие пиктограммы
     text = "".join(ch for ch in text if ch in KEEP_SYMBOLS or
-                   (unicodedata.category(ch) not in ("So", "Cs", "Co") and ch != "\ufe0f"))
+                   (unicodedata.category(ch) not in ("So", "Cs", "Co") and ch not in EMOJI_PARTS
+                    and not "\U0001f3fb" <= ch <= "\U0001f3ff"))  # и оттенки кожи
     return text
 
 
@@ -220,9 +223,42 @@ def _unit_phrase(value, key, case):
         return f"{cardinal(value, case, gender)} {plural(value, one, few, many)}"
     if case == "genitive":  # frac - родительный единственного: "до двадцати одного рубля"
         return f"{cardinal(value, case, gender)} {frac if single else many}"
+    if case in ("dative", "prepositional"):  # "к пяти процентам", "при одной минуте"
+        return f"{cardinal(value, case, gender)} {_unit_form(one, case, not single)}"
     if case != "nominative":
         return f"{cardinal(value, case, gender)} {few}"
     return f"{cardinal(value, gender=gender)} {plural(value, one, few, many)}"
+
+
+def _unit_form(one, case, many):
+    """Единица в дательном или предложном падеже - из именительного единственного.
+
+    "процент" - "процентам", "минута" - "минутах", "российский рубль" - "российским рублям";
+    несклоняемые ("евро", "тенге") и хвост ("в час", "Цельсия") не меняются.
+    """
+    dative = case == "dative"
+
+    def adjective(word):  # российский, злотый
+        if many:
+            return word[:-2] + ("и" if word.endswith("ий") else "ы") + ("м" if dative else "х")
+        return word[:-2] + ("ому" if dative else "ом")
+
+    def noun(word):
+        if re.search(r"[оеиу]$", word):
+            return word
+        if re.search(r"(ый|ий)$", word):
+            return adjective(word)
+        if word.endswith("ия"):  # рупия
+            return word[:-1] + (("ям" if dative else "ях") if many else "и")
+        if word.endswith(("ь", "я")):  # рубль, юань
+            return word[:-1] + (("ям" if dative else "ях") if many else ("ю" if dative and word.endswith("ь") else "е"))
+        if word.endswith("а"):  # минута, тысяча
+            return word[:-1] + (("ам" if dative else "ах") if many else "е")
+        return word + (("ам" if dative else "ах") if many else ("у" if dative else "е"))  # процент, час
+
+    words = one.split()
+    head = 1 if len(words) > 1 and re.search(r"(ий|ый)$", words[0]) else 0
+    return " ".join([*map(adjective, words[:head]), noun(words[head]), *words[head + 1:]])
 
 
 FEMININE = re.compile(r"(минут|секунд|недел|задач|ошиб|строк|верси|страниц|копе|штук|тысяч|"
@@ -394,17 +430,53 @@ def _date(day, month, year, case):
     return words
 
 
-PHONE = re.compile(r"(?<![\w+])(\+?\d{1,3})?[\s(]*\(?\d{3}\)?[\s-]*\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)")
+# +7 (495) 123-45-67, +375 29 123-45-67, 8 916 123 45 67; городской 123-45-67 - только через дефисы
+PHONE = re.compile(r"(?<![\w+])(?:(\+?\d{1,3})[\s(-]*)?\(?\d{2,3}\)?[\s-]*\d{3}[\s-]?\d{2}[\s-]?\d{2}(?!\d)"
+                   r"|(?<![\w+-])\d{3}-\d{2}-\d{2}(?![\d-])")
+CARD = re.compile(r"(?<![\w-])(\d{4})([ -])(\d{4})\2(\d{4})\2(\d{4})(?![\d-])")  # номер карты группами по четыре
+
+
+def _digit_words(digits):
+    return " ".join(DIGIT_NAMES[int(d)] for d in digits)
 
 
 def _phone(m):
+    plus = m.group(0).lstrip().startswith("+")
     groups = re.findall(r"\d+", m.group(0))
-    words = [cardinal(int(g)) if not g.startswith("0") else " ".join(cardinal(int(d)) for d in g) for g in groups]
-    return ("плюс " if m.group(0).lstrip().startswith("+") else "") + ", ".join(words)
+    if len(groups) == 1:
+        number = groups[0]
+        # слитный номер: +79161234567, 89161234567, +375291234567 - страна, оператор, 3-2-2
+        if len(number) in (11, 12) and (plus or number[0] in "78"):
+            head, tail = number[:-7], number[-7:]
+            groups = [head[:-3 if len(head) == 4 else -2], head[-3 if len(head) == 4 else -2:],
+                      tail[:3], tail[3:5], tail[5:]]
+        else:
+            return m.group(0)  # просто число: его прочитают правила ниже
+    words = [cardinal(int(g)) if not g.startswith("0") else _digit_words(g) for g in groups]
+    return ("плюс " if plus else "") + ", ".join(words)
+
+
+COMMON_FRACTIONS = {("1", "2"): "одна вторая", ("1", "3"): "одна третья", ("2", "3"): "две третьих",
+                    ("1", "4"): "одна четвёртая", ("3", "4"): "три четвёртых"}
+# после "на 1" - не существительное в предложном падеже ("на одном файле"), а сравнение
+COMPARATIVES = set("больше меньше более менее выше ниже дальше ближе раньше позже лучше хуже чаще реже дороже "
+                   "дешевле быстрее медленнее старше младше длиннее короче".split())
+
+
+def _accusative_fraction(words, before):
+    """Дробь после "на", "в", "за", "через": "на одну целую пять сотых"."""
+    if re.search(r"\b(на|в|за|через|про)\s*$", before, re.I):
+        return re.sub(r"\bодна целая\b", "одну целую", words)
+    return words
 
 
 def _numbers(text):
+    text = CARD.sub(lambda m: ", ".join(_digit_words(m.group(i)) for i in (1, 3, 4, 5)), text)
     text = PHONE.sub(_phone, text)
+    # +5%, 2+2=4: знаки между числами - словами (плюс перед телефоном уже прочитан)
+    text = re.sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
+    text = re.sub(r"(?<=\d)\s?\+\s?(?=\d)", " плюс ", text)
+    text = re.sub(r"(?<=\d)\s?=\s?(?=\d)", " равно ", text)
     # 1:30:00 - длительность
     def duration(m):
         h, mi, sec = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -423,7 +495,10 @@ def _numbers(text):
     # с 9.00 до 18.00: время, если минуты не могут быть месяцем
     text = re.sub(r"\b(с|до|в|к|от|после|около|по)(\s+)(\d{1,2})\.(\d{2})\b(?!\.\d)",
                   lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}:{m.group(4)}"
-                  if int(m.group(3)) <= 24 and (m.group(4) == "00" or 12 < int(m.group(4)) < 60) else m.group(0),
+                  if int(m.group(3)) <= 24 and (m.group(4) == "00" or 12 < int(m.group(4)) < 60 and
+                                                int(m.group(4)) % 5 == 0)  # 9.30, 18.45; 3.13 - версия или дробь
+                  and not re.match(r"\s*(?:раз|%)", m.string[m.end():]) and not UNIT_AFTER.match(m.string[m.end():])
+                  else m.group(0),
                   text, flags=re.I)
     # 2-х, 5-ти, 7-ми - родительный (предложный), 7-мя, 5-тью - творительный
     def short_case(m):
@@ -454,8 +529,15 @@ def _numbers(text):
     # 4-10 декабря: "с четвёртого по десятое декабря"
     def day_range(m):
         a, b = int(m.group(1)), int(m.group(2))
+        case = _case_before(text, m.start())
+        if case != "nominative":  # до 3-4 декабря: "до третьего - четвёртого декабря"
+            return f"{ordinal(a, case, 'n')} - {ordinal(b, case, 'n')} {m.group(3)}"
         return f"с {ordinal(a, 'genitive', 'n')} по {ordinal(b, 'accusative', 'n')} {m.group(3)}"
 
+    # с 1 по 5 декабря: "с первого по пятое декабря"
+    text = re.sub(rf"\b(со?)\s+(\d{{1,2}})\s+по\s+(\d{{1,2}})\s+({MONTH_RE})",
+                  lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive', 'n')} по "
+                            f"{ordinal(int(m.group(3)), 'accusative', 'n')} {m.group(4)}", text, flags=re.I)
     text = re.sub(rf"\b(\d{{1,2}})\s*[-–—]\s*(\d{{1,2}})\s+({MONTH_RE})", day_range, text)
 
     # 4 декабря: "четвёртое декабря", "до четвёртого декабря"
@@ -463,6 +545,9 @@ def _numbers(text):
         return f"{ordinal(int(m.group(1)), _date_case(text, m.start()), 'n')} {m.group(2)}"
 
     text = re.sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
+    # 1 мая 2026 прошла: год после месяца - и без слова "года"
+    text = re.sub(rf"\b({MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
+                  lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} года", text)
 
     # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
     def years(m):
@@ -481,6 +566,8 @@ def _numbers(text):
     def year(m):
         value, noun = int(m.group(1)), m.group(2)
         if noun.startswith("г."):
+            if not 1000 <= value <= 2199:
+                return m.group(0)  # 500 г. сыра - граммы
             before = text[:m.start()]
             if re.search(rf"({MONTH_RE})\s*$", before) or _case_before(text, m.start()) == "genitive":
                 noun = "года"  # 5 мая 2026 г., с 2020 г., до 2022 г.
@@ -535,7 +622,7 @@ def _numbers(text):
             return re.sub(r"(ый|ий|ой)$", "ых", word)
         return ordinal(int(m.group(1)), case, gender)
 
-    text = re.sub(r"\b(\d+)\s*-\s*(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
+    text = re.sub(r"\b(\d+)-(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
 
     # 15-секундный, 3-дневный: число в родительном, слитно
     def compound(m):
@@ -590,10 +677,10 @@ def _numbers(text):
         if isinstance(value, float):
             half = value - int(value) == 0.5  # полтора, два с половиной - как "два": белорусских рубля
             noun = many if case == "genitive" and half and int(value) > 1 else few if half else frac
-            return f"{prefix}{fraction(value, gender, case)} {noun}{dot}"
+            return f"{prefix}{_accusative_fraction(fraction(value, gender, case), text[:m.start()])} {noun}{dot}"
         return f"{prefix}{_unit_phrase(value, key, case)}{dot}"
 
-    text = re.sub(rf"(?<![\w.])(-)?(\d+(?:[  ]\d{{3}})*(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
+    text = re.sub(rf"(?<![\w.])([-−])?((?:\d{{1,3}}(?:[  ]\d{{3}})+|\d+)(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
                   with_unit, text, flags=re.I)
 
     # "с" - секунды только в конце фразы: "0.25 с", но не "40 с Кириллом"
@@ -609,6 +696,13 @@ def _numbers(text):
     text = re.sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
                   lambda m: f"{m.group(1)} рублей{_sentence_end(m.string, m.end(), m.group(0))}", text)
 
+    # 04/12/2026 - дата
+    text = re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
+                  lambda m: _date(int(m.group(1)), int(m.group(2)), int(m.group(3)), _date_case(text, m.start()))
+                  if 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12 else m.group(0), text)
+    # 3/4 стакана: простые дроби перед словом
+    text = re.sub(r"(?<![\w/])([123])/([234])(?![\w/])(?=\s+[а-яё])",
+                  lambda m: COMMON_FRACTIONS.get(m.groups(), m.group(0)), text)
     # 50/50, 24/7
     text = re.sub(r"\b(\d+)/(\d+)\b", r"\1 на \2", text)
     text = re.sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
@@ -626,7 +720,10 @@ def _numbers(text):
         if "." in m.group(0) and (DOTTED_BEFORE.search(before) or DOTTED_ZERO.fullmatch(m.group(0))):
             return _dotted(raw)
         if isinstance(value, float):
-            return fraction(value, "f" if FEMININE.match(text[m.end():].lstrip()) else "m", _case_before(text, m.start()))
+            words = fraction(value, "f" if FEMININE.match(text[m.end():].lstrip()) else "m", _case_before(text, m.start()))
+            return _accusative_fraction(words, text[:m.start()])
+        if (raw.startswith("0") and len(raw) > 1) or len(raw) > 15:
+            return _digit_words(raw)  # код с ведущими нулями, номер счёта - по цифрам
         case = _case_before(text, m.start())
         nxt = text[m.end():].lstrip()
         after = _case_after(value, nxt)
@@ -634,7 +731,7 @@ def _numbers(text):
             case = after or case
         noun = (re.findall(r"[а-яё]+", nxt[:40].lower()) or [""])[0] if re.match(r"[а-яё]", nxt.lower()) else ""
         if case == "nominative" and re.search(r"\b(в|во|на|о|об|при)\s*$", text[:m.start()]) and noun.endswith("е") \
-                and value % 10 == 1 and value % 100 != 11:
+                and noun not in COMPARATIVES and value % 10 == 1 and value % 100 != 11:
             case = "prepositional"  # в 1 файле
         gender = "f" if FEMININE.match(nxt) else ("n" if re.match(r"(дн|мест|окн|сообщени|задани|событи|раз[^в])", nxt) and value % 10 == 1 else "m")
         last, tens = value % 10, value % 100
@@ -647,7 +744,7 @@ def _numbers(text):
                 gender = "f"
         return cardinal(value, case, gender)
 
-    text = re.sub(r"(?<![\w.])\d+(?:[  ]\d{3})+(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
+    text = re.sub(r"(?<![\w.])\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
     return text
 
 
@@ -914,6 +1011,8 @@ def speakable(text):
     text = _romans(text)
     # A/B: буквы через косую черту читаются подряд
     text = re.sub(r"\b([A-Za-z])/([A-Za-z])\b", r"\1 \2", text)
+    # k8s: слова с цифрой внутри - целиком по словарю, пока буквы не отделены от цифр
+    text = re.sub(r"\b[A-Za-z]+\d+[A-Za-z]+\b", lambda m: ENGLISH.get(m.group(0).lower(), m.group(0)), text)
     text = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z]{2})", " ", text)
     # Т2: одна заглавная кириллическая буква и число - буква по названию
     text = re.sub(r"\b([А-ЯЁ])(\d+)\b", lambda m: f"{RU_LETTERS[m.group(1)]} {m.group(2)}", text)
