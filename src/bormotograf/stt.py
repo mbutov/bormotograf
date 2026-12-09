@@ -65,6 +65,7 @@ take took give gave get got go going went come came see saw look show tell told 
 knew think thought want need like love please thank thanks sorry hello hi hey bye good great nice
 right sure fine one two three first last new old big little long little day time way man men
 people thing things something nothing everything fee bush deal whole wait hold mean means
+i'm it's don't that's gonna gon wanna gotta
 """.split())
 
 
