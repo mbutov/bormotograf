@@ -30,6 +30,7 @@ def _state():
 # кодек и частота по расширению: ogg/opus - голосовые Telegram и мессенджеров
 ENCODERS = {".ogg": ("libopus", 48000), ".opus": ("libopus", 48000), ".mp3": ("libmp3lame", None),
             ".m4a": ("aac", None)}
+AUDIO_SUFFIXES = (".wav", *ENCODERS)  # say -o
 
 
 def write_wav(path, samples, rate):

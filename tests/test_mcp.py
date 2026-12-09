@@ -191,6 +191,22 @@ class McpTest(unittest.TestCase):
         self.assertTrue(error)
         self.assertIn("не удалось прочитать файл", text)
 
+    def test_files_not_overwritten(self):
+        """Агент просит записать файл: только расширения звука или текста и только новый файл (#46)."""
+        audio = self.tmp / "звонок.m4a"
+        audio.write_bytes(b"")
+        existing = self.tmp / "заметки.txt"
+        existing.write_text("важное", encoding="utf-8")
+        for name, args in (("say", {"text": "да", "out": str(existing)}),
+                           ("say", {"text": "да", "out": str(self.tmp / "run.sh")}),
+                           ("transcribe", {"files": [str(audio)], "out": str(existing)}),
+                           ("transcribe", {"files": [str(audio)], "out": str(self.tmp / ".bashrc")}),
+                           ("live_start", {"out": str(existing)})):
+            text, error = self.tool(name, **args)
+            self.assertTrue(error, (name, args, text))
+        self.assertEqual(existing.read_text(encoding="utf-8"), "важное")
+        self.assertFalse(self.tool("say", text="да", out=str(self.tmp / "ответ.ogg"))[1])
+
     def test_transcript_not_overwritten(self):
         """speakers=true: расшифровка рядом с записью, прежняя (может быть, уже с именами) не затирается (#42)."""
         audio = self.tmp / "звонок.m4a"

@@ -88,7 +88,7 @@ TOOLS = [
                                       "по умолчанию - по голосу, без голоса - piper"},
             "speed": {"type": "number", "default": 1.0, "description": "только Piper, 1.0 - обычная"},
             "out": _text("записать в файл вместо динамиков: wav, ogg (Opus), mp3, m4a; "
-                         "абсолютный путь"),
+                         "абсолютный путь нового файла, существующий не перезаписывается"),
             "mute_mic": _flag("выключить микрофон пользователя, пока звучит фраза: подсказка на звонке "
                               "без наушников, чтобы её не услышали собеседники"),
         }},
@@ -136,7 +136,8 @@ TOOLS = [
             "num_speakers": {"type": "integer", "default": 0,
                              "description": "число говорящих, 0 - определить самому"},
             "timestamps": _flag("отметки времени", True),
-            "out": _text("файл расшифровки (только для одного файла)"),
+            "out": _text("новый файл расшифровки .txt или .md (только для одного файла), "
+                         "существующий не перезаписывается"),
         }},
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True,
                         "openWorldHint": False},
@@ -171,7 +172,7 @@ TOOLS = [
         "description": "Начать расшифровку звонка в фоне: микрофон пользователя и звук собеседника "
                        "(Zoom, Meet, Teams - любой) раздельно. Фразы читать live_read.",
         "inputSchema": {"type": "object", "properties": {
-            "out": _text("файл расшифровки, по умолчанию live-<дата>.txt"),
+            "out": _text("новый файл расшифровки .txt или .md, по умолчанию live-<дата>.txt"),
             "mic": _text("микрофон: часть имени или id из devices"),
             "speaker": _text("выход, на котором звучит собеседник"),
             "me": _text("подпись пользователя, по умолчанию \"я\""),
@@ -253,6 +254,21 @@ def _tail(text, lines=10):
 
 def _path(value):
     return Path(value).expanduser().resolve()
+
+
+AUDIO_SUFFIXES = (".wav", ".ogg", ".opus", ".mp3", ".m4a")
+TEXT_SUFFIXES = (".txt", ".md")
+
+
+def _new_file(value, suffixes, what):
+    """Путь для записи по просьбе агента: только нужные расширения и только новый файл.
+    Текст расшифровок и звонка может просить агента записать что-то поверх чужого файла."""
+    path = _path(value)
+    if path.suffix.lower() not in suffixes:
+        raise ToolError(f"{what}: расширение {', '.join(suffixes)}")
+    if path.exists():
+        raise ToolError(f"{path} уже есть - выбрать другое имя, файлы bormo не перезаписывает")
+    return path
 
 
 def _free_path(path):
@@ -537,10 +553,11 @@ class Server:
         if voice:
             args += ["--voice", voice]
         if out:
-            args += ["-o", str(_path(out))]
+            out = _new_file(out, AUDIO_SUFFIXES, "out")
+            args += ["-o", str(out)]
         said = call.run(*args, text=text)  # текст через stdin: начало с "-" не примут за ключ
         if out:
-            return f"записано в {_path(out)}"
+            return f"записано в {out}"
         return said.strip() or "сказано"  # перебили (listen с interrupt) - так и скажет
 
     def listen(self, call, timeout=60, pause=2.0, mic=None, interrupt=False, voice=None):
@@ -589,6 +606,8 @@ class Server:
             raise ToolError(f"нет файла: {', '.join(missing)}")
         if out and len(paths) > 1:
             raise ToolError("out - только для одного файла")
+        if out:
+            out = _new_file(out, TEXT_SUFFIXES, "out")
         options = ["--speakers"] if speakers else []
         if num_speakers:
             options += ["--num-speakers", str(num_speakers)]
@@ -599,7 +618,7 @@ class Server:
         # в файл - рядом с записью, а не в текущем каталоге сервера: по одному
         parts = []
         for path in paths:
-            target = _path(out) if out else _free_path(path.with_suffix(".txt"))  # прежнюю расшифровку не затирать
+            target = out or _free_path(path.with_suffix(".txt"))  # прежнюю расшифровку не затирать
             text = call.run("transcribe", str(path), *options, "-o", str(target)).strip()
             title = f"== {path}\n" if len(paths) > 1 else ""
             parts.append(f"{title}{text or 'речи не найдено'}\n\n# сохранено в {target}")
@@ -622,7 +641,8 @@ class Server:
         folder = Path(self.cwd or os.getcwd())
         if not os.access(folder, os.W_OK) or folder == Path(folder.anchor):
             folder = Path.home()
-        self.live_out = _path(out) if out else folder / f"live-{datetime.now():%Y-%m-%d-%H%M}.txt"
+        self.live_out = (_new_file(out, TEXT_SUFFIXES, "out") if out
+                         else _free_path(folder / f"live-{datetime.now():%Y-%m-%d-%H%M}.txt"))
         args = ["live", "-o", str(self.live_out)]
         for key, value in (("--mic", mic), ("--speaker", speaker), ("--me", me), ("--them", them)):
             if value:
