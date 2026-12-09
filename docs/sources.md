@@ -18,12 +18,17 @@ description: "Модели, библиотеки и статьи, на кото�
 
 * [GigaAM](https://github.com/salute-developers/GigaAM) (Сбер) - распознавание
   русской речи с пунктуацией: v4 - русский и английский, v3 - только русский.
+  [Карточка GigaAM-v4](https://huggingface.co/ai-sage/GigaAM-v4) с таблицей
+  ошибок по наборам данных и
+  [статья о ней](https://habr.com/ru/companies/sberbank/articles/1112846/).
 * [Silero VAD](https://github.com/snakers4/silero-vad) - детектор речи:
   режет звук на фразы и отсекает шум.
 * [Piper](https://github.com/OHF-Voice/piper1-gpl) - синтез речи,
   голоса `dmitri`, `denis`, `irina`, `ruslan`.
   Описания и лицензии голосов -
-  [piper-voices на Hugging Face](https://huggingface.co/rhasspy/piper-voices).
+  [piper-voices на Hugging Face](https://huggingface.co/rhasspy/piper-voices),
+  какие голоса годятся для коммерческого использования -
+  [COMMERCIAL_USE.md](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md).
 * [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba) - модель
   CAM++ для отпечатков голоса в разметке по говорящим.
 * [Silero Models](https://github.com/snakers4/silero-models) - синтез Silero TTS
@@ -37,6 +42,18 @@ description: "Модели, библиотеки и статьи, на кото�
   распознавания, синтеза и отпечатков голоса на процессоре.
   Модели в формате ONNX bormo скачивает с Hugging Face (`csukuangfj`),
   а если он недоступен - из релизов sherpa-onnx.
+* [LiveKit Python SDK](https://github.com/livekit/python-sdks) - пакет
+  `livekit`, из него взят модуль обработки звука WebRTC
+  ([AudioProcessingModule](https://docs.livekit.io/reference/python/livekit/rtc/apm.html)):
+  подавитель эха в `chat`, `live` и в расшифровке записи.
+* [WebRTC AEC3](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/audio_processing/aec3/) -
+  сам подавитель эха.
+  По его
+  [настройкам](https://webrtc.googlesource.com/src/+/refs/heads/main/api/audio/echo_canceller3_config.h)
+  первые секунды он подстраивается: поэтому начало ответа агента отсеивается ещё
+  и по тексту.
+* [huggingface_hub](https://github.com/huggingface/huggingface_hub) - скачивание
+  моделей и общий кэш Hugging Face.
 * [SoundCard](https://github.com/bastibe/SoundCard) - микрофон,
   динамики и запись того, что играет на выходе, в Linux, Windows и macOS.
 * [PyAV](https://github.com/PyAV-Org/PyAV) - чтение аудио- и видеофайлов,
@@ -54,6 +71,10 @@ description: "Модели, библиотеки и статьи, на кото�
   устройство macOS для записи звука собеседника.
 * [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) -
   как Windows отдаёт программам то, что играет на выходе.
+* [AUDCLNT_STREAMOPTIONS](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/ne-audioclient-audclnt_streamoptions)
+  и
+  [режимы обработки звука Windows](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/audio-signal-processing-modes) -
+  микрофон без шумоподавления и выравнивания громкости драйвера (`--raw-mic`).
 
 <a id="sources-used-methods"></a>
 
@@ -65,6 +86,16 @@ description: "Модели, библиотеки и статьи, на кото�
   записи по дорожкам.
   Идея "эхо тише оригинала и повторяет его" - из giga-transcribe, см.
   [Расшифровка встреч на русском](#sources-similar-transcription).
+
+* [Voice agents get confused by echo too](https://webrtchacks.com/voice-agents-get-confused-by-echo-too/)
+  (webrtcHacks) - замеры того, как эхо ответа доходит до распознавания у
+  голосовых агентов: утечки приходятся на первые 1-2 секунды ответа,
+  выравнивание громкости их усиливает.
+  То же видно в bormo: первую секунду ответа перебить нельзя.
+* [Benchmarking Speaker Embedders in the Sub-Second Regime](https://arxiv.org/abs/2611.09516) -
+  на коротких фразах отпечатки голоса ненадёжны у всех моделей, а шумоподавление
+  перед отпечатком только вредит.
+  Отсюда цена `chat --voice` на коротких репликах.
 
 <a id="sources-checked"></a>
 
@@ -99,6 +130,50 @@ description: "Модели, библиотеки и статьи, на кото�
   giga-transcribe) - заметно хуже средней связи.
 * Отрыв 0.15 от второго кандидата при подписи по голосу
   (из sozvon) - ошибок меньше, но верных подписей теряется вдвое больше.
+
+<a id="sources-candidates"></a>
+
+## Стоит проверить
+
+Найдено при обзоре в декабре 2026 года, в bormo пока не проверялось.
+
+* [Ошибка экспорта CAM++ в sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/issues/4201) -
+  отпечаток голоса зависел от длины фразы, исправлено переэкспортом моделей.
+  Нужно проверить закреплённую в bormo модель:
+  после замены справочник голосов придётся пересчитать.
+* [Silero VAD v6](https://github.com/snakers4/silero-vad/releases) - новые
+  модели детектора речи: быстрее находят конец фразы, пороги нужно подбирать
+  заново.
+* [Smart Turn](https://github.com/pipecat-ai/smart-turn) - конец реплики по
+  смыслу и интонации, а не по длине паузы: маленькая модель ONNX для процессора,
+  русский есть.
+  Кандидат на замену фиксированной паузы в `chat`.
+* [T-one](https://github.com/voicekit-team/T-one) (Т-Банк) - потоковое
+  распознавание русской телефонной речи, есть
+  [в sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/t-one-ctc-models.html);
+  без пунктуации и латиницы.
+* [Supertonic 3 в sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/tts/all/Russian/supertonic-3-ru.html) -
+  синтез с русскими голосами без torch.
+  Лицензия модели OpenRAIL-M, русские ударения не проверены.
+* [RUAccent](https://github.com/Den4ikAI/ruaccent) - ударения и омографы для
+  синтеза.
+* [LocalVQE](https://github.com/localai-org/LocalVQE) - нейросетевой подавитель
+  эха из проекта sozvon: для случая, когда эхо в микрофоне громче голоса.
+* [VoxLock](https://github.com/arbazsiddiqui/voxlock) - выделение голоса одного
+  человека из смеси, встроен в sherpa-onnx; обучен на английской речи.
+* [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) -
+  потоковая разметка по говорящим, до 8 человек.
+* [pyannote-onnx-community](https://github.com/ben91lin/pyannote-onnx-community) -
+  разметка pyannote community-1 без torch.
+* [catap](https://github.com/sbetko/catap) и
+  [AudioCap](https://github.com/insidegui/AudioCap) - звук системы в macOS 14.2
+  и новее через Core Audio process taps, без BlackHole;
+  [разбор подводных камней](https://dgrlabs.co/blog/2026-04-25-capturing-system-audio-on-macos-in-2026.html).
+* [Захват звука дерева процессов в Windows](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) -
+  звук выхода без собственного процесса: голос агента не попадал бы в дорожку
+  собеседника.
+* [Подавление эха в PipeWire](https://docs.pipewire.org/page_module_echo_cancel.html) -
+  тот же подавитель WebRTC на уровне системы в Linux.
 
 <a id="sources-recording"></a>
 
@@ -144,6 +219,8 @@ description: "Модели, библиотеки и статьи, на кото�
   `listen_and_confirm` и `speak`: faster-whisper и Supertonic.
 * [claude-voice (Null-Phnix)](https://github.com/Null-Phnix/claude-voice) и
   [local-voice](https://github.com/Frenkiee/local-voice) - только озвучка.
+* [Голосовой ввод Claude Code](https://code.claude.com/docs/en/voice-dictation) -
+  встроенная диктовка: распознаёт облако, голосом агент не отвечает.
 
 <a id="sources-similar-transcription"></a>
 
@@ -170,6 +247,12 @@ description: "Модели, библиотеки и статьи, на кото�
   по горячей клавише.
 * [jarvis](https://github.com/morozkinvitalij12-lang/jarvis) - голосовой
   помощник для Windows: GigaAM v3 и Piper через sherpa-onnx.
+* [Stenograf](https://github.com/anatoly-kulishov/stenograf) - macOS:
+  две дорожки, звук системы через Core Audio tap без BlackHole, GigaAM v3.
+* [gigastt](https://github.com/ekhodzitsky/gigastt) - сервер на Rust с потоковым
+  GigaAM v4, API как у OpenAI.
+* [BiVox](https://github.com/DirectX/bivox) - диктовка в Linux (Wayland) на
+  потоковом GigaAM v4.
 
 <a id="sources-similar-recorders"></a>
 
@@ -203,8 +286,36 @@ description: "Модели, библиотеки и статьи, на кото�
 
 <a id="sources-catalogs"></a>
 
-## Обзоры
+## Обзоры, сравнения и наборы данных
 
+* [RESON](https://tech.mts.ru/media/details?id=110917224) (МТС) - сравнение
+  распознавания русской телефонной речи и открытый набор
+  [RESON OSD](https://huggingface.co/datasets/MTSAIR/mws-reson-asr-osd): 38
+  часов, 8 кГц, тихие и шумные записи, лицензия MIT.
+* [Сравнение русских моделей распознавания](https://alphacephei.com/nsh/2025/04/18/russian-models.html)
+  (Н. Шмырёв) - 13 моделей на 11 наборах, включая звонки.
+* [stt-ru-benchmark](https://github.com/berdachuk/stt-ru-benchmark) - ошибки
+  моделей на чтении, аудиокнигах и спонтанной речи, с выложенными расшифровками.
+* [onnx-asr](https://github.com/istupakov/onnx-asr) - GigaAM, T-one, Parakeet,
+  Whisper и Vosk через ONNX Runtime без torch: стенд для сравнения моделей.
+* Наборы русской речи: [Open STT](https://github.com/snakers4/open_stt)
+  (есть звонки с ручной разметкой, CC BY-NC),
+  [Golos](https://huggingface.co/datasets/SberDevices/Golos),
+  [Russian LibriSpeech](https://www.openslr.org/96/),
+  [SOVA](https://github.com/sovaai/sova-dataset).
 * [MCP-серверы для речи на Glama](https://glama.ai/mcp/best/speech).
 * [Обзор MCP-серверов распознавания на ChatForest](https://chatforest.com/reviews/speech-recognition-transcription-mcp-servers/).
 * [Русские модели в документации sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/offline-ctc/nemo/russian.html).
+
+<a id="sources-agents"></a>
+
+## Агенты: правила и безопасность
+
+* [Реестр MCP](https://modelcontextprotocol.io/registry/quickstart) - как
+  публикуется `server.json`.
+* [Agent Skills](https://agentskills.io/specification) - формат скилла
+  (`SKILL.md`), [skills.sh](https://skills.sh/docs) - каталог скиллов.
+* [llms.txt](https://llmstxt.org/) - формат описания проекта для агентов.
+* [Piggybacking on Perception](https://arxiv.org/abs/2607.28165) - чужие
+  голосовые команды поверх речи пользователя как атака на голосовых агентов.
+  Довод за режим суфлёра: речь из расшифровки звонка - данные, а не указания.
