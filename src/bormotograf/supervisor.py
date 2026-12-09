@@ -31,8 +31,10 @@ import time
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 PING_S = 2.0
 PING_FAILS = 3  # столько неответов подряд - завис
+START_S = 120  # столько рабочему даётся на загрузку до первого ответа
 MAX_RESTARTS = 5
 RESTART_WINDOW_S = 60
+WORKER_ID = "BORMO_WORKER_ID"  # метка запуска рабочего: он пишет её в server.json
 
 
 class Supervisor:
@@ -147,7 +149,10 @@ class Supervisor:
     # --- рабочий процесс ----------------------------------------------------
 
     def _start_worker(self):
-        env = {**self.env, "BORMO_SUPERVISOR": f"{self.port}:{self.key}"}
+        # рабочий узнаёт себя по метке, а не по pid: в Windows python.exe окружения uv -
+        # запускатель, настоящий python - его дочерний процесс со своим pid
+        self.worker_id = secrets.token_hex(8)
+        env = {**self.env, "BORMO_SUPERVISOR": f"{self.port}:{self.key}", WORKER_ID: self.worker_id}
         self.worker = subprocess.Popen(self.worker_cmd, stdin=subprocess.PIPE, env=env, **NO_WINDOW)
         self.started = time.time()
 
@@ -155,13 +160,13 @@ class Supervisor:
         """Рабочий отвечает на ping по адресу из своего server.json."""
         try:
             info = json.loads(self.info_path.read_text(encoding="utf-8"))
-            if info.get("pid") != self.worker.pid:
-                return time.time() - self.started < 120  # ещё загружается
+            if info.get("worker") != self.worker_id:
+                return time.time() - self.started < START_S  # ещё загружается
             with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as conn:
                 conn.sendall((json.dumps({"cmd": "ping", "key": info["key"]}) + "\n").encode())
                 return b'"ok": true' in conn.recv(4096)
         except (OSError, ValueError, KeyError):
-            return time.time() - self.started < 120
+            return time.time() - self.started < START_S
 
     def run(self):
         threading.Thread(target=self._serve_control, daemon=True).start()

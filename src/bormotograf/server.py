@@ -699,7 +699,8 @@ def serve(idle_min=None):
     def ready(srv):
         path = _info_path()
         tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"pid": os.getpid(), "port": srv.port, "key": srv.key, "version": _version()}),
+        tmp.write_text(json.dumps({"pid": os.getpid(), "port": srv.port, "key": srv.key, "version": _version(),
+                                   "worker": os.environ.get(supervisor.WORKER_ID)}),
                        encoding="utf-8")
         if sys.platform != "win32":
             os.chmod(tmp, 0o600)

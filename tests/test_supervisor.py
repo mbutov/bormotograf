@@ -28,6 +28,26 @@ listing = supervisor.call({"cmd": "captures"})
 Path(sys.argv[3]).write_text(str([c["alive"] for c in listing]))
 sys.exit(0)
 """
+# рабочий за запускателем (как python.exe окружения uv в Windows): pid в server.json - не тот,
+# что у процесса, запущенного сторожем; отвечает на ping 2 с и выходит сам
+LAUNCHED_WORKER = r"""
+import json, os, socket, sys, threading, time
+from pathlib import Path
+from bormotograf import supervisor
+srv = socket.create_server(("127.0.0.1", 0))
+def answer():
+    while True:
+        conn, _ = srv.accept()
+        conn.recv(4096)
+        conn.sendall(b'{"ok": true}\n')
+        conn.close()
+threading.Thread(target=answer, daemon=True).start()
+Path(sys.argv[1]).write_text(json.dumps({"pid": os.getpid(), "port": srv.getsockname()[1], "key": "k",
+                                         "worker": os.environ.get(supervisor.WORKER_ID)}))
+time.sleep(2)
+runs = Path(sys.argv[2]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
+"""
+LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + sys.argv[1:]))"
 DUMMY_CAPTURE = [sys.executable, "-c", "import sys; sys.stdin.read()"]  # живёт, пока открыт stdin
 
 
@@ -46,6 +66,15 @@ class SupervisorTest(unittest.TestCase):
             self.assertEqual((tmp / "seen").read_text(), "[True]")  # захват пережил падение
             self.assertEqual(sup.listing(), [])  # при выходе сторожа захваты закрыты
             self.assertFalse((tmp / "journal").exists())  # и журнал звука удалён
+
+    def test_worker_behind_launcher_not_killed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cmd = [sys.executable, "-c", LAUNCHER, "-c", LAUNCHED_WORKER, str(tmp / "server.json"), str(tmp / "runs")]
+            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 0.3):
+                self.assertEqual(sup.run(), 0)
+            self.assertEqual((tmp / "runs").read_text(), "1")  # не убит как зависший и не перезапущен
 
     def test_gives_up_on_crash_loop(self):
         with tempfile.TemporaryDirectory() as tmp:
