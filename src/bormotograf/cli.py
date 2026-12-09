@@ -142,6 +142,12 @@ def main():
                      f"есть: {', '.join(models.ASR)}")
     from . import update
 
+    # устройства из переменных подставляются здесь: фоновый процесс запущен другой командой,
+    # и в его окружении этих переменных нет (или остались чужие)
+    if getattr(args, "mic", None) is None and hasattr(args, "mic"):
+        args.mic = os.environ.get("BORMO_MIC") or None
+    if getattr(args, "speaker", None) is None and hasattr(args, "speaker"):
+        args.speaker = os.environ.get("BORMO_SPEAKER") or None
     if args.command == "update":
         if args.check_period is not None:
             if args.target:

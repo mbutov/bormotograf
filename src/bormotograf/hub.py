@@ -606,6 +606,7 @@ class Hub:
             if voice_print is not None:
                 self.voices[sid] = (voice, voice_print)
         names, paths = {}, {}
+        opening = None  # источник, устройство которого открывает эта подписка
         try:
             for kind, spec, host in specs:
                 key = (kind, spec, host, tuple(sorted(mic_flags)) if kind == "mic" else ())
@@ -625,18 +626,24 @@ class Hub:
                               if since is not None and e["t"] > since and voice_ok(voice_print, emb)]
                     note = None if raw else source.note
                 if fresh:
+                    opening = source
                     source.wait_ready()
                     source.thread.start()
+                    opening = None
                 names[key[0]] = source.name or key[0]
                 paths[key[0]] = str(source.path)
-                if since is not None and asr is None and not raw:
+                if since is not None and not raw:  # своей модели (asr) - текст модели по умолчанию: лучше, чем потерять
                     debug(f"{key[0]}: подписка since={since:.2f}, пропущено {len(missed)}")
                     for event in missed:
                         send(event)
                 if note:
                     send({"note": note})
-        except BaseException:
+        except BaseException as e:
             self.unsubscribe(sid)
+            if opening is not None:
+                # устройство не открылось, а к источнику успел подписаться другой клиент:
+                # ему - ошибка, иначе он ждал бы фраз от источника, который никто не читает
+                self.source_failed(opening, str(e) or type(e).__name__)
             raise
         return sid, names, paths
 
@@ -762,6 +769,10 @@ class Hub:
                             and after - before < -AEC_REMOVED_DB)
             debug(f"mic: фраза {started:.2f} +{i / stt.RATE:.1f} с: после подавителя {after:.1f} дБ,"
                   f" до {before:.1f} дБ, {what} {ref_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
+        if not verdicts:
+            # ни одного слышного окна: остаток (вычтено всё), только если образец в это время звучал;
+            # иначе это тихая речь при молчащем агенте и выходе - её выбрасывать нельзя
+            return level_db(reference) > QUIET_DB
         return all(verdicts)
 
     def paired_out(self, mic):
@@ -831,7 +842,9 @@ class Hub:
                     if texts[asr]:
                         send({"t": started, "who": source.kind, "text": texts[asr]})
                 debug(f"{source.kind}: фраза {serial} отдана {len(targets)} подписчикам: {texts}")
-            except Exception as e:  # noqa: BLE001 - одна фраза не должна остановить остальные
+            # одна фраза не должна остановить остальные; SystemExit - ошибка модели ("нет модели
+            # распознавания"): непойманный, он молча завершил бы этот поток, и фразы пропали бы у всех
+            except (Exception, SystemExit) as e:  # noqa: BLE001
                 print(f"# фраза {source.kind}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
             finally:
                 source.done(serial)

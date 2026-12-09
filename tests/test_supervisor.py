@@ -166,6 +166,48 @@ class AdoptTest(unittest.TestCase):
                 self.assertEqual(got, [])
             writer.close()
 
+    def test_reconnecting_client_gets_answer_then_missed_phrases(self):
+        """По соединению первой строкой идёт ответ на подписку, за ним предупреждение и пропущенные фразы.
+
+        Раньше они уходили раньше ответа: клиент принимал первую фразу за отказ и после перезапуска
+        рабочего процесса не мог переподключиться именно тогда, когда было что досылать."""
+        from bormotograf import server
+
+        def no_device(*args, **kwargs):
+            raise AssertionError("новое устройство открываться не должно")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mic-adopted"
+            writer = journal.Writer(path, "микрофон")
+            signal = bursts([0.4, 1.9], 3.2)
+            for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
+                writer.write(signal[i:i + stt.FRAME])
+            (path / "state.json").write_text(json.dumps({"position": 0}))
+            with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
+                h = hub.Hub(lambda s, asr: "фраза", lambda a, b: False, start_capture=no_device, echo_canceller=None,
+                            adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
+                srv = server.Server(lambda *a: ("", 1), lambda *a: False, lambda *a: None, hub=h)
+                thread = threading.Thread(target=srv.run, daemon=True)
+                thread.start()
+                self.addCleanup(thread.join, 10)
+                self.addCleanup(srv.stopping.set)
+                time.sleep(2)  # журнал дочитан без подписчиков: фразы запомнены
+                h.source_note(next(iter(h.sources.values())), "внимание: проверка")
+                with mock.patch.object(server, "_connect", return_value={"port": srv.port, "key": srv.key}):
+                    stream = server.listen(sources=["mic"], since=0.0)
+                self.assertIsNotNone(stream)  # None - клиент принял первую фразу за отказ
+                names, events = stream
+                self.assertEqual(names, {"mic": "микрофон"})
+                got = []
+                threading.Thread(target=lambda: got.extend(events), daemon=True).start()
+                deadline = time.time() + 10
+                while len(got) < 3 and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(got[0], {"note": "внимание: проверка"})
+                self.assertEqual([e.get("text") for e in got[1:]], ["фраза", "фраза"])
+                self.assertLess(got[1]["t"], got[2]["t"])
+            writer.close()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -333,7 +333,8 @@ def embedding():
 
 
 def journals():
-    """Каталог журналов звука (journal.py): в памяти, только для владельца."""
+    """Каталог журналов звука (journal.py), только для владельца: в Linux - в памяти
+    (XDG_RUNTIME_DIR), в Windows и macOS - во временном каталоге пользователя."""
     base = os.environ.get("XDG_RUNTIME_DIR")
     if base and Path(base).is_dir():
         path = Path(base) / "bormotograf" / "journal"

@@ -112,11 +112,16 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
 
 def _playback():
     intervals = []
-    log = _state() / "log"
-    if log.exists():
-        for line in log.read_text().splitlines()[-20:]:
+    try:
+        lines = (_state() / "log").read_text().splitlines()[-20:]
+    except OSError:  # журнала ещё нет или его как раз обрезают (Windows)
+        lines = []
+    for line in lines:
+        try:
             start, end = map(float, line.split())
-            intervals.append((start, end))
+        except ValueError:  # недописанная строка: без неё, иначе на ней падала бы проверка каждой фразы
+            continue
+        intervals.append((start, end))
     for now in _state().glob("now.*"):
         try:
             parts = now.read_text().split()
@@ -189,11 +194,13 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
         source = (audio.ssh_frames(host, stop) if host
                   else audio.frames(audio.microphone(mic), stop, raw="raw" in mic_flags))
         seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags)
-        for frame in source:
-            seg.push(frame)
-        seg.flush()
-        stop.set()
-        ready.set()
+        try:
+            for frame in source:
+                seg.push(frame)
+            seg.flush()
+        finally:  # и при ошибке устройства: иначе chat молча ждал бы фраз, которых не будет
+            stop.set()
+            ready.set()
 
     where = host or audio.microphone(mic).name
     print(f"# слушаю: {where}", file=sys.stderr, flush=True)

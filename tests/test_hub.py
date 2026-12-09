@@ -127,6 +127,42 @@ class JournalTest(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"position": 399000})
             self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["state.json"])
 
+    def test_write_json_from_two_threads(self):
+        """state.json пишут поток источника и поток фраз: у каждого свой временный файл."""
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            journal.write_json(path, {"position": 0})
+            errors, done = [], threading.Event()
+
+            def writer(base):
+                try:
+                    for i in range(300):
+                        journal.write_json(path, {"position": base + i})
+                except OSError as error:  # при общем временном файле - FileNotFoundError у одного из потоков
+                    errors.append(error)
+
+            def reader():
+                while not done.is_set():
+                    try:
+                        json.loads(path.read_text(encoding="utf-8"))
+                    except ValueError as error:
+                        errors.append(error)
+                    except OSError:
+                        pass  # Windows: файл в момент подмены
+
+            threads = [threading.Thread(target=writer, args=(base,)) for base in (0, 10 ** 6)]
+            watching = threading.Thread(target=reader)
+            watching.start()
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            done.set()
+            watching.join()
+            self.assertEqual(errors, [])
+
     def test_downsampler_chunking_and_band(self):
         rng = np.random.default_rng(5)
         x = rng.normal(0, 0.1, 48000).astype(np.float32)
@@ -357,6 +393,19 @@ class HubTest(unittest.TestCase):
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])
 
+    def test_quiet_phrase_is_not_residual_when_reference_silent(self):
+        """Тихая фраза без единого слышного окна - остаток, только если образец в это время звучал."""
+        class Quiet:
+            path = Path(self.tmp.name) / "нет-журнала"
+
+        rng = np.random.default_rng(1)
+        phrase = (rng.normal(0, 1, stt.RATE) * 10 ** (-54 / 20)).astype(np.float32)  # -54 дБ: ниже QUIET_DB
+        tail = int(hub.SAID_TAIL_S * stt.RATE)
+        silent = np.zeros(len(phrase) + tail, dtype=np.float32)
+        loud = np.full(len(phrase) + tail, 0.1, dtype=np.float32)
+        self.assertFalse(self.hub._residual(Quiet, time.time(), phrase, silent, tail, "голос агента"))
+        self.assertTrue(self.hub._residual(Quiet, time.time(), phrase, loud, tail, "голос агента"))
+
     def test_said_reference(self):
         said = hub.Said()
         voice = np.ones(stt.RATE, dtype=np.float32)
@@ -417,6 +466,53 @@ class HubTest(unittest.TestCase):
             self.hub.subscribe([("mic", "usb", None)], self.send)
         self.assertIn("usb", str(caught.exception))
         self.assertFalse(self.hub.listening())
+
+    def test_device_error_reaches_concurrent_subscriber(self):
+        """Устройство не открылось, а к источнику успел подписаться второй клиент: ему - ошибка,
+        а не вечное ожидание фраз от источника, который никто не читает."""
+        FakeCapture.signals = {"mic": bursts([], 2.0)}
+        release, first_error = threading.Event(), []
+
+        def wait_ready(source):
+            release.wait(10)
+            raise SystemExit("устройство mic не открылось")
+
+        def first():
+            try:
+                self.hub.subscribe([("mic", None, None)], lambda event: None)
+            except SystemExit as e:
+                first_error.append(str(e))
+
+        with mock.patch.object(hub.Source, "wait_ready", wait_ready):
+            thread = threading.Thread(target=first)
+            thread.start()
+            deadline = time.time() + 5
+            while not self.hub.sources and time.time() < deadline:
+                time.sleep(0.01)
+            self.hub.subscribe([("mic", None, None)], self.send)  # источник уже открывает первый клиент
+            release.set()
+            thread.join(10)
+        self.assertEqual(first_error, ["устройство mic не открылось"])
+        self.assertEqual(self.wait_count(1, 5), [{"error": "устройство mic не открылось"}])
+        self.assertEqual(self.hub.sources, {})
+
+    def test_recognizer_error_does_not_stop_phrases(self):
+        """Модель не загрузилась (SystemExit "нет модели"): эта фраза пропала, следующие распознаются.
+
+        Непойманный SystemExit молча завершал поток распознавания: фразы пропадали у всех клиентов."""
+        calls = []
+
+        def recognize(samples, asr):
+            calls.append(asr)
+            if len(calls) == 1:
+                raise SystemExit("нет модели распознавания")
+            return "фраза"
+
+        broken = hub.Hub(recognize, lambda start, end: False, FakeCapture, echo_canceller=None)
+        self.addCleanup(broken.close)
+        FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
+        broken.subscribe([("mic", None, None)], self.send)
+        self.assertEqual([e["text"] for e in self.wait_count(1, 15)], ["фраза"])
 
     def test_silent_mic_note(self):
         """Микрофон отдаёт ровные нули (macOS без разрешения): клиентам - предупреждение, один раз."""

@@ -14,13 +14,17 @@
 * `info.json` - имя устройства, pid процесса захвата и частота;
 * `error` - ошибка устройства, `end` - захват закончен.
 
-Журнал - это звук разговора: он лежит в памяти (XDG_RUNTIME_DIR, tmpfs), а не
-на диске, доступен только владельцу и удаляется после остановки захвата.
+Журнал - это звук разговора: он доступен только владельцу и удаляется после
+остановки захвата. В Linux он лежит в памяти (XDG_RUNTIME_DIR, tmpfs), в
+Windows и macOS, где такого каталога нет, - во временном каталоге
+пользователя на диске (models.journals). Оставшийся после сбоя журнал удаляет
+следующий запуск сторожа.
 """
 
 import bisect
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -65,7 +69,7 @@ class Downsampler:
 
 
 def root():
-    """Каталог журналов: в памяти, только для владельца."""
+    """Каталог журналов: только для владельца, в Linux - в памяти."""
     from . import models
 
     return models.journals()
@@ -106,8 +110,12 @@ class Writer:
         if self.file:
             self.file.close()
         self.file = open(self.path / f"{segment:06d}.pcm", "ab")
-        old = self.path / f"{segment - KEEP_SEGMENTS:06d}.pcm"
-        old.unlink(missing_ok=True)
+        for old in self.path.glob("*.pcm"):  # и те, что не удалились в прошлый раз
+            if old.stem.isdigit() and int(old.stem) <= segment - KEEP_SEGMENTS:
+                try:
+                    old.unlink(missing_ok=True)
+                except OSError:  # Windows: сегмент открыт читателем - в следующий раз, захват не падает
+                    pass
 
     def fail(self, error):
         self.clock.close()
@@ -127,7 +135,8 @@ def write_json(path, data):
     файл открыт читателем, - несколько коротких повторов, потом OSError.
     """
     path = Path(path)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    # свой временный файл у каждого потока: state.json пишут и поток источника, и поток фраз
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     for attempt in range(REPLACE_TRIES):
         try:

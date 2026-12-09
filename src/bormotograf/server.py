@@ -130,6 +130,8 @@ def _spawn(idle_min=None):
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
+    for name in ("BORMO_MIC", "BORMO_SPEAKER"):  # устройства называет каждая команда сама
+        env.pop(name, None)
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
@@ -566,28 +568,55 @@ class Server:
             conn.close()
 
     def _listen(self, conn, msg):
-        """listen: подписка на источники звука, фразы - строками JSON, пока клиент не закрыл соединение."""
+        """listen: подписка на источники звука, фразы - строками JSON, пока клиент не закрыл соединение.
+
+        Первой строкой клиент ждёт ответ на подписку. Пропущенные фразы и предупреждение об
+        источнике подписка шлёт ещё до своего конца, а новые фразы идут из потока распознавания:
+        всё это копится и уходит после ответа, фразы - по времени. Иначе клиент принимал первую
+        фразу за отказ и не мог переподключиться именно тогда, когда было что досылать.
+        """
         lock = threading.Lock()
+        held = []  # события до ответа на подписку; None - ответ ушёл, дальше сразу в соединение
+
+        def write(event):
+            conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
 
         def send(event):
             try:
                 with lock:
-                    conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+                    if held is not None:
+                        held.append(event)
+                    else:
+                        write(event)
             except OSError:
                 pass  # клиент ушёл - подписку снимет цикл ниже
+
+        def answer(first):
+            nonlocal held
+            try:
+                with lock:
+                    events, held = held, None
+                    write(first)
+                    phrases = sorted((e for e in events if "t" in e), key=lambda e: e["t"])
+                    for event in [e for e in events if "t" not in e] + phrases:
+                        write(event)
+            except OSError:
+                pass
 
         sid = None
         try:
             specs = [(kind, msg.get("mic") if kind == "mic" else msg.get("speaker"),
                       msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
             try:
+                if msg.get("asr") and msg["asr"] not in models.ASR:  # иначе на этом падала бы каждая фраза
+                    raise SystemExit(f"нет модели распознавания {msg['asr']}, есть: {', '.join(models.ASR)}")
                 sid, names, paths = self.hub.subscribe(specs, send, msg.get("asr"), msg.get("since"),
                                                        bool(msg.get("raw")), msg.get("mic_flags") or (),
                                                        bool(msg.get("interrupt")), msg.get("voice"))
             except SystemExit as e:
-                send({"ok": False, "error": str(e)})
+                answer({"ok": False, "error": str(e)})
                 return
-            send({"ok": True, "names": names, "paths": paths})
+            answer({"ok": True, "names": names, "paths": paths})
             while True:  # клиент ничего не шлёт, ждём закрытия
                 if not conn.recv(1024):
                     break
