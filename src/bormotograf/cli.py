@@ -136,6 +136,10 @@ def main():
     args = parser.parse_args()
     if getattr(args, "asr", None):
         os.environ["BORMO_ASR"] = args.asr
+    elif hasattr(args, "asr") and os.environ.get("BORMO_ASR") not in (None, "", *models.ASR):
+        # у команд с распознаванием: фоновому процессу негодное имя уходило бы с каждой фразой
+        parser.error(f"BORMO_ASR={os.environ['BORMO_ASR']}: нет такой модели распознавания, "
+                     f"есть: {', '.join(models.ASR)}")
     from . import update
 
     if args.command == "update":

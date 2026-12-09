@@ -100,7 +100,7 @@ class NativeMuteTest(unittest.TestCase):
 WORKER = r"""
 import sys
 from bormotograf import supervisor
-supervisor.call({"cmd": "muted", "key": "local:headset", "command": [sys.executable, "-c",
+supervisor.call({"cmd": "muted", "mic": "local:headset", "command": [sys.executable, "-c",
                  "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('on')", sys.argv[1]]})
 sys.exit(1 if len(sys.argv) < 3 else 0)
 """

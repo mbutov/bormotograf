@@ -51,7 +51,54 @@ LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + 
 DUMMY_CAPTURE = [sys.executable, "-c", "import sys; sys.stdin.read()"]  # живёт, пока открыт stdin
 
 
+# рабочий говорит сторожу, что выходит сам, и ещё 1.5 с "доигрывает ответ", не отвечая на ping
+LEAVING_WORKER = r"""
+import sys, time
+from pathlib import Path
+from bormotograf import supervisor
+runs = Path(sys.argv[1]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
+supervisor.call({"cmd": "leaving"})
+time.sleep(1.5)
+"""
+# рабочий завис при запуске: ни server.json, ни ответов
+HUNG_WORKER = "import time; time.sleep(60)"
+
+
 class SupervisorTest(unittest.TestCase):
+    def setUp(self):
+        # сторож возвращает микрофоны по muted.json из каталога bormotograf: тест - в своём, не в настоящем
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": self.home.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_leaving_worker_not_killed_or_restarted(self):
+        """После stop рабочий закрывает приём и доигрывает принятое: сторож ждёт, а не убивает как зависшего."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cmd = [sys.executable, "-c", LEAVING_WORKER, str(tmp / "runs")]
+            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 0.2):
+                started = time.time()
+                self.assertEqual(sup.run(), 0)
+            self.assertGreater(time.time() - started, 1.2)  # дождался, а не убил через 3 неответа
+            self.assertEqual((tmp / "runs").read_text(), "1")  # и не перезапустил
+
+    def test_stop_through_supervisor(self):
+        """bormo serve --stop, когда рабочий не отвечает: останавливает сторож и нового не поднимает."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sup = supervisor.Supervisor([sys.executable, "-c", HUNG_WORKER], Path(tmp) / "server.json")
+            result = []
+            thread = threading.Thread(target=lambda: result.append(sup.run()))
+            thread.start()
+            address = {"BORMO_SUPERVISOR": f"{sup.port}:{sup.key}"}
+            with mock.patch.dict(os.environ, address):
+                supervisor.call({"cmd": "stop"})
+            thread.join(15)
+            self.assertEqual(result, [0])
+            self.assertEqual(sup.restarts, [])
+
     def test_restart_after_crash_keeps_capture(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

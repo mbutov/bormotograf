@@ -51,6 +51,8 @@ class Supervisor:
         self.muted = {}  # микрофоны, выключенные рабочим процессом: ключ -> команда, которая вернёт
         self.lock = threading.Lock()
         self.stopping = threading.Event()
+        self.leaving = threading.Event()  # рабочий выходит сам или остановлен: не проверять и не перезапускать
+        self.halt = threading.Event()  # остановить рабочего (bormo serve --stop мимо него)
         self.worker = None
         self.restarts = []
 
@@ -132,9 +134,16 @@ class Supervisor:
             elif msg.get("cmd") == "muted":  # рабочий выключил (command) или вернул (None) микрофон
                 with self.lock:
                     if msg.get("command"):
-                        self.muted[msg["key"]] = msg["command"]
+                        self.muted[msg["mic"]] = msg["command"]
                     else:
-                        self.muted.pop(msg["key"], None)
+                        self.muted.pop(msg["mic"], None)
+                answer = {"ok": True}
+            elif msg.get("cmd") == "leaving":  # рабочий закрыл приём запросов и доигрывает принятое
+                self.leaving.set()
+                answer = {"ok": True}
+            elif msg.get("cmd") == "stop":  # bormo serve --stop, когда рабочий не отвечает
+                self.leaving.set()
+                self.halt.set()  # рабочего убивает цикл run: здесь он мог ещё не запуститься
                 answer = {"ok": True}
             elif msg.get("cmd") == "captures":
                 answer = {"ok": True, "value": self.listing()}
@@ -179,16 +188,23 @@ class Supervisor:
                 try:
                     code = self.worker.wait(PING_S)
                 except subprocess.TimeoutExpired:
-                    fails = 0 if self._worker_answers() else fails + 1
-                    if fails < PING_FAILS:
+                    if self.halt.is_set():
+                        kill_tree(self.worker)
+                    elif self.leaving.is_set():
+                        # на ping он уже не ответит: убитый как зависший, он оборвал бы ответ на
+                        # полуслове, а перезапуск вернул бы только что остановленный процесс
                         continue
-                    print("# сторож: рабочий процесс не отвечает, перезапускаю", file=sys.stderr, flush=True)
-                    kill_tree(self.worker)
+                    else:
+                        fails = 0 if self._worker_answers() else fails + 1
+                        if fails < PING_FAILS:
+                            continue
+                        print("# сторож: рабочий процесс не отвечает, перезапускаю", file=sys.stderr, flush=True)
+                        kill_tree(self.worker)
                     code = self.worker.wait()
                 self.worker.stdin.close()
                 self.unmute_all()
-                if code == 0:
-                    return 0  # вышел сам: простой или --stop
+                if code == 0 or self.leaving.is_set():
+                    return 0  # вышел сам (простой, --stop) или остановлен через сторожа
                 now = time.time()
                 self.restarts = [t for t in self.restarts if now - t < RESTART_WINDOW_S] + [now]
                 if len(self.restarts) > MAX_RESTARTS:
@@ -224,7 +240,7 @@ def _capture_cmd(kind, spec, host, path, flags=()):
 def kill_tree(proc):
     """Убить процесс с потомками: в Windows python.exe окружения - запускатель настоящего."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, **NO_WINDOW)
     else:
         proc.kill()
 

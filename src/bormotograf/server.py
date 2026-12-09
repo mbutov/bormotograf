@@ -41,6 +41,12 @@ from . import models
 IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
+REQUEST_S = 2  # столько даётся клиенту на отправку запроса
+MAX_REQUEST = 64 << 20  # запрос длиннее не читается: самый большой - фраза на распознавание, меньше 1 МБ
+# В потоках очередей ловится и SystemExit: им модули bormo сообщают об ошибке пользователя
+# ("нет голоса", "нет устройства"). Непойманный, он молча завершил бы поток очереди, и все
+# следующие запросы ждали бы ответа вечно.
+FAILURES = (Exception, SystemExit)
 
 
 def _info_path():
@@ -131,13 +137,18 @@ def _spawn(idle_min=None):
         subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
 
 
-def _supervisor_alive():
-    """Сторож жив: тогда рабочий процесс он запустит или перезапустит сам."""
+def _supervisor_call(cmd):
+    """Ответ сторожа на команду или None - сторожа нет."""
     try:
         info = json.loads((models.home() / "supervisor.json").read_text(encoding="utf-8"))
-        return _call(info, {"cmd": "ping"}, timeout=3).get("ok")
+        return _call(info, {"cmd": cmd}, timeout=3)
     except (OSError, ValueError, KeyError):
-        return False
+        return None
+
+
+def _supervisor_alive():
+    """Сторож жив: тогда рабочий процесс он запустит или перезапустит сам."""
+    return bool((_supervisor_call("ping") or {}).get("ok"))
 
 
 def _connect(idle_min=None):
@@ -165,7 +176,11 @@ def _connect(idle_min=None):
                         os.close(fd)
                         owner = True
                     except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
-                        owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
+                        try:
+                            owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
+                        except OSError:  # тот say как раз закончил и убрал отметку
+                            time.sleep(0.2)
+                            continue
                         if owner:
                             lock.touch()
                 if owner:
@@ -341,7 +356,15 @@ def stop(quiet=False):
     """Остановить фоновый процесс и дождаться, пока он перестанет отвечать."""
     info = _read_info()
     if not _alive(info):
-        if not quiet:
+        # рабочий не отвечает (загружается, завис, доигрывает), а сторож жив и поднял бы его снова
+        if (_supervisor_call("stop") or {}).get("ok"):
+            for _ in range(150):
+                if not _supervisor_alive():
+                    break
+                time.sleep(0.1)
+            time.sleep(0.5)
+            print("фоновый процесс остановлен", file=sys.stderr)
+        elif not quiet:
             print("фоновый процесс не запущен", file=sys.stderr)
         return 0
     _call(info, {"cmd": "stop"}, timeout=60)
@@ -429,7 +452,7 @@ class Server:
                     self._answer(conn, {"ok": True})
                     continue
                 self.ready.put((conn, msg, samples, rate))
-            except Exception as e:  # noqa: BLE001 - ошибка уходит клиенту
+            except FAILURES as e:  # ошибка уходит клиенту
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 
     def _play_loop(self):
@@ -457,7 +480,7 @@ class Server:
                 if interrupted:
                     self.cut = time.time()
                 self._answer(conn, {"ok": True, "interrupted": True} if interrupted else {"ok": True})
-            except Exception as e:  # noqa: BLE001
+            except FAILURES as e:
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 
     def _asr_loop(self):
@@ -465,40 +488,49 @@ class Server:
             job = self.asr_jobs.get()
             if job is None:
                 return
-            conn, msg = job
+            conn, msg = job  # у warm соединения нет: клиенту уже ответили
             try:
                 if msg["cmd"] == "warm":
                     if self.warm:
                         self.warm("asr", msg)
-                    self._touch(-1)
+                    self._answer(None, None)
                     continue
                 self._answer(conn, {"ok": True, "value": self.recognize(msg)})
             except LocalOnly:
                 self._answer(conn, {"ok": False, "local": True})
-            except Exception as e:  # noqa: BLE001
+            except FAILURES as e:
+                if conn is None:  # модель не загрузилась заранее - загрузится по первому запросу
+                    print(f"# прогрев распознавания: {str(e) or type(e).__name__}", file=sys.stderr, flush=True)
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 
     def _answer(self, conn, answer):
+        """Ответить и закрыть соединение; conn None - отвечать некому, запрос просто закончен."""
         try:
-            if answer is not None:
+            if conn is not None and answer is not None:
                 conn.sendall((json.dumps(answer, ensure_ascii=False) + "\n").encode("utf-8"))
         except OSError:
             pass
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
             self._touch(-1)
 
     def _handle(self, conn):
         try:
-            conn.settimeout(10)
+            # срок - на весь запрос, а не на каждый кусок: запросы читаются по одному, и молчащее
+            # или цедящее по байту соединение не должно держать остальных (и ping сторожа)
+            deadline = time.monotonic() + REQUEST_S
             data = b""
             while not data.endswith(b"\n"):
+                conn.settimeout(max(deadline - time.monotonic(), 0.001))
                 chunk = conn.recv(65536)
-                if not chunk:
+                if not chunk or len(data) > MAX_REQUEST:
                     conn.close()
                     return
                 data += chunk
             msg = json.loads(data)
+            if not isinstance(msg, dict):
+                raise ValueError("запрос - не объект")
             conn.settimeout(None)
         except (OSError, ValueError):
             conn.close()
@@ -567,7 +599,8 @@ class Server:
             conn.close()
             self._touch(-1)
 
-    def run(self, on_ready=None):
+    def run(self, on_ready=None, on_leaving=None):
+        """on_leaving() - запросы больше не принимаются, процесс доигрывает принятое и выходит."""
         workers = [threading.Thread(target=self._synth_loop, daemon=True),
                    threading.Thread(target=self._play_loop, daemon=True),
                    threading.Thread(target=self._asr_loop, daemon=True)]
@@ -586,9 +619,16 @@ class Server:
                 continue
             except OSError:
                 break
-            self._touch()
-            self._handle(conn)
+            # простой считается от последнего запроса с работой (_touch в say, listen,
+            # распознавании): ping сторожа раз в 2 с не должен держать процесс вечно
+            try:
+                self._handle(conn)
+            except Exception as e:  # noqa: BLE001 - один запрос не останавливает приём остальных
+                print(f"# запрос отклонён: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+                conn.close()
         self.sock.close()
+        if on_leaving:
+            on_leaving()
         if self.hub:  # подписчики (chat, live) должны выйти, а не поднимать процесс заново
             self.hub.close("фоновый процесс остановлен (bormo serve --stop)" if self.stopping.is_set() else
                            "фоновый процесс вышел")
@@ -604,7 +644,7 @@ def _tell_supervisor(key, command):
 
     if supervisor.address():
         try:
-            supervisor.call({"cmd": "muted", "key": key, "command": command})
+            supervisor.call({"cmd": "muted", "mic": key, "command": command})
         except OSError:
             pass
 
@@ -739,8 +779,16 @@ def serve(idle_min=None):
         print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
               file=sys.stderr, flush=True)
 
+    def leaving():
+        """Сторожу: выхожу сам, ping больше не отвечу - не считать зависшим и не перезапускать."""
+        if supervisor.address():
+            try:
+                supervisor.call({"cmd": "leaving"})
+            except OSError:
+                pass
+
     try:
-        server.run(ready)
+        server.run(ready, leaving)
     except KeyboardInterrupt:  # Ctrl+C в терминале - обычная остановка, без стектрейса
         print("# фоновый процесс остановлен", file=sys.stderr)
     finally:

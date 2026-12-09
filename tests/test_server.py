@@ -27,23 +27,37 @@ class ServerTest(unittest.TestCase):
     def start(self, idle_min=30, play_s=0.0, asr_s=0.0):
         self.played, self.synthesized, self.written, self.warmed = [], [], [], []
 
+        # ошибки пользователя модули bormo сообщают через SystemExit: "нет голоса", "нет устройства"
         def synthesize(text, engine, voice, speed):
+            if voice == "нет такого":
+                raise SystemExit("нет голоса нет такого")
             self.synthesized.append(text)
             return text, 1
 
         def play(samples, rate, speaker, host, text=None, stop=None):
+            if speaker == "нет такого":
+                raise SystemExit("нет устройства нет такого")
             time.sleep(play_s)
             self.played.append(samples)
             return bool(stop and stop.is_set())
 
+        def model(msg):
+            if msg.get("asr") == "нет такой":
+                raise SystemExit("нет модели распознавания нет такой")
+
         def recognize(msg):
             time.sleep(asr_s)
+            model(msg)
             if msg["cmd"] == "transcribe" and msg["path"].startswith("/long"):
                 raise LocalOnly
             return msg.get("pcm") or [[0.0, None, msg["path"]]]
 
+        def warm(kind, msg):
+            model(msg)
+            self.warmed.append(kind)
+
         self.server = Server(synthesize, play, lambda path, s, r: self.written.append((path, s)), idle_min,
-                             recognize, lambda kind, msg: self.warmed.append(kind))
+                             recognize, warm)
         self.thread = threading.Thread(target=self.server.run, daemon=True)
         self.thread.start()
 
@@ -112,6 +126,67 @@ class ServerTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertIn("tts", self.warmed)
         self.assertIn("asr", self.warmed)
+
+    def test_user_error_answers_and_queues_survive(self):
+        """Неверный голос, выход или модель - ответ с ошибкой, а очереди работают дальше.
+
+        SystemExit в потоке очереди молча завершал поток: все следующие say (или transcribe) висели."""
+        self.start()
+        self.assertEqual(call(self.server, {"cmd": "say", "text": "а", "voice": "нет такого"}),
+                         {"ok": False, "error": "нет голоса нет такого"})
+        self.assertEqual(call(self.server, {"cmd": "say", "text": "б", "speaker": "нет такого"}),
+                         {"ok": False, "error": "нет устройства нет такого"})
+        self.assertEqual(call(self.server, {"cmd": "say", "text": "в"}), {"ok": True})
+        self.assertEqual(self.played, ["в"])
+        self.assertEqual(call(self.server, {"cmd": "warm", "asr": "нет такой"}), {"ok": True})  # прогрев не удался
+        self.assertEqual(call(self.server, {"cmd": "recognize", "pcm": "x", "asr": "нет такой"}),
+                         {"ok": False, "error": "нет модели распознавания нет такой"})
+        self.assertEqual(call(self.server, {"cmd": "recognize", "pcm": "фраза"}), {"ok": True, "value": "фраза"})
+        deadline = time.time() + 5
+        while call(self.server, {"cmd": "ping"})["queued"] and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(call(self.server, {"cmd": "ping"})["queued"], 0)  # иначе процесс не вышел бы по простою
+
+    def test_malformed_request_does_not_stop_server(self):
+        """Запрос без ключа и не по форме (число, список, не JSON) закрывается, приём запросов жив."""
+        self.start()
+        for payload in (b"1\n", b"[]\n", b'"x"\n', b"null\n", b"{\n", b"\xff\xfe\n"):
+            conn = socket.create_connection(("127.0.0.1", self.server.port))
+            conn.settimeout(5)
+            conn.sendall(payload)
+            try:
+                self.assertEqual(conn.recv(100), b"")  # закрыто без ответа
+            except ConnectionError:
+                pass  # Windows: сброс вместо закрытия
+            conn.close()
+        self.assertTrue(self.thread.is_alive())
+        self.assertTrue(call(self.server, {"cmd": "ping"})["ok"])
+
+    def test_idle_exit_despite_pings(self):
+        """Сторож шлёт ping раз в 2 с: это не работа, процесс всё равно выходит по простою."""
+        self.start(idle_min=0.02)  # 1,2 с
+        deadline = time.time() + 8
+        while self.thread.is_alive() and time.time() < deadline:
+            try:
+                call(self.server, {"cmd": "ping"})
+            except OSError:
+                break
+            time.sleep(0.2)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_silent_connection_does_not_hold_requests(self):
+        """Соединение, которое молчит, не держит остальные запросы дольше срока на запрос."""
+        from unittest import mock
+
+        from bormotograf import server
+
+        with mock.patch.object(server, "REQUEST_S", 0.3):
+            self.start()
+            silent = socket.create_connection(("127.0.0.1", self.server.port))
+            started = time.time()
+            self.assertTrue(call(self.server, {"cmd": "ping"})["ok"])
+            self.assertLess(time.time() - started, 3)
+            silent.close()
 
     def test_stop_and_idle_exit(self):
         self.start()
