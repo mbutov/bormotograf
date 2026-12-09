@@ -29,6 +29,7 @@ THEM_TRACK = "собеседники"
 MIX_TRACK = "вместе"
 ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом
 ECHO_LAG_S = 0.5  # задержка эха: буфер вывода и путь от динамика до микрофона
+AEC_BLOCK = 160  # кадр подавителя эха, 10 мс
 ECHO_ENVELOPE = 0.6  # огибающие так похожи - эхо, даже если текст распознан иначе
 ECHO_ENVELOPE_TEXT = 0.3  # при совпадении слов: "Кирилл, привет" в ответ на "Привет" - не эхо
 
@@ -152,11 +153,41 @@ def drop_echo(mine, theirs, mic=None, out=None):
     return kept
 
 
+def has_echo(mic, out, window_s=5.0):
+    """В микрофоне слышен собеседник из динамиков: огибающая микрофона повторяет выход
+    в большинстве окон, где собеседник говорит (на записях: динамики - 0.77, наушники - 0)."""
+    n = int(window_s * stt.RATE)
+    similar = [echo_similarity(mic[a:a + n], out[a:a + n])
+               for a in range(0, min(len(mic), len(out)) - n + 1, n) if stt.level_db(out[a:a + n]) > -50]
+    return bool(similar) and float(np.median(similar)) > ECHO_ENVELOPE_TEXT
+
+
+def cancel_echo(mic, out):
+    """Микрофон без звука собеседников из динамиков: подавитель эха WebRTC AEC3, как в live.
+
+    Дорожки записи bormo record идут по одним часам, звук собеседников - образец
+    для вычитания. Без этого речь пользователя, звучавшая поверх эха, пропадала
+    вместе с ним: фраза целиком повторяет громкость выхода и отсеивается как эхо.
+    Без эха (наушники) подавитель не нужен и при двойной речи только глушит
+    пользователя; без пакета livekit - микрофон как есть.
+    """
+    from .hub import default_canceller
+
+    canceller = default_canceller()
+    if canceller is None or not has_echo(mic, out):
+        return mic
+    n = -(-len(mic) // AEC_BLOCK) * AEC_BLOCK  # подавитель берёт кадры по 10 мс
+    ref = np.zeros(n, dtype=np.float32)
+    ref[:min(len(out), n)] = out[:n]
+    return canceller().process(np.pad(mic, (0, n - len(mic))), ref)[:len(mic)]
+
+
 def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them):
     """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)]."""
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
     theirs = phrases(out, recognize)
+    mic = cancel_echo(mic, out)
     mine = drop_echo(phrases(mic, recognize), theirs, mic, out)
     if speakers:
         from .speakers import label

@@ -39,3 +39,32 @@ class EchoTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(__import__("bormotograf.hub", fromlist=["hub"]).default_canceller(), "нет пакета livekit")
+class CancelEchoTest(unittest.TestCase):
+    """Дорожка микрофона записи bormo record очищается от звука собеседников."""
+
+    def test_echo_removed_user_kept(self):
+        from bormotograf import stt
+        from bormotograf.transcribe import cancel_echo
+        from tests.test_hub import voiced
+
+        out = voiced([0.5, 1.5, 2.5, 3.5, 4.5], 6.0, 120, seed=4)
+        delay = int(0.05 * stt.RATE)
+        mic = np.zeros_like(out)
+        mic[delay:] = out[:-delay] * 0.3  # эхо из динамиков
+        user = voiced([5.2], 6.0, 210, level=0.1, seed=5)
+        clean = cancel_echo(mic + user, out)
+        a, b = int(3.0 * stt.RATE), int(4.8 * stt.RATE)  # только эхо
+        self.assertLess(stt.level_db(clean[a:b]), stt.level_db(mic[a:b]) - 10)
+        c = int(5.3 * stt.RATE)  # пользователь
+        self.assertGreater(stt.level_db(clean[c:c + 4000]), stt.level_db(user[c:c + 4000]) - 6)
+
+    def test_headphones_unchanged(self):
+        from bormotograf.transcribe import cancel_echo
+        from tests.test_hub import voiced
+
+        out = voiced([0.5, 1.5], 3.0, 120, seed=4)
+        mic = voiced([0.8, 2.0], 3.0, 210, seed=5)  # эха нет
+        self.assertIs(cancel_echo(mic, out), mic)
