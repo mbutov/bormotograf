@@ -223,14 +223,19 @@ def check(schema, args):
     for key in schema.get("required", []):
         if args.get(key) in (None, "", [], {}):
             raise ToolError(f"не задан {key}")
-    for key, value in args.items():
+    for key, value in list(args.items()):
         spec = props.get(key)
         if spec is None:
             raise ToolError(f"нет параметра {key}, есть: {', '.join(props) or 'никаких'}")
+        if value is None:  # клиенты шлют необязательные параметры явным null: как не заданные
+            del args[key]
+            continue
         kind = spec["type"]
         if kind == "number":
             ok = isinstance(value, (int, float)) and not isinstance(value, bool)
         elif kind == "integer":
+            if isinstance(value, float) and value.is_integer():  # 2.0 - тоже целое
+                value = args[key] = int(value)
             ok = isinstance(value, int) and not isinstance(value, bool)
         else:
             ok = isinstance(value, TYPES[kind])
@@ -442,8 +447,13 @@ class Server:
             return self.reply(msg.get("id") if isinstance(msg, dict) else None,
                               error=(-32600, "Invalid Request"))
         method, params, id_ = msg["method"], msg.get("params") or {}, msg.get("id")
+        if isinstance(id_, (list, dict, bool)):  # id - строка или число: ответить на такой запрос некуда
+            return self.reply(None, error=(-32600, "Invalid Request"))
+        if not isinstance(params, dict):  # параметры - только объект, позиционных у MCP нет
+            return None if id_ is None else self.reply(id_, error=(-32602, "Invalid params"))
         if method == "notifications/cancelled":
-            call = self.calls.get(params.get("requestId"))
+            request = params.get("requestId")
+            call = self.calls.get(request) if isinstance(request, (str, int, float)) else None
             if call:
                 call.cancel()
             return
@@ -468,7 +478,8 @@ class Server:
             name = params.get("name")
             if name not in self.handlers:
                 return self.reply(id_, error=(-32602, f"Unknown tool: {name}"))
-            call = Call(self, (params.get("_meta") or {}).get("progressToken"))
+            meta = params.get("_meta")
+            call = Call(self, meta.get("progressToken") if isinstance(meta, dict) else None)
             self.calls[id_] = call
             threading.Thread(target=self._call, args=(id_, call, name, params.get("arguments") or {}),
                              daemon=True).start()
@@ -588,7 +599,7 @@ class Server:
         pairs = [f"{label}={who}" for label, who in names.items()]
         if not pairs:
             raise ToolError("names пустой")
-        out = call.run("name", str(_path(transcript)), *pairs).strip()
+        out = call.run("name", "--", str(_path(transcript)), *pairs).strip()  # метка с "-" - не ключ
         return out or f"имена подставлены в {_path(transcript)}"
 
     def live_start(self, call, out=None, mic=None, speaker=None, me=None, them=None):
@@ -636,9 +647,18 @@ class Server:
 def serve():
     """Читать запросы из stdin до его закрытия: клиент закрыл - выходим."""
     server = Server()
+    import signal
+
+    def on_term(*_):  # клиент завершил сервер сигналом: закрыть chat и live, микрофон не остаётся открытым
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, on_term)
     try:
         for raw in sys.stdin.buffer:
-            server.handle_line(raw.decode("utf-8", "replace"))
+            try:
+                server.handle_line(raw.decode("utf-8", "replace"))
+            except Exception as e:  # noqa: BLE001 - одно негодное сообщение не обрывает связь с агентом
+                print(f"# bormo mcp: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
     except KeyboardInterrupt:
         pass
     finally:

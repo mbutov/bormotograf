@@ -44,6 +44,8 @@ def main():
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
+        # текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(prog="bormo", description="Распознавание и синтез русской речи")
     parser.add_argument("-V", "--version", action="version", version=f"bormotograf {version()}")
     sub = parser.add_subparsers(dest="command", required=True)

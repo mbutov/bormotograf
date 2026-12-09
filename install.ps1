@@ -29,9 +29,13 @@ Say "ставлю $package"
 # у sherpa-onnx может не быть готового пакета.
 # --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия).
 uv tool install --force --python 3.13 --refresh-package bormotograf $package
+# "Stop" не останавливает скрипт на коде возврата программы: без проверки дальше шли бы
+# setup прежней версии и "готово"
+if ($LASTEXITCODE) { Say "не удалось поставить $package"; throw "uv tool install: exit code $LASTEXITCODE" }
 $env:Path = "$(uv tool dir --bin);$env:Path"
 
 bormo setup
+if ($LASTEXITCODE) { Say "не удалось скачать модели"; throw "bormo setup: exit code $LASTEXITCODE" }
 # try: при $ErrorActionPreference = "Stop" вывод bormo в stderr прервал бы скрипт
 $version = try { bormo --version 2>$null } catch { $null }
 if (-not $version) { $version = $package }

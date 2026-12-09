@@ -26,6 +26,7 @@ from collections import namedtuple
 from pathlib import Path
 
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+DOWNLOAD_TIMEOUT_S = 60  # столько ждать ответа и очередного куска: зависшее соединение не держит команду вечно
 
 # Модель на Hugging Face: репозиторий, коммит, нужные файлы; name - каталог или
 # файл в релизе sherpa-onnx на GitHub (запасной источник и прежнее место),
@@ -86,7 +87,7 @@ def home():
 
 def _download(url, target):
     print(f"скачиваю {url}", file=sys.stderr, flush=True)
-    with urllib.request.urlopen(url) as src, open(target, "wb") as out:
+    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
         total = int(src.headers.get("Content-Length") or 0)
         done = 0
         while chunk := src.read(1 << 20):
@@ -95,6 +96,8 @@ def _download(url, target):
             if total:
                 print(f"\r  {done >> 20} / {total >> 20} МБ", end="", file=sys.stderr, flush=True)
         print(file=sys.stderr)
+    if total and done != total:  # связь оборвалась: http.client отдаёт короткий ответ без ошибки
+        raise OSError(f"загрузка {url} оборвалась: получено {done} из {total} байт")
 
 
 def _archive(release, name):

@@ -493,6 +493,7 @@ def wait(proc, feeders):
     asked = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: asked.set())
     stopped = False
+    grace = 0.0  # до этого времени ждём, что ffmpeg получил Ctrl+C сам
     while True:
         try:
             try:
@@ -506,9 +507,11 @@ def wait(proc, feeders):
                 asked.set()
         except KeyboardInterrupt:
             asked.set()
-            if not WINDOWS:
-                stopped = True  # Ctrl+C ffmpeg получил сам и закрывает файл
-        if asked.is_set() and not stopped:
+            if not WINDOWS and not grace:
+                # Ctrl+C в терминале ffmpeg получил сам и закрывает файл. Но сигнал мог прийти только
+                # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим
+                grace = time.monotonic() + 1
+        if asked.is_set() and not stopped and time.monotonic() >= grace:
             stopped = True
             if WINDOWS:
                 for feeder in feeders:  # сначала звук: ffmpeg допишет его до конца
@@ -545,6 +548,8 @@ def record(reconfigure=False, out=None):
         folder.mkdir(parents=True, exist_ok=True)
         ext = "mka" if settings["video"] == "none" else "mkv"
         target = folder / f"call-{datetime.now():%Y-%m-%d-%H%M%S}.{ext}"
+    if target.exists():  # ffmpeg (-n) чужой файл не перезапишет и сразу выйдет
+        raise SystemExit(f"файл {target} уже есть: укажите другой в -o")
     held = hold_sources(settings)
     keeper = threading.Event()
     if held:  # звук из журналов фонового процесса: тот же захват, что у live

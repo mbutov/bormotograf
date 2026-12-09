@@ -117,6 +117,18 @@ class McpTest(unittest.TestCase):
         time.sleep(0.1)
         self.assertEqual(len(self.sent), count)  # на уведомления не отвечают
 
+    def test_malformed_requests_get_errors(self):
+        """Параметры списком, id не строкой и не числом, _meta не объектом - ошибка в ответе, а не падение."""
+        self.server.handle_line('{"jsonrpc": "2.0", "id": 901, "method": "tools/call", "params": [1]}')
+        self.assertEqual(self.answer(901)["error"]["code"], -32602)
+        self.server.handle_line('{"jsonrpc": "2.0", "id": [1], "method": "ping"}')
+        self.assertEqual(self.sent[-1]["error"]["code"], -32600)
+        self.server.handle_line('{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": [1]}}')
+        self.server.handle_line('{"jsonrpc": "2.0", "method": "notifications/cancelled", "params": [1]}')
+        self.server.handle_line('{"jsonrpc": "2.0", "id": 902, "method": "tools/call", '
+                                '"params": {"name": "devices", "_meta": "x"}}')
+        self.assertEqual(self.answer(902)["result"]["content"][0]["text"], "devices")
+
     def test_arguments_checked(self):
         text, error = self.tool("say")
         self.assertTrue(error)
@@ -127,6 +139,17 @@ class McpTest(unittest.TestCase):
         self.assertTrue(error)
         text, error = self.tool("listen", lounder=True)
         self.assertTrue(error)
+
+    def test_null_and_whole_float_arguments(self):
+        """Необязательный параметр явным null - как не заданный, 2.0 для целого - целое."""
+        text, error = self.tool("say", text="да", voice=None, out=None)
+        self.assertFalse(error, text)
+        audio = self.tmp / "звонок.m4a"
+        audio.write_bytes(b"")
+        text, error = self.tool("transcribe", files=[str(audio)], num_speakers=2.0, out=None)
+        self.assertFalse(error, text)
+        self.assertIn("--num-speakers 2", text)
+        self.assertTrue(self.tool("transcribe", files=[str(audio)], num_speakers=2.5)[1])
 
     def test_say_text_via_stdin(self):
         text, error = self.tool("say", text="-v это не ключ", voice="denis")

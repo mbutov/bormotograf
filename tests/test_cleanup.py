@@ -37,6 +37,31 @@ class CleanupTest(unittest.TestCase):
             speakers.forget_old_records()
             self.assertEqual(sorted(p.name for p in voices.iterdir()), ["reference.json", "новая.json"])
 
+    def test_truncated_download_is_error(self):
+        """Связь оборвалась посреди файла: ошибка, а не обрезок на месте модели."""
+        import contextlib
+        import io
+        import socket
+        import threading
+
+        from bormotograf import models
+
+        srv = socket.create_server(("127.0.0.1", 0))
+
+        def serve():
+            conn, _ = srv.accept()
+            conn.recv(65536)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n" + b"x" * 1000)
+            conn.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            path = Path(tmp) / "model.onnx"
+            with self.assertRaises(OSError):
+                models._file(path, f"http://127.0.0.1:{srv.getsockname()[1]}/model.onnx")
+            self.assertEqual(list(Path(tmp).iterdir()), [])  # ни модели, ни .part
+        srv.close()
+
     def test_concurrent_model_download(self):
         import threading
 
