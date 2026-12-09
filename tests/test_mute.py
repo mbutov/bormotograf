@@ -79,6 +79,37 @@ class MuteTest(unittest.TestCase):
         self.assertEqual(told, [True, False])
         self.assertEqual(mute.restore_all(), 0)
 
+    def test_unreadable_state_leaves_mic_alone(self):
+        """pactl или ssh упал при чтении состояния: микрофон не трогать вслепую и сказать об этом."""
+        with mock.patch.dict(os.environ, {"PATH": "/nonexistent"}):  # pactl не найден
+            with mute.Muted() as muted:
+                self.assertFalse(muted.active)
+        self.assertIn("не трогаю", muted.problem)
+        self.assertFalse(self.history.exists())
+        self.assertFalse((models.home() / "muted.json").exists())
+        failing = mock.Mock(returncode=0, stdout="")  # пустой ответ - не "включён"
+        with mock.patch.object(mute.subprocess, "run", return_value=failing):
+            with self.assertRaises(mute.subprocess.SubprocessError):
+                mute.is_muted([], "headset")
+
+    def test_unmute_retried(self):
+        """Разовый сбой включения после фразы - повтор, микрофон не остаётся выключенным."""
+        real, calls = mute.set_muted, []
+
+        def flaky(prefix, source, muted):
+            calls.append(muted)
+            if not muted and calls.count(False) == 1:
+                raise OSError("связь")
+            real(prefix, source, muted)
+
+        with mock.patch.object(mute, "set_muted", side_effect=flaky), mock.patch.object(mute, "UNMUTE_PAUSE_S", 0):
+            with mute.Muted() as muted:
+                self.assertTrue(self.muted())
+        self.assertFalse(self.muted())
+        self.assertIsNone(muted.problem)
+        self.assertEqual(calls, [True, False, False])
+        self.assertFalse((models.home() / "muted.json").exists())
+
     def test_restore_after_crash(self):
         m = mute.Muted()
         m.__enter__()  # процесс упал посреди фразы: __exit__ не будет

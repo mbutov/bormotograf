@@ -24,6 +24,7 @@ import sys
 from . import models, sysmute
 
 TAIL_S = 0.4  # после фразы: отражения в комнате ещё доходят до микрофона
+UNMUTE_TRIES, UNMUTE_PAUSE_S = 3, 0.5  # включить микрофон после фразы - с повторами
 # LC_ALL=C: pactl переводит ответ ("Mute: да" в русской локали), а состояние читается по "yes"
 PACTL = "LC_ALL=C XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
 
@@ -61,9 +62,15 @@ def is_muted(prefix, source):
         return sysmute.is_muted(source)
     # без перевода (LC_ALL=C, по ssh - в PACTL): в русской локали pactl отвечает "Mute: да", и
     # выключенный пользователем микрофон считался бы включённым - после фразы мы включили бы его сами
+    # код выхода и сам ответ - проверять: упавшие pactl или ssh дают пустой вывод, и он читался бы
+    # как "включён" - bormo выключил бы и включил микрофон вслепую
     out = subprocess.run(_pactl(prefix, "get-source-mute", source), capture_output=True, text=True,
-                         timeout=10, env={**os.environ, "LC_ALL": "C"}).stdout
-    return out.strip().lower().endswith(("yes", "да"))
+                         timeout=10, check=True, env={**os.environ, "LC_ALL": "C"}).stdout.strip().lower()
+    if out.endswith(("yes", "да")):
+        return True
+    if out.endswith(("no", "нет")):
+        return False
+    raise subprocess.SubprocessError(f"pactl get-source-mute: непонятный ответ {out!r}")
 
 
 def set_muted(prefix, source, muted):
@@ -149,8 +156,12 @@ class Muted:
             return self
         try:
             self.prefix, self.source = target(self.mic, self.host)
-            if is_muted(self.prefix, self.source):
-                return self  # выключил пользователь - так и оставить
+            try:
+                if is_muted(self.prefix, self.source):
+                    return self  # выключил пользователь - так и оставить
+            except (OSError, subprocess.SubprocessError) as e:
+                self._fail(f"не удалось узнать, включён ли микрофон, - его не трогаю, фраза звучит с ним: {e}")
+                return self
             self.key = f"{self.host or 'local'}:{self.source}"
             command = restore_command(self.prefix, self.source)
             remember(self.key, command)  # сначала отметка, потом выключение
@@ -176,11 +187,15 @@ class Muted:
         import time
 
         time.sleep(TAIL_S)
-        try:
-            set_muted(self.prefix, self.source, False)
-        except (OSError, subprocess.SubprocessError) as e:
-            self._fail(f"не удалось включить микрофон после фразы, он остался выключенным: {e}")
-            return False
+        for attempt in range(UNMUTE_TRIES):  # сбой ssh или pactl бывает разовым, а без повтора микрофон
+            try:                             # остался бы выключенным до выхода рабочего процесса
+                set_muted(self.prefix, self.source, False)
+                break
+            except (OSError, subprocess.SubprocessError) as e:
+                if attempt == UNMUTE_TRIES - 1:
+                    self._fail(f"не удалось включить микрофон после фразы, он остался выключенным: {e}")
+                    return False
+                time.sleep(UNMUTE_PAUSE_S)
         forget(self.key)
         if self.notify:
             self.notify(self.key, None)
