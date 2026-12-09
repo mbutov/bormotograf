@@ -15,7 +15,7 @@ sherpa-onnx) для каждой распознанной фразы и груп
 
 Отпечатки голосов - биометрия: лежат только в <кэш моделей>/voices, наружу не
 выводятся. `bormo voices --forget Имя` удаляет человека из справочника.
-Отпечатки всех говорящих отдельной записи (voices/<расшифровка>.json) нужны,
+Отпечатки всех говорящих отдельной записи (voices/records/<расшифровка>.json) нужны,
 только пока им подбирают имена: через KEEP_DAYS дней без изменений они
 удаляются, справочник (reference.json) остаётся.
 """
@@ -140,6 +140,29 @@ def _reference_path():
     return models.voices() / "reference.json"
 
 
+def _records():
+    """Каталоги с отпечатками говорящих отдельных записей: свой и прежний (до 0.6.1 - рядом со справочником)."""
+    folders = [models.voices() / "records", models.voices()]
+    return [f for f in folders if f.is_dir()]
+
+
+def _record_files():
+    return [file for folder in _records() for file in folder.glob("*.json")
+            if (folder.name, file.name) != ("voices", "reference.json") and file != _reference_path()]
+
+
+def _record_path(key, create=False):
+    """Файл отпечатков записи key. В своём каталоге: запись с именем "reference" не затирает справочник."""
+    folder = models.voices() / "records"
+    if create:
+        folder.mkdir(exist_ok=True)
+    path = folder / f"{key}.json"
+    legacy = models.voices() / f"{key}.json"
+    if not create and not path.exists() and legacy.exists() and legacy != _reference_path():
+        return legacy  # расшифровка сделана прежней версией
+    return path
+
+
 def load_reference():
     path = _reference_path()
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -187,7 +210,7 @@ def label(phrases, samples, key, speakers=0):
             who = f"Говорящий {numbers[speaker]}"
         out.append((start, who, text))
     labels_of = {sp: names.get(sp) or f"Говорящий {numbers.get(sp, '?')}" for sp in prints}
-    (models.voices() / f"{key}.json").write_text(
+    _record_path(key, create=True).write_text(
         json.dumps({labels_of[sp]: data for sp, data in prints.items()}, ensure_ascii=False), encoding="utf-8"
     )
     forget_old_records()
@@ -197,9 +220,9 @@ def label(phrases, samples, key, speakers=0):
 def forget_old_records(days=KEEP_DAYS):
     """Удалить отпечатки говорящих записей, к которым не возвращались days дней."""
     cutoff = time.time() - days * 86400
-    for file in models.voices().glob("*.json"):
+    for file in _record_files():
         try:
-            if file.name != "reference.json" and file.stat().st_mtime < cutoff:
+            if file.stat().st_mtime < cutoff:
                 file.unlink()
         except OSError:
             pass
@@ -227,23 +250,41 @@ def name(path, pairs):
         if not new.strip():
             raise SystemExit(f"нужно 'Говорящий N=Имя': {pair}")
         mapping[old.strip()] = new.strip()
-    text = path.read_text(encoding="utf-8")
-    for old, new in mapping.items():
-        text = re.sub(rf"^(\[[\d:]+\] ){re.escape(old)}: ", rf"\g<1>{new}: ", text, flags=re.M)
+    replaced = dict.fromkeys(mapping, 0)
+
+    def rename(m):  # все пары одним проходом: "А=Б" "Б=А" меняет местами, а не сливает
+        who = m.group(2)
+        if who not in mapping:
+            return m.group(0)
+        replaced[who] += 1
+        return f"{m.group(1) or ''}{mapping[who]}: "
+
+    text = re.sub(r"^(\[[\d:]+\] )?([^:\[\]]{1,60}?): ", rename, path.read_text(encoding="utf-8"), flags=re.M)
+    voices_file = _record_path(path.stem)
+    voices = json.loads(voices_file.read_text(encoding="utf-8")) if voices_file.exists() else {}
+    missing = [old for old in mapping if not replaced[old] and old not in voices]
+    if missing:
+        raise SystemExit(f"в {path.name} нет говорящих: {', '.join(missing)} (кто есть - bormo speakers {path})")
     path.write_text(text, encoding="utf-8")
-    voices_file = models.voices() / f"{path.stem}.json"
     remembered = 0
-    if voices_file.exists():
-        voices = json.loads(voices_file.read_text(encoding="utf-8"))
+    if voices:
         reference = load_reference()
+        renamed = {}
         for old, new in mapping.items():
-            if old in voices:
-                reference.setdefault(new, []).append(voices[old]["embedding"])
-                voices[new] = voices.pop(old)
-                remembered += 1
+            if old not in voices:
+                continue
+            vector = voices[old]["embedding"]
+            if vector in reference.get(old, ()):  # исправление имени: у прежнего человека этот голос убрать
+                reference[old].remove(vector)
+                if not reference[old]:
+                    del reference[old]
+            reference.setdefault(new, []).append(vector)
+            renamed[old] = new
+            remembered += 1
         save_reference(reference)
+        voices = {renamed.get(label, label): data for label, data in voices.items()}
         voices_file.write_text(json.dumps(voices, ensure_ascii=False), encoding="utf-8")
-    print(f"имена подставлены: {len(mapping)}, голосов запомнено: {remembered}")
+    print(f"имена подставлены: {len(mapping)}, реплик: {sum(replaced.values())}, голосов запомнено: {remembered}")
 
 
 ADD_MIN_S = 10  # для отпечатка нужно хотя бы столько речи
@@ -283,9 +324,7 @@ def list_voices(forget=None):
             raise SystemExit(f"в справочнике нет '{forget}'")
         del reference[forget]
         save_reference(reference)
-        for file in models.voices().glob("*.json"):
-            if file.name == "reference.json":
-                continue
+        for file in _record_files():
             data = json.loads(file.read_text(encoding="utf-8"))
             if data.pop(forget, None) is not None:
                 file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

@@ -2,9 +2,9 @@
 
 Любой формат, который читает ffmpeg (через PyAV, ставить ffmpeg не надо):
 голосовые (ogg, m4a, mp3), записи встреч (wav, mkv, mp4). Длинная запись
-режется на фразы детектором речи, каждая строка - "[ММ:СС] текст".
+режется на фразы детектором речи, каждая строка - "[ЧЧ:ММ:СС] текст".
 
-С --speakers строки - "[ММ:СС] Кто: текст" (см. speakers.py), расшифровка
+С --speakers строки - "[ЧЧ:ММ:СС] Кто: текст" (см. speakers.py), расшифровка
 пишется в <запись>.txt (или -o): её потом правит `bormo name`.
 
 Запись `bormo record` с дорожками "микрофон" и "собеседники" распознаётся
@@ -210,6 +210,8 @@ def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me=
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
     titles = track_titles(path)
+    if not titles:  # запись экрана без звука: иначе - IndexError из декодера
+        raise SystemExit(f"в файле {path} нет звуковой дорожки")
     if MIC_TRACK in titles and THEM_TRACK in titles:
         return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them)
     samples = load(path)
@@ -238,7 +240,12 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
             if recognizer is None:
                 lower_priority()
                 recognizer = stt.Recognizer()
-            labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them)
+            import av
+
+            try:
+                labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them)
+            except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
+                raise SystemExit(f"не удалось прочитать {path}: {e}") from None
         lines = []
         for start, who, text in labeled:
             line = f"{who}: {text}" if who else text

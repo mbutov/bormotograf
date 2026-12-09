@@ -13,5 +13,19 @@ class StampTest(unittest.TestCase):
         self.assertEqual(stamp(36000), "10:00:00")
 
 
+
+class NoAudioTest(unittest.TestCase):
+    def test_file_without_audio_track(self):
+        """Запись экрана без звука - сообщение, а не IndexError из декодера."""
+        from unittest import mock
+
+        from bormotograf import transcribe
+
+        with mock.patch.object(transcribe, "track_titles", return_value=[]):
+            with self.assertRaises(SystemExit) as caught:
+                transcribe.labeled_phrases("экран.mp4", recognize=None)
+        self.assertIn("нет звуковой дорожки", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

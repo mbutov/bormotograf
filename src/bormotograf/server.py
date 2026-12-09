@@ -755,7 +755,8 @@ def serve(idle_min=None):
             import numpy as np
 
             return recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
-        if transcribe.duration(msg["path"]) > MAX_FILE_S:
+        seconds = transcribe.duration(msg["path"])
+        if not seconds or seconds > MAX_FILE_S:  # без длительности в заголовке (webm, незакрытый mkv) - как длинный
             raise LocalOnly
         with asr_lock:
             return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",

@@ -363,4 +363,6 @@ def voices():
     """Отпечатки голосов - биометрия: только здесь, наружу не выводить."""
     path = home() / "voices"
     path.mkdir(exist_ok=True)
+    if sys.platform != "win32":
+        os.chmod(path, 0o700)  # при общедоступном домашнем каталоге отпечатки читали бы другие пользователи
     return path
