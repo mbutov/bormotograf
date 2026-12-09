@@ -123,6 +123,12 @@ def trim(path, limit=LOG_MAX, keep=LOG_KEEP):
         pass
 
 
+def asr_key(asr):
+    """Модель подписки: None - модель по умолчанию, в том числе названная явно (`--asr ru-en`).
+    Иначе фраза распознавалась бы дважды, под ключами None и "ru-en"."""
+    return None if asr in (None, "", models.DEFAULT_ASR) else asr
+
+
 def _spawn(idle_min=None):
     trim(_log_path())
     log = open(_log_path(), "a", encoding="utf-8")
@@ -130,7 +136,9 @@ def _spawn(idle_min=None):
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
-    for name in ("BORMO_MIC", "BORMO_SPEAKER"):  # устройства называет каждая команда сама
+    # устройства и модель распознавания каждая команда называет сама: иначе `chat --asr ru`,
+    # запустивший фоновый процесс, сменил бы модель по умолчанию всем следующим клиентам
+    for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR"):
         env.pop(name, None)
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -626,7 +634,7 @@ class Server:
             try:
                 if msg.get("asr") and msg["asr"] not in models.ASR:  # иначе на этом падала бы каждая фраза
                     raise SystemExit(f"нет модели распознавания {msg['asr']}, есть: {', '.join(models.ASR)}")
-                sid, names, paths = self.hub.subscribe(specs, send, msg.get("asr"), msg.get("since"),
+                sid, names, paths = self.hub.subscribe(specs, send, asr_key(msg.get("asr")), msg.get("since"),
                                                        bool(msg.get("raw")), msg.get("mic_flags") or (),
                                                        bool(msg.get("interrupt")), msg.get("voice"))
             except SystemExit as e:

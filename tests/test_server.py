@@ -223,6 +223,26 @@ class ConnectTest(unittest.TestCase):
                 self.assertIsNone(server._connect())
 
 
+class SpawnEnvTest(unittest.TestCase):
+    def test_background_model_not_from_launcher(self):
+        """`chat --asr ru`, запустивший фоновый процесс, не меняет модель по умолчанию всем (#10)."""
+        import tempfile
+        from unittest import mock
+
+        from bormotograf import models, server
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict("os.environ", {"BORMO_MODELS": tmp, "BORMO_ASR": "ru", "BORMO_MIC": "x"}), \
+                mock.patch.object(server.subprocess, "Popen") as popen:
+            server._spawn()
+        env = popen.call_args.kwargs["env"]
+        self.assertNotIn("BORMO_ASR", env)
+        self.assertNotIn("BORMO_MIC", env)
+        self.assertIsNone(server.asr_key(models.DEFAULT_ASR))  # явная модель по умолчанию - та же подписка
+        self.assertIsNone(server.asr_key(None))
+        self.assertEqual(server.asr_key("ru"), "ru")
+
+
 class FollowTest(unittest.TestCase):
     """follow(): переподключение без потерь и повторов, когда источников два."""
 
