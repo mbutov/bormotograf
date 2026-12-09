@@ -594,18 +594,22 @@ class Hub:
         self.said.add(host, time.time() if start is None else start, to_rate(samples, rate), text)
 
     def _agent_voice(self, source, started, samples):
-        """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя.
+        """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя."""
+        tail = int(SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
+        reference = self.said.audio(source.key[2], started - SAID_TAIL_S, len(samples) + tail)
+        return self._residual(source, started, samples, reference, tail, "голос агента")
+
+    def _residual(self, source, started, samples, reference, tail, what):
+        """После подавителя во фразе остался только остаток вычтенного звука (reference - образец
+        с SAID_TAIL_S до начала фразы, tail сэмплов запаса на задержку).
 
         Остаток - если в каждом окне RESIDUAL_WINDOW_S, где что-то слышно, фраза и намного тише
-        голоса агента (AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал
-        больше AEC_REMOVED_DB. Одного сравнения с голосом агента мало: это цифровой образец,
-        а на тихом микрофоне (массив микрофонов ноутбука) живой пользователь тоже тише его на
-        20 дБ и больше. По окнам - потому что остаток начала ответа и перебивший пользователь
-        бывают одной фразой.
+        образца (AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал больше
+        AEC_REMOVED_DB. Одного сравнения с образцом мало: это цифровой звук, а на тихом
+        микрофоне (массив микрофонов ноутбука) живой пользователь тоже тише его на 20 дБ и
+        больше. По окнам - потому что остаток эха и пользователь бывают одной фразой.
         """
         n = len(samples)
-        tail = int(SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
-        reference = self.said.audio(source.key[2], started - SAID_TAIL_S, n + tail)
         raw = journal.Reader(source.path, rate=stt.RATE).audio(started, started + n / stt.RATE)
         step = int(RESIDUAL_WINDOW_S * stt.RATE)
         verdicts = []
@@ -613,12 +617,12 @@ class Hub:
             after = level_db(samples[i:i + step])
             if after <= QUIET_DB:
                 continue
-            said_db = level_db(reference[i:i + step + tail])
+            ref_db = level_db(reference[i:i + step + tail])
             before = level_db(raw[i:i + step]) if len(raw) > i else after
-            verdicts.append(said_db > QUIET_DB and after - said_db < AEC_RESIDUAL_DB
+            verdicts.append(ref_db > QUIET_DB and after - ref_db < AEC_RESIDUAL_DB
                             and after - before < -AEC_REMOVED_DB)
             debug(f"mic: фраза {started:.2f} +{i / stt.RATE:.1f} с: после подавителя {after:.1f} дБ,"
-                  f" до {before:.1f} дБ, голос агента {said_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
+                  f" до {before:.1f} дБ, {what} {ref_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
         return all(verdicts)
 
     def paired_out(self, mic):
@@ -637,14 +641,11 @@ class Hub:
         if out is None:
             return False
         end = started + len(samples) / stt.RATE
-        reference = journal.Reader(out.path, rate=stt.RATE).audio(started, end)  # своё чтение: у потока выхода своя позиция
+        reader = journal.Reader(out.path, rate=stt.RATE)  # своё чтение: у потока выхода своя позиция
         if aec == "out":  # микрофон уже очищен: остаток эха - намного тише выхода
-            out_db = level_db(reference)
-            echo = out_db > QUIET_DB and level_db(samples) - out_db < AEC_RESIDUAL_DB
-            debug(f"mic: фраза {started:.2f}: после подавителя {level_db(samples):.1f} дБ, выход {out_db:.1f} дБ"
-                  f" - {'остаток эха' if echo else 'речь'}")
-            return echo
-        return echo_similarity(samples, reference) > ECHO_ENVELOPE
+            reference = reader.audio(started - SAID_TAIL_S, end)
+            return self._residual(source, started, samples, reference, int(SAID_TAIL_S * stt.RATE), "выход")
+        return echo_similarity(samples, reader.audio(started, end)) > ECHO_ENVELOPE
 
     def _worker(self):
         while True:
