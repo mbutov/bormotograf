@@ -229,7 +229,7 @@ sherpa-onnx.
 ## Optional
 
 - Silero TTS (голоса xenia, baya, kseniya, aidar, eugene):
-  torch и модель ставит первый `bormo say --engine silero`
+  torch и модель ставит первый `bormo say --voice xenia` (движок - по голосу)
   (около 1 ГБ на диске).
   Лицензия моделей CC BY-NC-SA 4.0 - только некоммерческое использование.
 - Голос `ruslan` - только некоммерческое использование.

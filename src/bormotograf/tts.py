@@ -88,6 +88,21 @@ def _join(parts, rate):
     return np.concatenate([lead] + [x for p in parts for x in (p, pause)])
 
 
+def resolve(engine=None, voice=None):
+    """Движок и голос для say. Без движка - по имени голоса (голоса Silero и Piper не пересекаются).
+    Голос другого движка или неизвестный - ошибка со списком голосов, а не молча голос по умолчанию."""
+    if engine is None:
+        engine = "silero" if voice in SILERO_VOICES else "piper"
+    own = SILERO_VOICES if engine == "silero" else tuple(models.VOICES)
+    if voice is None or voice in own:
+        return engine, voice
+    if voice in SILERO_VOICES or voice in models.VOICES:
+        other = "piper" if engine == "silero" else "silero"
+        raise SystemExit(f"голос {voice} - у движка {other}, а не {engine}: --engine {other} или без --engine")
+    raise SystemExit(f"нет голоса {voice}, есть: Piper - {', '.join(models.VOICES)}; "
+                     f"Silero - {', '.join(SILERO_VOICES)}")
+
+
 def engine(name="piper", voice=None, speed=1.0):
     if name == "silero":
         return Silero(voice or "xenia")

@@ -66,7 +66,7 @@ def main():
 
     p = sub.add_parser("say", help="озвучить текст (аргумент или stdin)")
     p.add_argument("text", nargs="*")
-    p.add_argument("--engine", choices=("piper", "silero"), default="piper")
+    p.add_argument("--engine", choices=("piper", "silero"), help="по умолчанию - по голосу, без голоса - piper")
     p.add_argument("--voice", help=f"Piper: {', '.join(models.VOICES)}; Silero: xenia, baya, kseniya, aidar, eugene")
     p.add_argument("--speed", type=float, default=1.0, help="только Piper, 1.0 - обычная")
     p.add_argument("--speaker", help="выход: часть имени или id")
@@ -171,7 +171,9 @@ def main():
         list_devices()
     elif args.command == "say":
         from . import server
+        from .tts import resolve
 
+        args.engine, args.voice = resolve(args.engine, args.voice)
         text = " ".join(args.text) or sys.stdin.read()
         if args.dry_run:
             from .speech import speakable

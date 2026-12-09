@@ -82,9 +82,10 @@ TOOLS = [
             "text": _text("что сказать"),
             "voice": _text("голос: Piper - dmitri (по умолчанию), denis, irina; "
                            "Silero - xenia, baya, kseniya, aidar, eugene"),
-            "engine": {"type": "string", "enum": ["piper", "silero"], "default": "piper",
+            "engine": {"type": "string", "enum": ["piper", "silero"],
                        "description": "синтез: piper - быстрый, silero - естественнее, "
-                                      "первый вызов ставит torch (несколько минут)"},
+                                      "первый вызов ставит torch (несколько минут); "
+                                      "по умолчанию - по голосу, без голоса - piper"},
             "speed": {"type": "number", "default": 1.0, "description": "только Piper, 1.0 - обычная"},
             "out": _text("записать в файл вместо динамиков: wav, ogg (Opus), mp3, m4a; "
                          "абсолютный путь"),
@@ -517,8 +518,10 @@ class Server:
 
     # --- инструменты ------------------------------------------------------
 
-    def say(self, call, text, voice=None, engine="piper", speed=1.0, out=None, mute_mic=False):
-        args = ["say", "--engine", engine, "--speed", str(speed)]
+    def say(self, call, text, voice=None, engine=None, speed=1.0, out=None, mute_mic=False):
+        args = ["say", "--speed", str(speed)]
+        if engine:
+            args += ["--engine", engine]
         if mute_mic:
             args.append("--mute-mic")
         if voice:
