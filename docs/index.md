@@ -729,9 +729,13 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
 (transformers, faster-whisper и др.): одна и та же модель не скачивается дважды.
 
 * Версии моделей закреплены, обновление `bormo` не подменяет их молча.
+  Файлы не с Hugging Face (Silero, детектор речи, запасные архивы с GitHub)
+  сверяются с закреплёнными контрольными суммами:
+  подменённый или перезалитый файл `bormo` не возьмёт.
 * Зеркало Hugging Face - переменная `HF_ENDPOINT`,
   например `HF_ENDPOINT=https://hf-mirror.com`.
-* `HF_HUB_OFFLINE=1` - не обращаться к сети, брать только скачанное.
+* `HF_HUB_OFFLINE=1` - не обращаться к сети, брать только скачанное,
+  в том числе не с Hugging Face.
 * Если Hugging Face недоступен,
   модель скачивается из релизов
   [sherpa-onnx на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases) в

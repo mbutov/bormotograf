@@ -32,6 +32,29 @@ DOWNLOAD_TIMEOUT_S = 60  # столько ждать ответа и очере�
 # файл в релизе sherpa-onnx на GitHub (запасной источник и прежнее место),
 # release - раздел релизов.
 HfModel = namedtuple("HfModel", "name repo revision files release")
+
+# sha256 файлов, которые качаются не с Hugging Face (у него свои хеши): релизы sherpa-onnx на GitHub
+# (запасной источник) и Silero. Подменённый или перезалитый файл - ошибка, а не молча другая модель:
+# Silero TTS - pickle, загрузка подменённого - выполнение чужого кода.
+SHA256 = {
+    "silero_vad.onnx": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
+    "silero-v5_5_ru.pt": "50081637b602126ee06cb3bc8a744d25651d2da149ee8864b9a379bfdd934437",
+    "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx":
+        "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+    "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2":
+        "e4221f872c942dd8b552df3c855eb7a7a01ab11893a0aceae7578bef2b5b2b23",
+    "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2":
+        "f9620a0099019c6afcee26525ef9ed3297fa50dd5691c1902af0c948fc1a470b",
+    "vits-piper-ru_RU-dmitri-medium.tar.bz2": "c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660",
+    "vits-piper-ru_RU-denis-medium.tar.bz2": "efa4c18e0b5e32b81d1b6df36b9d312831e5d545200e27848ef926a4cd930300",
+    "vits-piper-ru_RU-irina-medium.tar.bz2": "1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008",
+    "vits-piper-ru_RU-ruslan-medium.tar.bz2": "0690b1cad01f86e8db9ba988af24898bdc1af774e23cb2e46b9c730269b6fd83",
+}
+
+# Каталоги по шаблону "каталог/**": модель готова, только если в нём есть эти файлы, а не просто каталог
+# (загрузку могли прервать на середине каталога).
+REQUIRED_IN = {"espeak-ng-data": ("phondata", "phonindex", "phontab", "intonations", "ru_dict", "en_dict",
+                                  "lang", "voices")}
 GIGAAM_FILES = ["encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "LICENSE", "README.md"]
 
 # Распознавание: GigaAM (MIT), с пунктуацией. По умолчанию v4 - русский и
@@ -85,7 +108,17 @@ def home():
     return path
 
 
-def _download(url, target):
+def offline():
+    """HF_HUB_OFFLINE=1: не обращаться к сети ни за чем, брать только скачанное."""
+    from huggingface_hub import constants
+
+    return bool(constants.HF_HUB_OFFLINE)
+
+
+def _download(url, target, sha256=None):
+    if offline():
+        raise SystemExit(f"нет модели {url.rsplit('/', 1)[-1]}, а HF_HUB_OFFLINE=1 запрещает сеть: "
+                         f"скачать - bormo setup без HF_HUB_OFFLINE")
     print(f"скачиваю {url}", file=sys.stderr, flush=True)
     with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
         total = int(src.headers.get("Content-Length") or 0)
@@ -98,6 +131,9 @@ def _download(url, target):
         print(file=sys.stderr)
     if total and done != total:  # связь оборвалась: http.client отдаёт короткий ответ без ошибки
         raise OSError(f"загрузка {url} оборвалась: получено {done} из {total} байт")
+    if sha256 and _sha256(target) != sha256:
+        raise OSError(f"{url}: контрольная сумма не совпала с закреплённой - файл подменён или перезалит, "
+                      f"bormo его не возьмёт")
 
 
 def _archive(release, name):
@@ -107,9 +143,9 @@ def _archive(release, name):
         return path
     with tempfile.TemporaryDirectory(dir=home()) as tmp:
         archive = Path(tmp) / f"{name}.tar.bz2"
-        _download(f"{RELEASES}/{release}/{name}.tar.bz2", archive)
+        _download(f"{RELEASES}/{release}/{name}.tar.bz2", archive, SHA256.get(archive.name))
         with tarfile.open(archive) as tar:
-            tar.extractall(tmp, filter="data")
+            _extract(tar, tmp)
         try:
             (Path(tmp) / name).rename(path)
         except OSError:  # другой процесс скачал ту же модель раньше
@@ -118,12 +154,27 @@ def _archive(release, name):
     return path
 
 
+def _extract(tar, target):
+    """Распаковать без путей наружу и ссылок. filter="data" есть с Python 3.10.12 и 3.11.4,
+    пакет же ставится и на более ранние 3.10 и 3.11 - там те же проверки вручную."""
+    if hasattr(tarfile, "data_filter"):
+        tar.extractall(target, filter="data")
+        return
+    root = Path(target).resolve()
+    for member in tar.getmembers():
+        dest = (root / member.name).resolve()
+        if not (member.isfile() or member.isdir()) or os.path.isabs(member.name) or \
+                (dest != root and root not in dest.parents):
+            raise OSError(f"архив модели с недопустимым элементом {member.name}")
+    tar.extractall(target)
+
+
 def _file(path, url):
     """Одиночный файл модели: свой временный файл у каждого процесса, подмена целиком."""
     if not path.is_file():
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
         try:
-            _download(url, tmp)
+            _download(url, tmp, SHA256.get(path.name))
             try:
                 os.replace(tmp, path)
             except OSError:  # Windows: файл другого процесса уже на месте и открыт
@@ -154,12 +205,13 @@ def _cached(model):
 
 
 def complete(path, model):
-    """Все нужные файлы модели на месте (шаблоны вроде espeak-ng-data/** - хотя бы каталог)."""
+    """Все нужные файлы модели на месте (шаблоны вроде espeak-ng-data/** - главные файлы каталога)."""
     if path.is_file():
         return path.name == model.name
     for f in model.files:
         if f.endswith("/**"):
-            if not (path / f[:-3]).is_dir():
+            folder = path / f[:-3]
+            if not folder.is_dir() or not all((folder / x).exists() for x in REQUIRED_IN.get(f[:-3], ())):
                 return False
         elif not (path / f).is_file():
             return False
@@ -307,6 +359,9 @@ def _model_dir(model):
         return path
     legacy = home() / model.name
     if legacy.is_dir() and not complete(legacy, model):
+        if offline():  # недокачанное не удалять: скачать заново всё равно нельзя
+            raise SystemExit(f"модель {model.name} скачана не полностью, а HF_HUB_OFFLINE=1 запрещает сеть: "
+                             f"докачать - bormo setup без HF_HUB_OFFLINE")
         shutil.rmtree(legacy, ignore_errors=True)  # недокачанный - заново
     return _archive(model.release, model.name)  # каталог bormotograf, как раньше
 

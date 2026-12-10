@@ -72,5 +72,86 @@ class ImportLegacyTest(unittest.TestCase):
                 self.assertIsNone(models._from_hf(self.model))
 
 
+class DownloadTest(unittest.TestCase):
+    """Файлы не с Hugging Face: закреплённые суммы, HF_HUB_OFFLINE, распаковка, неполный каталог (#48)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def test_every_non_hf_file_pinned(self):
+        names = [models.VAD, "silero-v5_5_ru.pt", models.EMBEDDING.name,
+                 *(f"{m.name}.tar.bz2" for m in models.ASR.values()),
+                 *(f"{m[0].name}.tar.bz2" for m in models.VOICES.values())]
+        self.assertEqual(sorted(names), sorted(models.SHA256))
+        from bormotograf import tts
+
+        self.assertTrue(tts.SILERO_URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
+
+    def test_checksum_mismatch_rejected(self):
+        source = self.root / "model.onnx"
+        source.write_bytes(b"weights")
+        target = self.root / "got"
+        models._download(source.as_uri(), target, hashlib.sha256(b"weights").hexdigest())
+        with self.assertRaises(OSError):
+            models._download(source.as_uri(), target, hashlib.sha256(b"other").hexdigest())
+        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.root / "home")}), \
+                mock.patch.dict(models.SHA256, {"vad.onnx": "0" * 64}):
+            with self.assertRaises(OSError):
+                models._file(models.home() / "vad.onnx", source.as_uri())
+            self.assertEqual(list(models.home().iterdir()), [])  # подменённый файл не остался
+
+    def test_offline_does_not_download(self):
+        from huggingface_hub import constants
+
+        source = self.root / "model.onnx"
+        source.write_bytes(b"weights")
+        with mock.patch.object(constants, "HF_HUB_OFFLINE", True):
+            with self.assertRaises(SystemExit) as e:
+                models._download(source.as_uri(), self.root / "got")
+        self.assertIn("HF_HUB_OFFLINE", str(e.exception.code))
+        self.assertFalse((self.root / "got").exists())
+
+    def test_partial_espeak_data_incomplete(self):
+        model = models.HfModel("voice", "org/voice", "c0ffee", ["voice.onnx", "espeak-ng-data/**"], "tts")
+        data = self.root / "espeak-ng-data"
+        data.mkdir()
+        (self.root / "voice.onnx").write_bytes(b"x")
+        (data / "phondata").write_bytes(b"x")
+        self.assertFalse(models.complete(self.root, model))  # загрузку прервали на середине каталога
+        for name in models.REQUIRED_IN["espeak-ng-data"]:
+            (data / name).write_bytes(b"x")
+        self.assertTrue(models.complete(self.root, model))
+
+    def test_extract_without_data_filter(self):
+        """Python до 3.10.12 и 3.11.4 без filter="data": пути наружу и ссылки отвергаются."""
+        import io
+        import tarfile
+
+        def archive(*members):
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w") as tar:
+                for name, kind in members:
+                    info = tarfile.TarInfo(name)
+                    info.type = kind
+                    data = b"x" if kind == tarfile.REGTYPE else b""
+                    info.size = len(data)
+                    if kind == tarfile.SYMTYPE:
+                        info.linkname = "/etc/passwd"
+                    tar.addfile(info, io.BytesIO(data))
+            buf.seek(0)
+            return tarfile.open(fileobj=buf)
+
+        old = SimpleNamespace(**{k: getattr(tarfile, k) for k in dir(tarfile) if k != "data_filter"})
+        with mock.patch.object(models, "tarfile", old):
+            models._extract(archive(("m/model.onnx", tarfile.REGTYPE)), self.root / "ok")
+            self.assertTrue((self.root / "ok" / "m" / "model.onnx").is_file())
+            for bad in (("../evil", tarfile.REGTYPE), ("m/link", tarfile.SYMTYPE)):
+                with self.assertRaises(OSError):
+                    models._extract(archive(bad), self.root / "bad")
+        self.assertFalse((self.root / "evil").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
