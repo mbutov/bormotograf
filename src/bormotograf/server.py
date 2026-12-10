@@ -165,17 +165,37 @@ def _supervisor_alive():
 
 
 _gave_up = False  # фоновый процесс не поднялся: в этой команде больше не ждать
+_why = None  # почему эта команда работает без фонового процесса, если не "не запустился"
+
+
+def _no_server_note():
+    return _why or f"# фоновый процесс не запустился, см. {_log_path()}"
+
+
+def _subscribers(info):
+    """Сколько клиентов слушают фразы у процесса; старый (до счёта подписок) - сколько запросов в работе."""
+    try:
+        answer = _call(info, {"cmd": "ping"}, timeout=5)
+    except (OSError, ValueError):
+        return 0
+    return answer["listening"] if "listening" in answer else answer.get("queued", 0)
 
 
 def _connect(idle_min=None):
     """Данные живого процесса текущей версии; при необходимости запустить его."""
-    global _gave_up
+    global _gave_up, _why
     if _gave_up:
         return None
     info = _read_info()
     if _alive(info):
         if info.get("version") == _version():
             return info
+        busy = _subscribers(info)
+        if busy:  # live на звонке или chat у другой версии bormo не обрывать: эта команда - без него
+            _gave_up = True
+            _why = (f"# фоновый процесс другой версии bormo ({info.get('version', '?').split()[0]}) "
+                    f"слушает для {busy} клиентов, работаю без него")
+            return None
         try:  # после обновления bormo старый процесс уступает место новому (и сторож с ним)
             _call(info, {"cmd": "stop"}, timeout=30)
         except (OSError, ValueError):
@@ -224,7 +244,7 @@ def _request(message):
         return None
     info = _connect()
     if info is None:
-        print(f"# фоновый процесс не запустился, см. {_log_path()}", file=sys.stderr)
+        print(_no_server_note(), file=sys.stderr)
         return None
     try:
         answer = _call(info, message)
@@ -263,7 +283,7 @@ def listen(**message):
         return None
     info = _connect()
     if info is None:
-        print(f"# фоновый процесс не запустился, см. {_log_path()}", file=sys.stderr)
+        print(_no_server_note(), file=sys.stderr)
         return None
     try:
         conn = socket.create_connection(("127.0.0.1", info["port"]), timeout=30)
@@ -764,7 +784,8 @@ def start(idle_min=None):
         return 0
     info = _connect(idle_min)
     if not info:
-        print(f"фоновый процесс не запустился, журнал: {_log_path()}", file=sys.stderr)
+        print(_why.lstrip("# ") + "; заменить его - bormo serve --stop, потом bormo serve" if _why
+              else f"фоновый процесс не запустился, журнал: {_log_path()}", file=sys.stderr)
         return 1
     idle = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
     print(f"фоновый процесс {info['pid']} запущен, порт {info['port']}, выход после {idle:g} мин простоя; "

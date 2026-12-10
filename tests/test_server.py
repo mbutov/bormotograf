@@ -269,6 +269,50 @@ class SlowSubscriberTest(unittest.TestCase):
                 self.fail("соединение клиента, который не читал, не закрыто")
 
 
+class OtherVersionTest(unittest.TestCase):
+    """Процесс другой версии со слушающими клиентами не останавливается (#80)."""
+
+    def setUp(self):
+        from bormotograf import server as srv
+
+        self.srv = srv
+        srv._gave_up, srv._why = False, None
+        self.addCleanup(setattr, srv, "_gave_up", False)
+        self.addCleanup(setattr, srv, "_why", None)
+
+    def connect(self, ping):
+        from unittest import mock
+
+        calls = []
+
+        def call(info, message, timeout=None):
+            calls.append(message["cmd"])
+            return ping
+
+        info = {"pid": 1, "port": 1, "key": "k", "version": "0.5.0 abc"}
+        with mock.patch.object(self.srv, "_read_info", return_value=info), \
+                mock.patch.object(self.srv, "_alive", return_value=True), \
+                mock.patch.object(self.srv, "_version", return_value="0.6.1 def"), \
+                mock.patch.object(self.srv, "_call", side_effect=call), \
+                mock.patch.object(self.srv, "_supervisor_alive", return_value=True), \
+                mock.patch.object(self.srv, "START_TIMEOUT_S", 0.3):
+            return self.srv._connect(), calls
+
+    def test_busy_other_version_kept(self):
+        info, calls = self.connect({"ok": True, "queued": 0, "listening": 1})
+        self.assertIsNone(info)
+        self.assertEqual(calls, ["ping"])  # не stop
+        self.assertIn("другой версии bormo (0.5.0) слушает для 1", self.srv._no_server_note())
+
+    def test_old_process_without_listening_count(self):
+        _, calls = self.connect({"ok": True, "queued": 2})  # до #77: подписки - в queued
+        self.assertEqual(calls, ["ping"])
+
+    def test_idle_other_version_replaced(self):
+        _, calls = self.connect({"ok": True, "queued": 0, "listening": 0})
+        self.assertEqual(calls[:2], ["ping", "stop"])
+
+
 class ConnectTest(unittest.TestCase):
     def test_gives_up_with_supervisor_and_does_not_wait_twice(self):
         """Сторож сдался (рабочий процесс падает снова и снова): команда не ждёт весь срок запуска
