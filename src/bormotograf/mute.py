@@ -40,11 +40,11 @@ def supported(host=None):
 def target(mic=None, host=None):
     """Нужный микрофон: (prefix, source).
 
-    prefix - аргументы до "pactl ..." ([] - здесь, ["ssh", host] - там) или
+    prefix - аргументы до "pactl ..." ([] - здесь, ["ssh", "--", host] - там) или
     NATIVE; source - имя источника PulseAudio или id устройства.
     """
     if host:
-        return ["ssh", host], "@DEFAULT_SOURCE@"
+        return ["ssh", "--", host], "@DEFAULT_SOURCE@"
     from . import audio
 
     source = audio.microphone(mic or os.environ.get("BORMO_MIC")).id

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bormotograf import audio
+from bormotograf import audio, mute
 
 
 def device(id, name, loopback=False):
@@ -104,6 +104,18 @@ class SshFramesTest(unittest.TestCase):
                 list(audio.ssh_frames("laptop", threading.Event()))
         self.assertIn("No route to host", str(e.exception.code))
         self.assertIn("laptop", str(e.exception.code))
+
+    def test_host_is_not_an_option(self):
+        """--ssh '-oProxyCommand=...': имя машины после "--", ssh не примет его за параметр (#69)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = Path(tmp) / "ssh"
+            ssh.write_text('#!/bin/sh\necho "argv: $1 $2" >&2\nexit 255\n')
+            ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    self.assertRaises(SystemExit) as e:
+                list(audio.ssh_frames("-oProxyCommand=x", threading.Event()))
+        self.assertIn("argv: -- -oProxyCommand=x", str(e.exception.code))
+        self.assertEqual(mute.target(host="-oProxyCommand=x")[0], ["ssh", "--", "-oProxyCommand=x"])
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")

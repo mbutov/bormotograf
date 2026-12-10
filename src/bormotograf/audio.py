@@ -164,7 +164,8 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
         f"--rate={rate} --channels=1 --latency-msec=30"
     )
-    proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    # "--": значение --ssh, начинающееся с "-", - имя машины, а не параметр ssh (-oProxyCommand=...)
+    proc = subprocess.Popen(["ssh", "--", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     errors = []  # последние строки stderr ssh и parec: причина сбоя для клиента, а не только для журнала
 
@@ -215,7 +216,7 @@ def play(audio, rate, spec=None, host=None, stop=None):
     """
     if host:
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
-        command = ["ssh", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
+        command = ["ssh", "--", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
         if stop is None:
             subprocess.run(command, input=pcm, check=True)
             return False
