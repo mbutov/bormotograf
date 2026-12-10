@@ -11,8 +11,15 @@ on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
 
+permissions:
+  contents: read
+
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,6 +31,7 @@ jobs:
           grep -qx "## $V" docs/changes.md || { echo "нет раздела ## $V в docs/changes.md"; exit 1; }
           grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
           [ "$(grep -c "\"version\": \"$V\"" server.json)" = 2 ] || { echo "в server.json другая версия, нужна $V (version и packages[0].version)"; exit 1; }
+          grep -q "bormotograf==$V\`" llms.txt || { echo "в llms.txt другая версия, нужна $V"; exit 1; }
       - run: uv build
       - name: Описание версии
         run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md
@@ -52,12 +60,20 @@ jobs:
     needs: pypi
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       id-token: write
     env:
+      # при смене версии - новая сумма: digest архива на странице выпуска
       PUBLISHER: v1.8.23
+      PUBLISHER_SHA256: d338561760933e87af6dfce4673b0b9e76d2bb7b954f8d090a9285a77a2d449c
     steps:
       - uses: actions/checkout@v4
-      - run: curl -sSfL "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+      - name: mcp-publisher (архив сверяется с суммой до распаковки)
+        run: |
+          curl -sSfL -o publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/$PUBLISHER/mcp-publisher_linux_amd64.tar.gz"
+          echo "$PUBLISHER_SHA256  publisher.tar.gz" | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
+          rm publisher.tar.gz
       - run: ./mcp-publisher login github-oidc
       - name: Публикация в реестр MCP (PyPI отдаёт новую версию не сразу)
         run: |

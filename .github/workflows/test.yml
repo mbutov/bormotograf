@@ -1,0 +1,22 @@
+# Тесты пакета: вызываются из ci.yml (каждый push) и release.yml (перед
+# выпуском), чтобы метка на коммите с красными тестами не ушла на PyPI.
+
+name: test
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --quiet
+      - run: .venv/bin/bormo --help
+      - run: .venv/bin/bormo --version
+      - run: .venv/bin/python -m unittest discover -s tests
+      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server"
