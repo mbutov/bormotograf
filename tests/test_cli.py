@@ -9,12 +9,17 @@ from unittest import mock
 from bormotograf import cli
 
 
+class Stream(io.StringIO):
+    def reconfigure(self, **kwargs):  # cli.main в Windows переводит потоки в UTF-8
+        pass
+
+
 def run(*argv, env=None, stdin=""):
     """(код выхода, stdout, stderr) команды bormo; проверка новой версии подменена."""
-    out, err = io.StringIO(), io.StringIO()
+    out, err = Stream(), Stream()
     clean = {k: v for k, v in os.environ.items() if not k.startswith("BORMO_")}
     with mock.patch("sys.argv", ["bormo", *argv]), mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
-            mock.patch("sys.stdin", io.StringIO(stdin)), mock.patch("bormotograf.update.notify"), \
+            mock.patch("sys.stdin", Stream(stdin)), mock.patch("bormotograf.update.notify"), \
             redirect_stdout(out), redirect_stderr(err):
         try:
             cli.main()
