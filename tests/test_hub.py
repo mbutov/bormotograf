@@ -278,10 +278,38 @@ class HubTest(unittest.TestCase):
             self.events.append(event)
             self.got.notify_all()
 
-    def wait_events(self, seconds):
-        time.sleep(seconds)
+    def wait_events(self, seconds=None, hub_=None):
+        """События, когда весь сигнал прочитан и все отрезанные фразы отданы.
+
+        Тогда можно проверять и то, чего не пришло. seconds - прежнее фиксированное ожидание,
+        теперь не нужно: на медленной машине фразы приходят позже, и тест падал.
+        """
+        h = hub_ or self.hub
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            sources = list(h.sources.values())
+            if sources and h.phrases.empty() and all(self._processed(s) for s in sources):
+                break
+            time.sleep(0.05)
         with self.got:
             return list(self.events)
+
+    def until(self, condition, timeout=20):
+        deadline = time.time() + timeout
+        while not condition():
+            self.assertLess(time.time(), deadline, "не дождались")
+            time.sleep(0.02)
+
+    @staticmethod
+    def _processed(source):
+        """Сигнал источника прочитан с секундой тишины после (конец фразы), фразы отданы."""
+        signal = FakeCapture.signals.get(source.kind)
+        if signal is None:
+            return True
+        native = len(signal) * FakeCapture.rate // stt.RATE + FakeCapture.rate  # + 1 с тишины
+        with source.inflight_lock:
+            pending = bool(source.inflight)
+        return source.reader.position >= native and not pending
 
     def wait_count(self, count, seconds):
         """Не меньше count событий или сколько пришло за seconds: на медленной машине - дольше."""
@@ -304,7 +332,7 @@ class HubTest(unittest.TestCase):
         FakeCapture.rate = 48000
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
         self.hub.subscribe([("mic", None, None)], self.send)
-        events = self.wait_events(4)
+        events = self.wait_events()
         self.assertEqual([e["who"] for e in events], ["mic", "mic"])
         t0 = FakeCapture.opened[0].t0  # время по журналу 48 кГц: начало фразы - за 0-0.4 с до вспышки
         self.assertTrue(0.1 <= events[0]["t"] - t0 <= 0.5 and 1.4 <= events[1]["t"] - t0 <= 1.8,
@@ -318,7 +346,7 @@ class HubTest(unittest.TestCase):
         mic = np.concatenate([np.zeros(delay, np.float32), out[:-delay] * 0.4]) + bursts([], 3.0, seed=2)
         FakeCapture.signals = {"out": out, "mic": mic.astype(np.float32)}
         self.hub.subscribe([("out", None, None), ("mic", None, None)], self.send)
-        events = self.wait_events(4)
+        events = self.wait_events()
         self.assertEqual([e["who"] for e in events], ["out", "out"])  # эхо в микрофоне отсеяно
 
     def test_own_speech_with_out_kept(self):
@@ -331,7 +359,7 @@ class HubTest(unittest.TestCase):
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         self.playback = True
         self.hub.subscribe([("mic", None, None)], self.send)
-        self.assertEqual(self.wait_events(3), [])
+        self.assertEqual(self.wait_events(), [])
 
     def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4):
         """Агент играет agent_s с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
@@ -348,7 +376,7 @@ class HubTest(unittest.TestCase):
         self.playback = True  # отметки воспроизведения: агент говорит
         self.hub.subscribe([("mic", None, None)], self.send, interrupt=interrupt)
         self.hub.played(agent, stt.RATE, start=FakeCapture.opened[0].t0 + 0.5)
-        return self.wait_events(6)
+        return self.wait_events()
 
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_interrupt_when_user_speaks(self):
@@ -392,7 +420,7 @@ class HubTest(unittest.TestCase):
             mine, everything = [], []
             self.hub.subscribe([("mic", None, None)], mine.append, voice="я сам")
             self.hub.subscribe([("mic", None, None)], everything.append)
-            time.sleep(6)
+            self.wait_events()  # весь сигнал прочитан, фразы отданы
         self.assertEqual(len(everything), 2, everything)
         self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
@@ -477,7 +505,7 @@ class HubTest(unittest.TestCase):
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         self.hub.subscribe([("mic", None, None)], self.send)
         self.hub.said.add(None, FakeCapture.opened[0].t0, np.zeros(stt.RATE, np.float32), "фраза 1.0, фраза 1.5")
-        self.assertEqual(self.wait_events(3), [])  # распознана "фраза 1.x" - слова агента
+        self.assertEqual(self.wait_events(), [])  # распознана "фраза 1.x" - слова агента
 
     def test_saved_position_waits_for_recognition(self):
         import json
@@ -488,16 +516,17 @@ class HubTest(unittest.TestCase):
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.5)}
         slow.subscribe([("mic", None, None)], self.send)
-        time.sleep(2.5)  # фраза отрезана, распознавание стоит
         source = next(iter(slow.sources.values()))
+        # фраза отрезана, распознавание стоит, а чтение ушло дальше
+        self.until(lambda: source.inflight and source.reader.position > stt.RATE * 2)
+        time.sleep(0.6)  # state.json пишется не чаще двух раз в секунду
         saved = json.loads((source.path / "state.json").read_text())["position"]
         self.assertLessEqual(saved, int(0.5 * stt.RATE))  # новый рабочий начнёт до фразы
         self.assertGreater(source.reader.position, stt.RATE * 2)  # хотя прочитано дальше
         gate.set()
-        time.sleep(0.5)
+        self.assertEqual([e["text"] for e in self.wait_events(hub_=slow)], ["фраза"])
         saved = json.loads((source.path / "state.json").read_text())["position"]
-        self.assertGreater(saved, stt.RATE)  # фраза отдана - позиция ушла дальше
-        self.assertEqual([e["text"] for e in self.wait_events(0)], ["фраза"])
+        self.assertGreater(saved, stt.RATE)  # фраза отдана - позиция ушла дальше (запись сразу)
 
     def test_state_saved_at_most_twice_a_second(self):
         """state.json - не на каждом круге чтения (около 33 раз в секунду), а не чаще двух раз (#76)."""
@@ -553,10 +582,11 @@ class HubTest(unittest.TestCase):
         FakeCapture.signals = {"mic": bursts([0.5, 3.0], 4.5)}
         raw = []
         rec_hub.subscribe([("mic", None, None)], raw.append, raw=True)
-        time.sleep(2.5)  # первая фраза прошла, пока была только запись
+        source = next(iter(rec_hub.sources.values()))
+        self.until(lambda: source.reader.position >= 2.0 * FakeCapture.rate)  # первая фраза прошла под запись
         self.assertEqual(recognized, [])
         rec_hub.subscribe([("mic", None, None)], self.send)
-        events = self.wait_events(3)
+        events = self.wait_events(hub_=rec_hub)
         self.assertEqual([e["text"] for e in events], ["фраза"])  # только вторая
         self.assertEqual(len(recognized), 1)
 
@@ -633,13 +663,13 @@ class HubTest(unittest.TestCase):
             late = []  # подписавшийся позже тоже узнаёт
             self.hub.subscribe([("mic", None, None)], late.append)
             self.assertEqual(late, events)
-            self.assertEqual(self.wait_events(1.5), events)  # не повторяется
+            self.assertEqual(self.wait_events(), events)  # не повторяется
 
     def test_quiet_live_mic_no_note(self):
         FakeCapture.signals = {"mic": bursts([], 2.5)}  # тишина, но живой микрофон шумит
         with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.mute.active", return_value=False):
             self.hub.subscribe([("mic", None, None)], self.send)
-            self.assertEqual(self.wait_events(2), [])
+            self.assertEqual(self.wait_events(), [])
 
 
 if __name__ == "__main__":

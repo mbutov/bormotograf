@@ -42,7 +42,7 @@ def answer():
 threading.Thread(target=answer, daemon=True).start()
 Path(sys.argv[1]).write_text(json.dumps({"pid": os.getpid(), "port": srv.getsockname()[1], "key": "k",
                                          "worker": os.environ.get(supervisor.WORKER_ID)}))
-time.sleep(2)
+time.sleep(3)  # дольше START_S в тесте: прежняя ошибка (pid запускателя) убила бы его как зависший
 runs = Path(sys.argv[2]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
 """
 LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + sys.argv[1:]))"
@@ -117,7 +117,8 @@ class SupervisorTest(unittest.TestCase):
             tmp = Path(tmp)
             cmd = [sys.executable, "-c", LAUNCHER, "-c", LAUNCHED_WORKER, str(tmp / "server.json"), str(tmp / "runs")]
             sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 0.3):
+            # START_S - с запасом на запуск питона под нагрузкой (было 0.3 с), но меньше жизни рабочего
+            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 1.5):
                 self.assertEqual(sup.run(), 0)
             self.assertEqual((tmp / "runs").read_text(), "1")  # не убит как зависший и не перезапущен
 

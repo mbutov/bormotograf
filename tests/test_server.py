@@ -34,9 +34,12 @@ class ServerTest(unittest.TestCase):
             self.synthesized.append(text)
             return text, 1
 
+        self.playing = threading.Event()
+
         def play(samples, rate, speaker, host, text=None, stop=None):
             if speaker == "нет такого":
                 raise SystemExit("нет устройства нет такого")
+            self.playing.set()
             time.sleep(play_s)
             self.played.append(samples)
             return bool(stop and stop.is_set())
@@ -101,7 +104,7 @@ class ServerTest(unittest.TestCase):
         """Пользователь перебил агента: ответ обрывается, пришедшие до этого не играются."""
         self.start(play_s=0.3)
         conns = [call(self.server, {"cmd": "say", "text": f"фраза {i}"}, wait=False) for i in range(3)]
-        time.sleep(0.15)  # первая играет
+        self.assertTrue(self.playing.wait(10))  # первая играет
         self.server.stop_playing.set()
         answers = [json.loads(c.makefile().readline()) for c in conns]
         for c in conns:
@@ -260,13 +263,11 @@ class SlowSubscriberTest(unittest.TestCase):
             self.assertLess(time.time() - started, 3)  # поток рассылки не ждал стоящего клиента
             listener.join(5)
             self.assertEqual(got, [float(i) for i in range(200)])
-            stuck.settimeout(5)
-            data = b""
-            try:
-                while chunk := stuck.recv(1 << 16):  # очередь переполнилась - соединение закрыто
-                    data += chunk
-            except TimeoutError:
-                self.fail("соединение клиента, который не читал, не закрыто")
+            # очередь стоящего переполнилась - его подписка снята, живой остался
+            deadline = time.time() + 10
+            while call(server, {"cmd": "ping"})["listening"] != 1:
+                self.assertLess(time.time(), deadline, "подписка клиента, который не читал, не снята")
+                time.sleep(0.05)
 
 
 class OtherVersionTest(unittest.TestCase):
