@@ -233,5 +233,29 @@ class AdoptTest(unittest.TestCase):
             writer.close()
 
 
+
+class MainExitTest(unittest.TestCase):
+    def test_own_supervisor_json_removed_on_exit(self):
+        """Сторож при выходе убирает свой supervisor.json, а не падает (#81)."""
+        from bormotograf import models, mute
+
+        class FakeSupervisor:
+            port, key = 1, "k"
+
+            def __init__(self, cmd, server_json):
+                pass
+
+            def run(self):
+                return 0
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
+                mock.patch.object(supervisor, "Supervisor", FakeSupervisor), \
+                mock.patch.object(mute, "restore_all", return_value=0), \
+                mock.patch.object(sys, "argv", ["supervisor"]):
+            (models.journals() / "mic-old").mkdir()  # журнал прошлого запуска: имя path было занято им
+            self.assertEqual(supervisor.main(), 0)
+            self.assertFalse((Path(tmp) / "supervisor.json").exists())
+
 if __name__ == "__main__":
     unittest.main()

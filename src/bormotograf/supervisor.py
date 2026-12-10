@@ -335,14 +335,14 @@ def main():
     idle = sys.argv[1:]  # --idle N - рабочему процессу
     cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]
     sup = Supervisor(cmd, models.home() / "server.json")
-    models.write_json(models.home() / "supervisor.json", {"pid": os.getpid(), "port": sup.port, "key": sup.key},
-                      private=True)
+    own = models.home() / "supervisor.json"
+    models.write_json(own, {"pid": os.getpid(), "port": sup.port, "key": sup.key}, private=True)
     try:
         return sup.run()
     finally:
-        try:
-            if json.loads(path.read_text(encoding="utf-8")).get("pid") == os.getpid():
-                path.unlink()
+        try:  # свой файл, а не нового сторожа, запущенного следом
+            if json.loads(own.read_text(encoding="utf-8")).get("pid") == os.getpid():
+                own.unlink()
         except (OSError, ValueError):
             pass
 
