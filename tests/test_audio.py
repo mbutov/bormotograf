@@ -2,7 +2,13 @@
 
 import contextlib
 import io
+import os
+import stat
+import sys
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
@@ -83,3 +89,18 @@ class DeviceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
+class SshFramesTest(unittest.TestCase):
+    def test_failure_reason_reaches_caller(self):
+        """ssh не подключился: причина из stderr ssh, а не просто "процесс захвата завершился" (#24)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = Path(tmp) / "ssh"
+            ssh.write_text("#!/bin/sh\necho 'ssh: connect to host laptop port 22: No route to host' >&2\nexit 255\n")
+            ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    self.assertRaises(SystemExit) as e:
+                list(audio.ssh_frames("laptop", threading.Event()))
+        self.assertIn("No route to host", str(e.exception.code))
+        self.assertIn("laptop", str(e.exception.code))

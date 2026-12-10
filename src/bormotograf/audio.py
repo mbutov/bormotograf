@@ -164,7 +164,21 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
         f"--rate={rate} --channels=1 --latency-msec=30"
     )
-    proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+    proc = subprocess.Popen(["ssh", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    errors = []  # последние строки stderr ssh и parec: причина сбоя для клиента, а не только для журнала
+
+    def drain():
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                errors[:] = [*errors[-4:], line]
+                print(f"# ssh {host}: {line}", file=sys.stderr, flush=True)
+
+    import threading
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     size = block * 2
     try:
         while not stop.is_set():
@@ -172,8 +186,18 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
             if len(data) < size:
                 break
             yield np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768
+        if not stop.is_set():  # звук кончился сам: ssh не подключился, нет parec, связь оборвалась
+            try:
+                code = proc.wait(5)
+            except subprocess.TimeoutExpired:
+                code = None
+            reader.join(1)
+            hint = " (на той машине нет parec: нужен pulseaudio-utils)" if code == 127 else ""
+            reason = "; ".join(errors) or f"код выхода {code}"
+            raise SystemExit(f"захват звука по ssh с {host} прервался: {reason}{hint}")
     finally:
-        proc.terminate()
+        if proc.poll() is None:
+            proc.terminate()
 
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто
