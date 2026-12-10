@@ -34,6 +34,8 @@ dependencies = [
     "av>=12",
     "num2words>=0.5.14",
     "huggingface-hub>=0.34",
+    # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)
+    "truststore>=0.10",
     "livekit>=1.0",
 ]
 

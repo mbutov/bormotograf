@@ -145,6 +145,7 @@ dependencies = [
     { name = "sherpa-onnx" },
     { name = "sherpa-onnx-core" },
     { name = "soundcard" },
+    { name = "truststore" },
 ]
 
 [package.optional-dependencies]
@@ -164,6 +165,7 @@ requires-dist = [
     { name = "sherpa-onnx-core", specifier = ">=1.13.8,<2" },
     { name = "soundcard", specifier = ">=0.4.3" },
     { name = "torch", marker = "extra == 'silero'" },
+    { name = "truststore", specifier = ">=0.10" },
 ]
 provides-extras = ["silero"]
 

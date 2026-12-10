@@ -109,6 +109,18 @@ class DownloadTest(unittest.TestCase):
                 models._file(models.home() / "vad.onnx", source.as_uri())
             self.assertEqual(list(models.home().iterdir()), [])  # подменённый файл не остался
 
+    def test_certificates_checked_by_os(self):
+        """Сертификаты проверяет ОС (truststore), как у huggingface_hub, а не только корни в хранилище (#94)."""
+        import truststore
+
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            models.urlopen("https://huggingface.co", 10)
+        self.assertIsInstance(urlopen.call_args.kwargs["context"], truststore.SSLContext)
+        source = self.root / "model.onnx"
+        source.write_bytes(b"weights")
+        models._download(source.as_uri(), self.root / "got")  # и file:// с этим контекстом открывается
+        self.assertEqual((self.root / "got").read_bytes(), b"weights")
+
     def test_offline_does_not_download(self):
         from huggingface_hub import constants
 

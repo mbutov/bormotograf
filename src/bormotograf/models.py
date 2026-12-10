@@ -179,12 +179,25 @@ def offline():
     return bool(constants.HF_HUB_OFFLINE)
 
 
+def urlopen(url, timeout):
+    """urllib с проверкой сертификата средствами ОС (truststore), как у huggingface_hub.
+
+    Python в Windows берёт только корни, уже лежащие в хранилище системы, а Windows докачивает
+    недостающие при первой проверке своими средствами: на свежей системе HF не открывался (#94).
+    """
+    import ssl
+
+    import truststore
+
+    return urllib.request.urlopen(url, timeout=timeout, context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+
+
 def _download(url, target, sha256=None):
     if offline():
         raise SystemExit(f"нет модели {url.rsplit('/', 1)[-1]}, а HF_HUB_OFFLINE=1 запрещает сеть: "
                          f"скачать - bormo setup без HF_HUB_OFFLINE")
     print(f"скачиваю {url}", file=sys.stderr, flush=True)
-    with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
+    with urlopen(url, DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
         total = int(src.headers.get("Content-Length") or 0)
         done = 0
         while chunk := src.read(1 << 20):
@@ -394,7 +407,7 @@ def _from_hf(model):
     try:
         # недоступный HF библиотека переспрашивает с паузами полминуты - сначала быстрый запрос
         url = f"{constants.ENDPOINT}/api/models/{model.repo}/revision/{model.revision}"
-        urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=10).close()
+        urlopen(urllib.request.Request(url, method="HEAD"), 10).close()
         if legacy.exists():
             moved = import_legacy(model, legacy)
             print(f"# {model.name}: в кэш Hugging Face перенесено файлов - {moved}", file=sys.stderr, flush=True)

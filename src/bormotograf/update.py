@@ -22,7 +22,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
 from pathlib import Path
 
 from . import models
@@ -55,7 +54,7 @@ def releases(data):
 
 
 def fetch_versions(timeout=TIMEOUT_S):
-    with urllib.request.urlopen(PYPI, timeout=timeout) as response:
+    with models.urlopen(PYPI, timeout) as response:
         return releases(json.load(response))
 
 
