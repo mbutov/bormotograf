@@ -462,6 +462,16 @@ class HubTest(unittest.TestCase):
         said.add(None, now, np.zeros(stt.RATE, np.float32), "Привет.")
         self.assertEqual(said.text(None, now + 0.5, now + 1.4), "Привет.")  # эхо доходит с задержкой
         self.assertEqual(said.text(None, now + 1.2, now + 3), "")  # пользователь повторяет подсказку после неё
+        # длинный ответ: фраза в его середине сравнивается только со словами около неё (#18)
+        answer = "Сначала соберу проект. " * 4 + "Нет, не так делать не надо." + " Потом прогоню тесты." * 4
+        said.add(None, now + 10, np.zeros(20 * stt.RATE, np.float32), answer)
+        middle = said.text(None, now + 12, now + 13)
+        self.assertIn("соберу", middle)
+        self.assertNotIn("не так", middle)
+        self.assertFalse(hub.repeats("Нет, не так.", middle))  # пользователь перебил - его реплика остаётся
+        self.assertIn("не так", said.text(None, now + 19, now + 21))  # а эхо этих слов отсеется
+        said.cut(None, now + 15)
+        self.assertNotIn("Потом", said.text(None, now + 14, now + 15.5))  # оборванного нет и в тексте
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         self.hub.subscribe([("mic", None, None)], self.send)
         self.hub.said.add(None, FakeCapture.opened[0].t0, np.zeros(stt.RATE, np.float32), "фраза 1.0, фраза 1.5")

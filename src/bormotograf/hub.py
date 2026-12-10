@@ -114,6 +114,7 @@ VOICE_THRESHOLD = 0.45
 SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
 SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
 REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
+SAID_TEXT_MARGIN_S = 1.0  # слова ответа "около фразы": темп речи по ответу неровный, с запасом
 
 
 def to_rate(samples, rate):
@@ -187,7 +188,9 @@ class Said:
             items = self.items.get(host, [])
             for k, (start, samples, text) in enumerate(items):
                 if start <= t < start + len(samples) / stt.RATE:
-                    items[k] = (start, samples[:max(int((t - start) * stt.RATE), 0)], text)
+                    keep = max(int((t - start) * stt.RATE), 0)
+                    # текст - в той же доле, что и звук: темп (букв в секунду) остаётся прежним
+                    items[k] = (start, samples[:keep], text[:len(text) * keep // max(len(samples), 1)])
 
     def text(self, host, start, end):
         """Что говорил агент, пока звучала фраза [start, end]: ответы, на которые она хотя бы
@@ -195,12 +198,28 @@ class Said:
 
         Суфлёр: пользователь повторяет подсказку собеседнику сразу после неё. Такая фраза
         лишь краем задевает ответ и не должна считаться его эхом.
+
+        Из ответа - только слова, звучавшие около фразы (по равномерному темпу, с запасом
+        SAID_TEXT_MARGIN_S), а не весь текст: эхо состоит только из них, а короткая реплика
+        пользователя поверх длинного ответа ("Нет, не так") почти вся есть где-то в ответе.
         """
         with self.lock:
             items = list(self.items.get(host, ()))
         need = (end - start) / 2
-        return " ".join(text for t, samples, text in items
-                        if min(end, t + len(samples) / stt.RATE + SAID_TAIL_S) - max(start, t) >= need)
+        parts = []
+        for t, samples, text in items:
+            length = len(samples) / stt.RATE
+            if min(end, t + length + SAID_TAIL_S) - max(start, t) < need or not length:
+                continue
+            per_s = len(text) / length  # букв в секунду
+            a = int(max(start - t - SAID_TAIL_S - SAID_TEXT_MARGIN_S, 0) * per_s)
+            b = int(min(end - t + SAID_TEXT_MARGIN_S, length) * per_s)
+            while a > 0 and text[a - 1].isalnum():  # слово целиком
+                a -= 1
+            while b < len(text) and text[b].isalnum():
+                b += 1
+            parts.append(text[a:b])
+        return " ".join(parts)
 
 
 def voice_ok(voice_print, emb):
