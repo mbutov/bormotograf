@@ -161,7 +161,10 @@ def _is_echo(start, end):
     return overlap > (end - start) / 2
 
 
-def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None):
+SPEECH_MARKS = {True: "# речь", False: "# тишина"}  # chat --speech-events: строки stderr для MCP listen
+
+
+def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None, speech=False):
     """Печатает фразы владельца построчно, пока не прервут (Ctrl+C).
 
     Распознаёт фоновый процесс (`bormo serve`): микрофон слушается сразу,
@@ -170,14 +173,15 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
     клавиш не продлевает фразу); interrupt - пользователь заговорил, пока
     звучит ответ `say`, - ответ обрывается; voice - печатать только фразы
-    голосом этого человека из справочника голосов.
+    голосом этого человека из справочника голосов; speech - печатать в stderr
+    начало и конец речи (SPEECH_MARKS), чтобы ждущий фразу не принял паузу за конец реплики.
     """
     import os
 
     from . import server
 
     stream = server.follow(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"),
-                           mic_flags=list(mic_flags), interrupt=interrupt, voice=voice)
+                           mic_flags=list(mic_flags), interrupt=interrupt, voice=voice, speech=speech)
     if stream:  # фоновый процесс слушает сам: эхо и голос агента он уже отсеял
         names, events = stream
         print(f"# слушаю: {names.get('mic', host or mic)}", file=sys.stderr, flush=True)
@@ -187,6 +191,9 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
             for event in events:
                 if "error" in event:
                     raise SystemExit(event["error"])
+                if "speech" in event:
+                    print(SPEECH_MARKS[bool(event["speech"])], file=sys.stderr, flush=True)
+                    continue
                 line = f"[{datetime.fromtimestamp(event['t']):%H:%M:%S}] {event['text']}"
                 print(line, flush=True)
                 if file:
@@ -213,7 +220,11 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     def capture():
         source = (audio.ssh_frames(host, stop) if host
                   else audio.frames(audio.microphone(mic), stop, raw="raw" in mic_flags))
-        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags)
+        def on_speech(active):
+            if speech:
+                print(SPEECH_MARKS[active], file=sys.stderr, flush=True)
+
+        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech)
         try:
             for frame in source:
                 seg.push(frame)

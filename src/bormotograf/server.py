@@ -253,7 +253,8 @@ def ask(**message):
 def listen(**message):
     """Подписка на фразы в фоновом процессе: (имена устройств, итератор событий) или None - слушать самому.
 
-    События: {"t": начало, "who": "mic"|"out", "text": ...}, {"note": ...} или {"error": ...}.
+    События: {"t": начало, "who": "mic"|"out", "text": ...}, {"note": ...}, {"error": ...},
+    с speech=True - ещё {"speech": true|false} (речь началась, кончилась).
     """
     if os.environ.get("BORMO_NO_SERVER"):
         return None
@@ -315,6 +316,9 @@ def follow(**message):
                     return
                 if "note" in event:  # предупреждение (микрофон молчит нулями): фразы идут дальше
                     print(f"# {event['note']}", file=sys.stderr, flush=True)
+                    continue
+                if "speech" in event:  # начало и конец речи: не фраза, отметок времени нет
+                    yield event
                     continue
                 who = event.get("who")
                 if who in last and event["t"] <= last[who]:
@@ -636,7 +640,8 @@ class Server:
                     raise SystemExit(f"нет модели распознавания {msg['asr']}, есть: {', '.join(models.ASR)}")
                 sid, names, paths = self.hub.subscribe(specs, send, asr_key(msg.get("asr")), msg.get("since"),
                                                        bool(msg.get("raw")), msg.get("mic_flags") or (),
-                                                       bool(msg.get("interrupt")), msg.get("voice"))
+                                                       bool(msg.get("interrupt")), msg.get("voice"),
+                                                       bool(msg.get("speech")))
             except SystemExit as e:
                 answer({"ok": False, "error": str(e)})
                 return

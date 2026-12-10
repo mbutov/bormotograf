@@ -92,6 +92,8 @@ def main():
                    help="заговорили, пока агент отвечает (say), - ответ обрывается: без наушников")
     p.add_argument("--voice", metavar="ИМЯ",
                    help="только фразы голосом этого человека из справочника (bormo voices): коллеги рядом не мешают")
+    p.add_argument("--speech-events", action="store_true",
+                   help="печатать в stderr \"# речь\" и \"# тишина\" - начало и конец речи (для MCP listen)")
     mic_options(p)
 
     p = sub.add_parser("live", help="расшифровка звонка: вы и собеседник")
@@ -218,7 +220,7 @@ def main():
 
         if args.voice:
             models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
-        chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice)
+        chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice, args.speech_events)
     elif args.command == "live":
         from .live import live
 

@@ -28,6 +28,18 @@ def speech(x, start_s, length_s, seed=1):
 
 
 class SegmenterTest(unittest.TestCase):
+    def test_speech_start_and_end_reported(self):
+        """Начало и конец речи - до того, как фраза отрезана (MCP listen ждёт конца реплики, #45)."""
+        events, now = [], [0.0]
+        seg = stt.Segmenter(lambda started, samples: events.append("фраза"), clock=lambda: now[0],
+                            on_speech=lambda active: events.append(active))
+        x = noise(6.0)
+        speech(x, 2.0, 1.0)
+        for i in range(0, len(x) - stt.FRAME + 1, stt.FRAME):
+            now[0] = (i + stt.FRAME) / stt.RATE
+            seg.push(x[i:i + stt.FRAME])
+        self.assertEqual(events, [True, "фраза", False])
+
     def test_short_word_kept(self):
         x = noise(5.0)
         speech(x, 3.0, 0.25)  # "Да."

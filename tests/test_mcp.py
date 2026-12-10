@@ -17,6 +17,18 @@ args = sys.argv[1:]
 cmd = args[0]
 if cmd == "say":
     print(repr(args), repr(sys.stdin.read()), file=sys.stderr)
+elif cmd == "chat" and "пауза" in args:  # реплика с паузой посреди: строка первой фразы, речь идёт дальше
+    print("# слушаю: тест", file=sys.stderr, flush=True)
+    print("# речь", file=sys.stderr, flush=True)
+    print("# тишина", file=sys.stderr, flush=True)
+    print("[10:00:00] сначала сделай сборку", flush=True)
+    time.sleep(0.3)
+    print("# речь", file=sys.stderr, flush=True)
+    time.sleep(2.5)  # говорит дольше pause, строки пока нет
+    print("# тишина", file=sys.stderr, flush=True)
+    time.sleep(0.3)
+    print("[10:00:03] а потом прогони тесты", flush=True)
+    time.sleep(60)
 elif cmd == "chat":
     print("# слушаю: тест", file=sys.stderr, flush=True)
     time.sleep(0.2)
@@ -166,6 +178,12 @@ class McpTest(unittest.TestCase):
         self.assertFalse(error)
         self.assertIn("ничего не сказал", text)
         self.assertEqual(self.tool("stop_listening")[0], "микрофон закрыт")
+
+    def test_listen_waits_while_user_speaks(self):
+        """Пауза посреди реплики: listen не возвращает первую часть, пока пользователь говорит (#45)."""
+        text, error = self.tool("listen", timeout=5, pause=1, mic="пауза")
+        self.assertFalse(error, text)
+        self.assertEqual(text.splitlines(), ["[10:00:00] сначала сделай сборку", "[10:00:03] а потом прогони тесты"])
 
     def test_cancelled_call_gets_no_answer(self):
         id_ = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30, "pause": 30}})

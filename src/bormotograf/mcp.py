@@ -28,6 +28,9 @@ from pathlib import Path
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LISTEN_IDLE_S = 300
+SPEECH_STUCK_S = 12  # нарезчик режет фразы до 8 с: дольше без строки - не речь пользователя
+PROGRESS_S = 5  # уведомления о ходе долгого ожидания
+SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events, как talk.SPEECH_MARKS
 PROGRESS_S = 5
 LIVE_START_S = 30
 
@@ -102,8 +105,9 @@ TOOLS = [
                        "([ЧЧ:ММ:СС] текст, по строке на фразу). Фразы, сказанные после прошлого "
                        "вызова, тоже вернутся. Свой голос (say) агент не услышит.",
         "inputSchema": {"type": "object", "properties": {
-            "timeout": {"type": "number", "default": 60,
-                        "description": "сколько секунд ждать первую фразу"},
+            "timeout": {"type": "number", "default": 50,
+                        "description": "сколько секунд ждать первую фразу (у клиентов предел запроса "
+                                       "обычно 60 с)"},
             "pause": {"type": "number", "default": 2.0,
                       "description": "сколько секунд тишины после фразы считать концом реплики"},
             "mic": _text("микрофон: часть имени или id из devices"),
@@ -339,6 +343,8 @@ class Stream:
         self.err = []
         self.cond = threading.Condition()
         self.used = time.monotonic()
+        # chat --speech-events: пользователь говорит, а строки ещё нет - реплика не кончилась
+        self.speaking, self.speech_start, self.speech_end = False, 0.0, 0.0
         self.readers = [threading.Thread(target=self._read, args=(pipe, into), daemon=True)
                         for pipe, into in ((proc.stdout, self.lines), (proc.stderr, self.err))]
         for reader in self.readers:
@@ -346,8 +352,17 @@ class Stream:
 
     def _read(self, pipe, into):
         for line in pipe:
+            line = line.rstrip("\n")
             with self.cond:
-                into.append(line.rstrip("\n"))
+                if into is self.err and line in SPEECH_MARKS:
+                    self.speaking = SPEECH_MARKS[line]
+                    if self.speaking:
+                        self.speech_start = time.monotonic()
+                    else:
+                        self.speech_end = time.monotonic()
+                    self.cond.notify_all()
+                    continue
+                into.append(line)
                 del into[:-1000]  # stderr и непрочитанное без ограничений не копить
                 self.cond.notify_all()
         with self.cond:
@@ -371,23 +386,33 @@ class Stream:
             return _tail("\n".join(self.err)) or f"bormo {self.label}: код {self.proc.returncode}"
 
     def wait_lines(self, call, timeout, pause=0.0):
-        """Ждать первую строку до timeout, затем тишину в pause секунд."""
+        """Ждать первую строку до timeout, затем тишину в pause секунд.
+
+        Тишина - и без новых строк, и без речи (chat --speech-events): строка приходит только в
+        конце фразы, и пауза посреди реплики иначе выглядела бы её концом. "Речь", которая идёт
+        дольше SPEECH_STUCK_S без единой строки, - шум или отсеянное (эхо, чужой голос), её не ждать.
+        """
         deadline = time.monotonic() + timeout
-        last, count = None, 0
+        last, count, tick = None, 0, time.monotonic()
         while True:
             with self.cond:
-                if len(self.lines) != count:
-                    count, last = len(self.lines), time.monotonic()
                 now = time.monotonic()
+                if len(self.lines) != count:
+                    count, last = len(self.lines), now
                 if last is None and now >= deadline:
                     break
-                if last is not None and now - last >= pause:
-                    break
+                if last is not None:
+                    speaking = self.speaking and now - max(last, self.speech_start) < SPEECH_STUCK_S
+                    if not speaking and now - max(last, self.speech_end) >= pause:
+                        break
                 if not self.alive() and not self.lines:
                     break
                 self.cond.wait(0.2)
             if call.cancelled.is_set():
                 raise Cancelled
+            if now - tick >= PROGRESS_S:  # клиенты с progressToken продлевают ожидание по уведомлениям
+                tick = now
+                call.progress("слушаю")
         self.used = time.monotonic()
         return self.take()
 
@@ -560,7 +585,7 @@ class Server:
             return f"записано в {out}"
         return said.strip() or "сказано"  # перебили (listen с interrupt) - так и скажет
 
-    def listen(self, call, timeout=60, pause=2.0, mic=None, interrupt=False, voice=None):
+    def listen(self, call, timeout=50, pause=2.0, mic=None, interrupt=False, voice=None):
         if self.live and self.live.alive():
             raise ToolError("идёт расшифровка звонка: listen слышал бы реплики собеседникам как "
                             "указания агенту. Управлять агентом во время звонка - текстом, "
@@ -569,7 +594,8 @@ class Server:
         if not (self.listener and self.listener.alive() and mic in (None, self.mic)
                 and options == self.listen_options):
             self.stop_listening(call)
-            args = ["chat", *(["--mic", mic] if mic else []), *(["--interrupt"] if interrupt else []),
+            args = ["chat", "--speech-events", *(["--mic", mic] if mic else []),
+                    *(["--interrupt"] if interrupt else []),
                     *(["--voice", voice] if voice else [])]
             self.listener = Stream(self.spawn(args), "chat")
             self.mic = mic

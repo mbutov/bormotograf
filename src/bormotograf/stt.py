@@ -171,8 +171,11 @@ class Segmenter:
     MIN_MARGIN_DB = 3.0  # на ровном шуме - не меньше этого
     CLICK_RUN = 2  # typing: столько кадров речи подряд продлевают фразу
 
-    def __init__(self, on_phrase, clock=time.time, typing=False):
+    def __init__(self, on_phrase, clock=time.time, typing=False, on_speech=None):
         self.on_phrase = on_phrase  # (время начала, звук)
+        # on_speech(True) - началась речь (возможная фраза), on_speech(False) - фраза кончилась:
+        # listen не отвечает агенту, пока пользователь говорит, хотя строки ещё нет
+        self.on_speech = on_speech or (lambda active: None)
         self.clock = clock  # время конца последнего кадра: живой поток - часы, журнал - его отметки
         self.typing = typing
         self.frames, self.levels, self.history = [], [], []
@@ -203,6 +206,7 @@ class Segmenter:
             if is_speech:
                 self.started = self.clock() - len(self.frames) * FRAME / RATE
                 self.speech, self.silence = 1, 0
+                self.on_speech(True)
             elif len(self.frames) > self.PRE_ROLL:
                 del self.frames[0], self.levels[0]
             return
@@ -233,5 +237,6 @@ class Segmenter:
             self.silence = 0
         else:
             self.started = None
+            self.on_speech(False)
             self.frames, self.levels = rest[-self.PRE_ROLL:], rest_levels[-self.PRE_ROLL:]
             self.speech = self.silence = 0

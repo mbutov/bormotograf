@@ -395,7 +395,7 @@ class Source:
 
     def _read_loop(self):
         seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
-                            typing="typing" in self.flags)
+                            typing="typing" in self.flags, on_speech=lambda active: self.hub.speech(self.key, active))
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
         barge = BargeIn()
@@ -550,6 +550,7 @@ class Hub:
         self.embed, self.on_interrupt = embed, on_interrupt
         self.interrupters = {}  # id подписки -> ключ источника: обрывать ответ агента
         self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
+        self.speech_subs = {}  # ключ источника -> {id подписки: send}: начало и конец речи
         self.start_capture = start_capture or default_capture()
         self.echo_canceller = default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
@@ -589,7 +590,8 @@ class Hub:
             for source in closing:
                 source.close()
 
-    def subscribe(self, specs, send, asr=None, since=None, raw=False, mic_flags=(), interrupt=False, voice=None):
+    def subscribe(self, specs, send, asr=None, since=None, raw=False, mic_flags=(), interrupt=False, voice=None,
+                  speech=False):
         """specs: [(kind, spec, host)]; send(dict) - в соединение клиента; since - время
         последней полученной фразы: переподключившемуся клиенту прислать пропущенные.
 
@@ -597,7 +599,8 @@ class Hub:
         распознаются и не шлются, источник просто держится открытым.
         mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
         клавиш не продлевает фразу); interrupt - обрывать ответ агента, когда
-        пользователь заговорил; voice - только фразы голосом этого человека из справочника.
+        пользователь заговорил; voice - только фразы голосом этого человека из справочника;
+        speech - присылать и {"speech": true|false}: в источнике началась или кончилась речь.
 
         Возвращает id подписки, имена устройств и пути журналов; ошибка устройства - SystemExit.
         """
@@ -624,6 +627,8 @@ class Hub:
                     self.subscribers.setdefault(key, {})[sid] = (None if raw else send, asr)
                     if raw:
                         self.raw[sid] = send
+                    elif speech:
+                        self.speech_subs.setdefault(key, {})[sid] = send
                     # [событие, отпечаток, звук]: отпечаток недостающим посчитаем ниже, вне блокировки
                     missed = [entry for entry in source.recent if since is not None and entry[0]["t"] > since]
                     note = None if raw else source.note
@@ -690,6 +695,8 @@ class Hub:
             self.raw.pop(sid, None)
             self.interrupters.pop(sid, None)
             self.voices.pop(sid, None)
+            for subs in self.speech_subs.values():
+                subs.pop(sid, None)
             for key in list(self.subscribers):
                 self.subscribers[key].pop(sid, None)
                 if not self.subscribers[key]:
@@ -703,6 +710,13 @@ class Hub:
     def listening(self):
         with self.lock:
             return bool(self.subscribers)
+
+    def speech(self, key, active):
+        """В источнике key началась (active) или кончилась речь - подписчикам с speech."""
+        with self.lock:
+            targets = list(self.speech_subs.get(key, {}).values())
+        for send in targets:
+            send({"speech": active})
 
     def close(self, reason=None):
         """Закрыть всё; reason - сказать подписчикам, почему (им не переподключаться)."""
