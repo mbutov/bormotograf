@@ -541,6 +541,9 @@ class Server:
                     answer["interrupted"] = True
                 self._answer(conn, answer)
             except FAILURES as e:
+                if self.hub:  # звук оборвался или не начинался: образец голоса агента - только до этого момента,
+                    # иначе несыгранный ответ вычитался бы из микрофона и отсеивал фразы пользователя (#91)
+                    self.hub.stopped(msg.get("ssh"))
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
 
     def _asr_loop(self):

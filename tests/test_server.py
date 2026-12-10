@@ -337,6 +337,23 @@ class InterruptedPlayTest(unittest.TestCase):
         self.assertGreaterEqual(t, before)
 
 
+class FailedPlayTest(unittest.TestCase):
+    def test_failed_answer_cuts_reference(self):
+        """Воспроизведение упало - образец голоса агента обрезан в этот момент, клиенту - ошибка (#91)."""
+        from unittest import mock
+
+        def broken(*args):
+            raise TypeError("blocksize must be between 15.0 and 512")
+
+        hub = mock.Mock()
+        server = Server(lambda *a: ([0.0], 1), broken, lambda *a: None, 30, None, None, hub)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.stopping.set)
+        self.assertEqual(call(server, {"cmd": "say", "text": "ответ", "ssh": "laptop"}),
+                         {"ok": False, "error": "blocksize must be between 15.0 and 512"})
+        self.assertEqual(hub.stopped.call_args.args, ("laptop",))
+
+
 class WarmFailureTest(unittest.TestCase):
     def test_voice_not_downloaded_answers_error(self):
         """Прогрев бросил SystemExit (голос не скачался): поток синтеза жив, say получает ошибку (#93)."""
