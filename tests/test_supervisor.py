@@ -249,7 +249,7 @@ class MainExitTest(unittest.TestCase):
                 return 0
 
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
+                mock.patch.dict(os.environ, {"BORMO_MODELS": tmp, "XDG_RUNTIME_DIR": tmp}), \
                 mock.patch.object(supervisor, "Supervisor", FakeSupervisor), \
                 mock.patch.object(mute, "restore_all", return_value=0), \
                 mock.patch.object(sys, "argv", ["supervisor"]):
