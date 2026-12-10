@@ -540,6 +540,26 @@ class HubTest(unittest.TestCase):
         self.assertIn("запускаю захват заново", err.getvalue())
         self.assertTrue(Path(paths["mic"]).is_dir())
 
+    def test_recording_alone_not_recognized(self):
+        """Только запись (raw): фразы не режутся и не распознаются; появился chat - режутся (#83)."""
+        recognized = []
+
+        def recognize(samples, asr):
+            recognized.append(len(samples))
+            return "фраза"
+
+        rec_hub = hub.Hub(recognize, lambda start, end: False, FakeCapture, echo_canceller=None)
+        self.addCleanup(rec_hub.close)
+        FakeCapture.signals = {"mic": bursts([0.5, 3.0], 4.5)}
+        raw = []
+        rec_hub.subscribe([("mic", None, None)], raw.append, raw=True)
+        time.sleep(2.5)  # первая фраза прошла, пока была только запись
+        self.assertEqual(recognized, [])
+        rec_hub.subscribe([("mic", None, None)], self.send)
+        events = self.wait_events(3)
+        self.assertEqual([e["text"] for e in events], ["фраза"])  # только вторая
+        self.assertEqual(len(recognized), 1)
+
     def test_stop_tells_subscribers_and_recording(self):
         FakeCapture.signals = {"mic": bursts([], 2.0)}
         raw = []

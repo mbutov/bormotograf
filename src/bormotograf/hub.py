@@ -365,6 +365,8 @@ class Source:
         self.hub, self.key, self.kind = hub, key, key[0]
         self.flags = key[3]
         adopted = path is not None
+        # подхваченный после перезапуска рабочего процесса: клиенты ещё переподключаются за пропущенным
+        self.adopted = adopted
         self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}" if path is None else journal.Path(path)
         self.reader = journal.Reader(self.path, self._saved_position() if adopted else 0, stt.RATE)
         if adopted:
@@ -439,13 +441,18 @@ class Source:
             traceback.print_exc()
             self.hub.source_failed(self, f"ошибка обработки звука {self.kind}: {type(e).__name__}: {e}")
 
+    def _segmenter(self):
+        return stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
+                             typing="typing" in self.flags,
+                             on_speech=lambda active: self.hub.speech(self.key, active))
+
     def _read_loop(self):
-        seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
-                            typing="typing" in self.flags, on_speech=lambda active: self.hub.speech(self.key, active))
+        seg = self._segmenter()
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
         barge = BargeIn()
         next_alive_check = 0.0
+        idle = False  # только запись: фразы никому не нужны
         while not self.stop.is_set():
             data = self.reader.read()
             if len(data) == 0:
@@ -459,9 +466,19 @@ class Source:
                     return
                 time.sleep(POLL_S)
                 continue
-            buf = np.concatenate([buf, data])
             if not self.heard:
                 self._check_silence(data)
+            if not self.adopted and self.hub.records_only(self.key):
+                # только запись (raw): ей нужен журнал, а не фразы - подавитель и нарезчик не гонять
+                if not idle:
+                    seg.flush()
+                    idle, buf = True, np.zeros(0, dtype=np.float32)
+                self.safe = self.reader.position
+                self.save_state()
+                continue
+            if idle:  # появился подписчик на фразы: нарезка с этого места, подавитель - заново
+                idle, seg, canceller, paired = False, self._segmenter(), None, None
+            buf = np.concatenate([buf, data])
             # образец для вычитания: звук выхода той же машины, а если выход не слушается -
             # голос агента, сыгранный недавно (say)
             out = self.hub.paired_out(self) if self.kind == "mic" else None
@@ -773,6 +790,12 @@ class Hub:
     def listening(self):
         with self.lock:
             return bool(self.subscribers)
+
+    def records_only(self, key):
+        """Все подписчики источника - запись (raw): фразы никому не нужны."""
+        with self.lock:
+            subs = self.subscribers.get(key, {})
+            return bool(subs) and all(send is None for send, _ in subs.values())
 
     def speech(self, key, active):
         """В источнике key началась (active) или кончилась речь - подписчикам с speech."""
