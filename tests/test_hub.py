@@ -1,11 +1,11 @@
 """Звук в фоновом процессе: журнал, подписки, отсев эха - на подменном захвате."""
 
-import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 import numpy as np
@@ -49,9 +49,9 @@ class FakeCapture:
     "эхо" с такой задержкой - в жизни так не бывает.
     """
 
-    signals = {}
+    signals: ClassVar[dict] = {}
     fail = None
-    opened = []
+    opened: ClassVar[list] = []
     rate = stt.RATE
     world = None
 

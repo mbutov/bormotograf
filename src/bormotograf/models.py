@@ -338,7 +338,7 @@ def _from_hf(model):
             print(f"скачиваю {model.repo} с Hugging Face", file=sys.stderr, flush=True)
         path = Path(snapshot_download(model.repo, revision=model.revision, allow_patterns=model.files,
                                       cache_dir=hf_cache()))
-    except Exception as e:  # нет сети, HF закрыт или недоступен - запасной источник
+    except Exception as e:  # нет сети, HF закрыт или недоступен - запасной источник  # noqa: BLE001
         print(f"# Hugging Face недоступен: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr, flush=True)
         try:
             marker.touch()

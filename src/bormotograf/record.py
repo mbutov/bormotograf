@@ -271,7 +271,7 @@ def audio_inputs(settings):
 def input_queue():
     """-thread_queue_size у входов: в ffmpeg 9.1 эту опцию у входов убрали."""
     try:
-        text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True).stdout
+        text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True, check=False).stdout
     except OSError:
         return []
     return ["-thread_queue_size", "1024"] if "queued packets from the demuxer" in text else []

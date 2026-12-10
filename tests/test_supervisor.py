@@ -10,8 +10,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
-
 from bormotograf import hub, journal, stt, supervisor
 from tests.test_hub import bursts
 

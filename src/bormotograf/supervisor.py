@@ -89,7 +89,7 @@ class Supervisor:
             commands, self.muted = list(self.muted.values()), {}
         for command in commands:
             try:
-                subprocess.run(command, capture_output=True, timeout=10, **NO_WINDOW)
+                subprocess.run(command, capture_output=True, timeout=10, check=False, **NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 pass
         if commands:
@@ -107,7 +107,7 @@ class Supervisor:
         while not self.stopping.is_set():
             try:
                 conn, _ = self.sock.accept()
-            except (TimeoutError, socket.timeout):
+            except TimeoutError:
                 continue
             except OSError:
                 return
@@ -240,7 +240,7 @@ def _capture_cmd(kind, spec, host, path, flags=()):
 def kill_tree(proc):
     """Убить процесс с потомками: в Windows python.exe окружения - запускатель настоящего."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, **NO_WINDOW)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, **NO_WINDOW)
     else:
         proc.kill()
 

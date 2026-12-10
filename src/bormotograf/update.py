@@ -88,7 +88,7 @@ def latest(period_s=UNITS["d"]):
     try:
         versions = fetch_versions()
         found = max(versions, key=parse) if versions else None
-    except Exception:  # нет сети, PyPI - не мешаем работе
+    except Exception:  # нет сети, PyPI - не мешаем работе  # noqa: BLE001
         found = None
     _remember(found)
     return found
@@ -219,7 +219,7 @@ def ensure_torch():
     print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
           file=sys.stderr, flush=True)
     command = [uv, "pip", "install", "--python", sys.executable, "torch", *_torch_args(uv, "pip", "install")]
-    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv)).returncode
+    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv), check=False).returncode
     import importlib
 
     importlib.invalidate_caches()
@@ -291,7 +291,7 @@ def run(current, wanted=None):
     """bormo update [ВЕРСИЯ]: поставить последнюю или указанную версию."""
     try:
         versions = fetch_versions(FETCH_TIMEOUT_S)
-    except Exception as e:
+    except Exception as e:  # любая ошибка сети или ответа - сообщение, а не трассировка  # noqa: BLE001
         print(f"не удалось открыть {PYPI}: {e}", file=sys.stderr)
         return 1
     if not versions:
@@ -333,7 +333,7 @@ def run(current, wanted=None):
               file=sys.stderr, flush=True)
         return 0
     print(f"ставлю {PACKAGE} {target}", file=sys.stderr, flush=True)
-    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv)).returncode
+    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv), check=False).returncode
     if code:
         print(fail.format(code=code), file=sys.stderr)
         return code

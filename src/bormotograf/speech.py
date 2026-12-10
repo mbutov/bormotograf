@@ -669,7 +669,7 @@ def _numbers(text):
     def with_unit(m):
         sign, raw, unit = m.group(1), m.group(2).replace(" ", "").replace(",", "."), m.group(3)
         key = unit.lower().rstrip(".")
-        gender, one, few, many, frac = UNITS[key]
+        gender, _one, few, many, frac = UNITS[key]
         case = _case_before(text, m.start())
         value = float(raw) if "." in raw else int(raw)
         prefix = "минус " if sign else ""
@@ -809,13 +809,13 @@ ENGLISH = {
     "page": "пейдж", "view": "вью", "app": "апп", "web": "веб", "site": "сайт", "link": "линк",
     "open": "оупен", "save": "сейв", "load": "лоуд", "send": "сенд", "read": "рид", "write": "райт",
     "mode": "мод", "env": "энв", "version": "вёршн", "wifi": "вайфай", "wi": "вай", "fi": "фай",
-    "e": "и", "arm": "арм", "macos": "мак о эс", "say": "сэй", "chat": "чат", "live": "лайв",
+    "e": "и", "arm": "арм", "say": "сэй", "live": "лайв",
     "record": "рекорд", "transcribe": "транскрайб", "speakers": "спикеры", "voices": "войсы",
     "cluster": "кластер", "public": "паблик", "publish": "паблиш",
     "button": "баттон", "number": "намбер", "summary": "саммари", "but": "бат", "cut": "кат",
     "hub": "хаб", "bus": "бас", "trust": "траст", "just": "джаст", "lunch": "ланч", "puzzle": "пазл",
     "medium": "медиум", "large": "лардж", "small": "смол", "tiny": "тайни", "base": "бейс",
-    "ru": "ру", "com": "ком", "org": "орг", "net": "нет", "io": "ай о", "dev": "дев",
+    "ru": "ру", "com": "ком", "org": "орг", "net": "нет", "io": "ай о",
     "code": "код", "case": "кейс", "build": "билд", "message": "месседж", "office": "офис",
     "already": "олреди", "happy": "хэппи", "path": "пас", "flow": "флоу", "workflow": "воркфлоу",
     "details": "дитейлс", "search": "сёрч", "smoke": "смоук", "title": "тайтл", "fail": "фейл",

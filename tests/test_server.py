@@ -263,7 +263,7 @@ class FollowTest(unittest.TestCase):
             return {"mic": "m", "out": "o"}, iter(events)
 
         with mock.patch.object(server, "listen", listen), mock.patch.object(server.time, "sleep"):
-            names, events = server.follow(sources=["mic", "out"])
+            _names, events = server.follow(sources=["mic", "out"])
             got = []
             for event in events:
                 if "error" in event:

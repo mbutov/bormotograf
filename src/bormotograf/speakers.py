@@ -123,9 +123,9 @@ def cluster(phrases, vectors, speakers=0):
         v = (vectors[idx] * duration[idx, None]).sum(axis=0)
         return v / (np.linalg.norm(v) or 1)
 
-    numbers = sorted(set(x for x in labels if x is not None))
+    numbers = sorted({x for x in labels if x is not None})
     centroids = np.array([centroid(c) for c in numbers])
-    for i in np.where(has & (np.array(labels, dtype=object) == None))[0]:  # noqa: E711
+    for i in np.where(has & (np.array(labels, dtype=object) == None))[0]:
         labels[i] = numbers[int(np.argmax(centroids @ vectors[i]))]
     prints = {}
     for c in numbers:

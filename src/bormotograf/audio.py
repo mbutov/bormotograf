@@ -83,11 +83,10 @@ def loopback(spec=None):
         # Linux: <выход>.monitor; Windows: тот же id, что у выхода
         if mic.isloopback and _id(mic) in (_id(out), _id(out) + ".monitor"):
             return mic
-    else:
-        raise SystemExit(
-            f"у выхода '{out.name}' нет loopback-записи; на macOS поставьте BlackHole "
-            f"и выведите звук звонка через него: {MACOS_DOC}"
-        )
+    raise SystemExit(
+        f"у выхода '{out.name}' нет loopback-записи; на macOS поставьте BlackHole "
+        f"и выведите звук звонка через него: {MACOS_DOC}"
+    )
 
 
 MACOS_DOC = "https://mbutov.github.io/bormotograf/#live-macos"

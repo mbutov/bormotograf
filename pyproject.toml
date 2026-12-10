@@ -58,3 +58,16 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bormotograf"]
+
+# Линтер: набор правил ruff по умолчанию (версия закреплена в
+# .github/workflows/test.yml), кроме отключённых ниже.
+# Форматировщик не используется.
+[tool.ruff.lint]
+ignore = [
+    "FURB167",  # re.I, re.M - привычнее и короче, чем re.IGNORECASE, re.MULTILINE
+    "SIM905",   # список слов через "...".split() читается легче списка строк
+    "SIM115",   # журнал, лог процесса и необязательный файл out живут дольше блока, закрываются в finally
+    "RUF046",   # int(round(x)): в numpy 1.x round от numpy.float64 - float64, не int
+]
+# в тестах подмена (mock.patch) и проверяемый блок - отдельные with
+per-file-ignores = {"tests/*" = ["SIM117"]}

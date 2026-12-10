@@ -560,9 +560,9 @@ class Server:
                 data += chunk
             msg = json.loads(data)
             if not isinstance(msg, dict):
-                raise ValueError("запрос - не объект")
+                raise TypeError("запрос - не объект")
             conn.settimeout(None)
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             conn.close()
             return
         if msg.get("key") != self.key:

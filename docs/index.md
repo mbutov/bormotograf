@@ -1018,7 +1018,8 @@ uv sync
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.
 * [tests](https://github.com/mbutov/bormotograf/tree/main/tests) - тесты:
-  `.venv/bin/python -m unittest discover -s tests`.
+  `.venv/bin/python -m unittest discover -s tests`,
+  линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`).
 
 sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 нет espeak,
 и голоса Piper в ней не синтезируют.

@@ -131,7 +131,7 @@ def restore_all():
         return 0
     for command in data.values():
         try:
-            subprocess.run(command, capture_output=True, timeout=10, **NO_WINDOW)
+            subprocess.run(command, capture_output=True, timeout=10, check=False, **NO_WINDOW)
         except (OSError, subprocess.TimeoutExpired):
             pass
     path.unlink(missing_ok=True)

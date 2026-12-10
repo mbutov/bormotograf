@@ -546,7 +546,7 @@ class Server:
             return
         except ToolError as e:
             text, error = str(e), True
-        except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи
+        except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
             text, error = f"{type(e).__name__}: {e}", True
         finally:
             self.calls.pop(id_, None)
