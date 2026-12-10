@@ -95,7 +95,8 @@ MAC_MAX_BLOCK = 512  # CoreAudio (soundcard в macOS): буфер устройс
 
 
 def device_block(block):
-    """Буфер устройства для записи: в macOS не больше 512 кадров; кадр нужной длины собирает record()."""
+    """Буфер устройства: в macOS не больше 512 кадров (иначе soundcard - TypeError). Кадр нужной длины
+    при записи собирает record(); при воспроизведении play() ждёт, пока его очередь не уйдёт в устройство."""
     return min(block, MAC_MAX_BLOCK) if sys.platform == "darwin" else block
 
 
@@ -279,7 +280,8 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
         speaker(spec).play(audio, samplerate=rate)
         return False
     step = int(PLAY_CHUNK_S * rate)
-    with speaker(spec).player(samplerate=rate, blocksize=int(PLAY_BUFFER_S * rate)) as player:
+    # macOS: не больше 512 кадров, иначе say с chat --interrupt падал сразу (#90)
+    with speaker(spec).player(samplerate=rate, blocksize=device_block(int(PLAY_BUFFER_S * rate))) as player:
         for i in range(0, len(audio), step):
             if stop.is_set():
                 return True

@@ -91,6 +91,33 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class InterruptiblePlayTest(unittest.TestCase):
+    def test_mac_player_block_within_coreaudio_limit(self):
+        """Прерываемое воспроизведение (chat --interrupt) в macOS - буфер не больше 512 кадров (#90)."""
+        opened = []
+
+        class Player:
+            def __init__(self, samplerate, blocksize):
+                opened.append(blocksize)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def play(self, chunk):
+                pass
+
+        spk = SimpleNamespace(name="Mac mini Speakers", player=Player)
+        for platform, limit in (("darwin", audio.MAC_MAX_BLOCK), ("linux", None)):
+            opened.clear()
+            with mock.patch.object(audio, "speaker", return_value=spk), \
+                    mock.patch.object(audio.sys, "platform", platform):
+                self.assertFalse(audio.play([0.0] * 22050, 22050, stop=threading.Event()))
+            self.assertEqual(opened, [limit or int(audio.PLAY_BUFFER_S * 22050)])
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
 class SshFramesTest(unittest.TestCase):
     def test_failure_reason_reaches_caller(self):
