@@ -314,6 +314,23 @@ class OtherVersionTest(unittest.TestCase):
         self.assertEqual(calls[:2], ["ping", "stop"])
 
 
+class InterruptedPlayTest(unittest.TestCase):
+    def test_interrupted_answer_cuts_reference_when_stopped(self):
+        """play вернулся оборванным - фоновый процесс обрезает образец голоса агента в этот момент (#86)."""
+        from unittest import mock
+
+        hub = mock.Mock()
+        server = Server(lambda *a: ([0.0], 1), lambda *a, **k: True, lambda *a: None, 30, None, None, hub)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.stopping.set)
+        before = time.time()
+        self.assertEqual(call(server, {"cmd": "say", "text": "ответ", "ssh": "laptop"}),
+                         {"ok": True, "interrupted": True})
+        host, t = hub.stopped.call_args.args
+        self.assertEqual(host, "laptop")
+        self.assertGreaterEqual(t, before)
+
+
 class ConnectTest(unittest.TestCase):
     def test_gives_up_with_supervisor_and_does_not_wait_twice(self):
         """Сторож сдался (рабочий процесс падает снова и снова): команда не ждёт весь срок запуска

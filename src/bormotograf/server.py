@@ -535,6 +535,8 @@ class Server:
                     interrupted = self.play(*args)
                 if interrupted:
                     self.cut = time.time()
+                    if self.hub:  # образец голоса агента - до момента, когда звук смолк
+                        self.hub.stopped(msg.get("ssh"), self.cut)
                     answer["interrupted"] = True
                 self._answer(conn, answer)
             except FAILURES as e:

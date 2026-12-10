@@ -764,10 +764,25 @@ class Hub:
             return any(key[2] == host for key in self.interrupters.values())
 
     def interrupt(self, host, t):
-        """Пользователь перебил агента на машине host в момент t."""
-        self.said.cut(host, t)
+        """Пользователь перебил агента на машине host в момент t.
+
+        Есть кому замолчать (on_interrupt) - образец обрежет stopped() по фактической остановке:
+        звук смолкает позже обнаружения, и его хвост иначе остался бы в микрофоне невычтенным.
+        """
         if self.on_interrupt:
             self.on_interrupt(host)
+        else:
+            self.said.cut(host, t)
+
+    def stopped(self, host, t=None):
+        """Оборванный ответ агента смолк: образец и текст - только до этого момента.
+
+        t - когда play() вернулся; звук ещё звучит из буфера устройства или pacat по ssh.
+        """
+        from . import audio
+
+        t = time.time() if t is None else t
+        self.said.cut(host, t + (audio.SSH_LATENCY_MS / 1000 if host else audio.PLAY_BUFFER_S))
 
     def unsubscribe(self, sid):
         closing = []

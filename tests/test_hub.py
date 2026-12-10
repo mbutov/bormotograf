@@ -471,6 +471,22 @@ class HubTest(unittest.TestCase):
         self.assertFalse(self.hub._residual(Quiet, time.time(), phrase, silent, tail, "голос агента"))
         self.assertTrue(self.hub._residual(Quiet, time.time(), phrase, loud, tail, "голос агента"))
 
+    def test_cut_when_sound_stopped(self):
+        """Перебили: образец обрезается не в момент обнаружения, а когда звук смолк, с буфером устройства (#86)."""
+        from bormotograf import audio
+
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        now = time.time()
+        self.hub.said.add(None, now, np.ones(10 * stt.RATE, np.float32), "ответ " * 50)
+        self.hub.interrupt(None, now + 2)
+        self.assertEqual(stopped, [None])
+        self.assertTrue(self.hub.said.audio(None, now + 2.5, stt.RATE // 10).all())  # ещё звучит - не обрезан
+        self.hub.stopped(None, now + 2.3)
+        end = now + 2.3 + audio.PLAY_BUFFER_S
+        self.assertTrue(self.hub.said.audio(None, end - 0.05, stt.RATE // 50).all())
+        self.assertFalse(self.hub.said.audio(None, end + 0.01, stt.RATE // 10).any())
+
     def test_said_reference(self):
         said = hub.Said()
         voice = np.ones(stt.RATE, dtype=np.float32)
