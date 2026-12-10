@@ -33,7 +33,7 @@ def chunks(text, limit=600):
 
 
 class Piper:
-    def __init__(self, voice=models.DEFAULT_VOICE, speed=1.0):
+    def __init__(self, voice=models.DEFAULT_VOICE):
         import sherpa_onnx
 
         path = models.voice(voice)
@@ -48,12 +48,12 @@ class Piper:
             max_num_sentences=1,
         )
         self._tts = sherpa_onnx.OfflineTts(config)
-        self.speed = speed
         self.rate = self._tts.sample_rate
 
-    def __call__(self, text):
+    def __call__(self, text, speed=1.0):
+        """Скорость - в вызове: одна модель на голос при любых --speed."""
         text = speakable(text)
-        parts = [np.array(self._tts.generate(p, sid=0, speed=self.speed).samples, dtype=np.float32) for p in chunks(text)]
+        parts = [np.array(self._tts.generate(p, sid=0, speed=speed).samples, dtype=np.float32) for p in chunks(text)]
         return _join(parts, self.rate)
 
 
@@ -75,7 +75,7 @@ class Silero:
         self.voice = voice if voice in SILERO_VOICES else "xenia"
         self.rate = SILERO_RATE
 
-    def __call__(self, text):
+    def __call__(self, text, speed=1.0):  # скорость - только у Piper
         text = speakable(text)
         parts = [self._model.apply_tts(text=p, speaker=self.voice, sample_rate=self.rate).numpy() for p in chunks(text)]
         return _join(parts, self.rate)
@@ -103,7 +103,13 @@ def resolve(engine=None, voice=None):
                      f"Silero - {', '.join(SILERO_VOICES)}")
 
 
-def engine(name="piper", voice=None, speed=1.0):
+def voice_key(name="piper", voice=None):
+    """(движок, голос) модели; голос по умолчанию назван явно: одна модель на голос."""
     if name == "silero":
-        return Silero(voice or "xenia")
-    return Piper(voice or models.DEFAULT_VOICE, speed)
+        return "silero", voice if voice in SILERO_VOICES else "xenia"
+    return "piper", voice or models.DEFAULT_VOICE
+
+
+def engine(name="piper", voice=None):
+    name, voice = voice_key(name, voice)
+    return Silero(voice) if name == "silero" else Piper(voice)

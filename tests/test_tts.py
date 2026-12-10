@@ -1,8 +1,9 @@
 """Выбор движка и голоса для say."""
 
 import unittest
+from unittest import mock
 
-from bormotograf import models
+from bormotograf import models, tts
 from bormotograf.tts import SILERO_VOICES, resolve
 
 
@@ -30,6 +31,22 @@ class ResolveTest(unittest.TestCase):
             resolve(None, "alice")
         self.assertIn("dmitri", str(e.exception.code))
         self.assertIn("xenia", str(e.exception.code))
+
+
+class ModelKeyTest(unittest.TestCase):
+    def test_one_model_per_voice(self):
+        """Ключ модели в фоновом процессе - без скорости, голос по умолчанию назван явно (#73)."""
+        self.assertEqual(tts.voice_key("piper", None), tts.voice_key("piper", models.DEFAULT_VOICE))
+        self.assertEqual(tts.voice_key("silero", None), ("silero", "xenia"))
+        self.assertEqual(tts.voice_key("silero", "baya"), ("silero", "baya"))
+
+    def test_piper_speed_per_call(self):
+        piper = tts.Piper.__new__(tts.Piper)  # без загрузки голоса
+        piper._tts, piper.rate = mock.Mock(), 22050
+        piper._tts.generate.return_value.samples = [0.0] * 10
+        piper("раз", 1.3)
+        piper("два")
+        self.assertEqual([c.kwargs["speed"] for c in piper._tts.generate.call_args_list], [1.3, 1.0])
 
 
 if __name__ == "__main__":

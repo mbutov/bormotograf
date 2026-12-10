@@ -112,8 +112,8 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
     ticket = _state() / f"queue.{time.time_ns()}.{os.getpid()}"
     ticket.touch()
     try:
-        synth = tts.engine(engine, voice, speed)
-        samples = synth(text)
+        synth = tts.engine(engine, voice)
+        samples = synth(text, speed)
         if out:
             write_audio(out, samples, synth.rate)
             return

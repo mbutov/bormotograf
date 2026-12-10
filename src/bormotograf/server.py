@@ -751,12 +751,15 @@ def serve(idle_min=None):
         return 0
     engines = {}
 
-    def synthesize(text, engine, voice, speed):
-        key = (engine, voice, speed)
+    def synth_for(engine, voice=None):
+        key = tts.voice_key(engine, voice)  # без скорости: она - в вызове
         if key not in engines:
-            engines[key] = tts.engine(engine, voice, speed)
-        synth = engines[key]
-        return synth(text), synth.rate
+            engines[key] = tts.engine(*key)
+        return engines[key]
+
+    def synthesize(text, engine, voice, speed):
+        synth = synth_for(engine, voice)
+        return synth(text, speed), synth.rate
 
     recognizers = {}
     asr_lock = threading.Lock()  # одна модель на запросы и на фразы подписок
@@ -791,8 +794,7 @@ def serve(idle_min=None):
 
     def warm(kind, msg):
         if kind == "tts":
-            if ("piper", None, 1.0) not in engines:
-                engines[("piper", None, 1.0)] = tts.engine("piper")
+            synth_for("piper")
         else:
             recognizer(msg.get("asr"))
 
