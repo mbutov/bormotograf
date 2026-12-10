@@ -39,6 +39,10 @@ jobs:
     if: github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: [test, site]
     runs-on: ubuntu-latest
+    # выкладки по очереди: старая не ложится поверх новой, начатая не обрывается
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
