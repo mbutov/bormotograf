@@ -22,7 +22,9 @@ jobs:
       # линтер: версия закреплена, набор правил по умолчанию меняется от версии к версии
       - if: runner.os == 'Linux'
         run: uvx ruff@0.17.6 check .
-      - run: uv sync --quiet
+      # Python - как у установщиков: для самого нового у sherpa-onnx может не быть готового пакета,
+      # и тесты шли бы на самосборной библиотеке (в macOS - Python 3.15 из Homebrew)
+      - run: uv sync --quiet --python 3.13
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests
