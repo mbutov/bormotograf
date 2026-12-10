@@ -1,9 +1,11 @@
 """Звук в фоновом процессе: журнал, подписки, отсев эха - на подменном захвате."""
 
+import io
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -513,6 +515,30 @@ class HubTest(unittest.TestCase):
             time.sleep(3)
         self.assertGreater(len(writes), 2)
         self.assertLessEqual(len(writes), 8, len(writes))
+
+    def test_capture_restarted_once_when_slow_to_open(self):
+        """Устройство не открылось за START_TIMEOUT_S - захват заново, а не ошибка клиенту (#82)."""
+        opened = []
+
+        class HangsFirst(FakeCapture):
+            def __init__(self, *args, **kwargs):
+                opened.append(self)
+                if len(opened) == 1:  # первый процесс захвата завис на открытии устройства
+                    self.stop, self.closed = threading.Event(), False
+                    self.thread = threading.Thread(target=self.stop.wait, daemon=True)
+                    self.thread.start()
+                    return
+                super().__init__(*args, **kwargs)
+
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end: False, HangsFirst, echo_canceller=None)
+        self.addCleanup(slow.close)
+        FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
+        with mock.patch.object(hub, "START_TIMEOUT_S", 0.5), redirect_stderr(io.StringIO()) as err:
+            *_, paths = slow.subscribe([("mic", None, None)], self.send)
+        self.assertEqual(len(opened), 2)
+        self.assertTrue(opened[0].stop.is_set())  # зависший закрыт
+        self.assertIn("запускаю захват заново", err.getvalue())
+        self.assertTrue(Path(paths["mic"]).is_dir())
 
     def test_stop_tells_subscribers_and_recording(self):
         FakeCapture.signals = {"mic": bursts([], 2.0)}

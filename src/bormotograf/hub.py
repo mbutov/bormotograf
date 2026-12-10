@@ -67,7 +67,7 @@ import numpy as np
 from . import journal, stt
 
 POLL_S = 0.03
-START_TIMEOUT_S = 10  # устройство не открылось за это время - ошибка
+START_TIMEOUT_S = 10  # устройство не открылось за это время - захват заново, ждать вдвое дольше, потом ошибка
 ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
@@ -393,19 +393,42 @@ class Source:
             return 0
 
     def wait_ready(self):
-        """Имя устройства, когда захват начался; ошибка устройства - SystemExit."""
-        deadline = time.time() + START_TIMEOUT_S
+        """Имя устройства, когда захват начался; ошибка устройства - SystemExit.
+
+        Не начал писать за START_TIMEOUT_S - один раз заново: на холодном старте процесс захвата
+        бывает медленнее (импорт с диска, антивирус), а CoreAudio и WASAPI изредка зависают на
+        открытии устройства. Второй процесс стартует с прогретого диска.
+        """
+        if self._wait_started(START_TIMEOUT_S):
+            return self.name
+        print(f"# {self.kind}: устройство не открылось за {START_TIMEOUT_S} с, запускаю захват заново",
+              file=sys.stderr, flush=True)
+        self.capture.close()
+        from . import models
+
+        models.remove_tree(self.path)
+        self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}"
+        self.reader = journal.Reader(self.path, 0, stt.RATE)
+        self.safe = 0
+        self.capture = self.hub.start_capture(*self.key[:3], self.path, self.flags)
+        if self._wait_started(2 * START_TIMEOUT_S):
+            return self.name
+        raise SystemExit(f"устройство {self.kind} не открылось за {START_TIMEOUT_S} + {2 * START_TIMEOUT_S} с")
+
+    def _wait_started(self, timeout):
+        """True - захват начался (self.name известно), False - не успел; ошибка устройства - SystemExit."""
+        deadline = time.time() + timeout
         while time.time() < deadline:
             error = self.reader.error()
             if error:
                 raise SystemExit(error)
             if self.reader.started():
                 self.name = self.reader.info().get("name") or self.kind
-                return self.name
+                return True
             if not self.capture.alive():
                 raise SystemExit(self.reader.error() or "процесс захвата звука завершился")
             time.sleep(POLL_S)
-        raise SystemExit(f"устройство {self.kind} не открылось за {START_TIMEOUT_S} с")
+        return False
 
     def _run(self):
         try:
