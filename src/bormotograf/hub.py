@@ -68,6 +68,8 @@ from . import journal, stt
 
 POLL_S = 0.03
 START_TIMEOUT_S = 10  # устройство не открылось за это время - ошибка
+ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
+STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
 AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
 AEC_RESIDUAL_DB = -22.0
@@ -375,6 +377,8 @@ class Source:
         self.inflight_lock = threading.Lock()
         self.serial = 0
         self.safe = self.reader.position  # с этого сэмпла начать новому рабочему: ничего не потеряется
+        self.save_lock = threading.Lock()
+        self.saved = (None, None, 0.0)  # записанные позиция, самая ранняя неотданная фраза, время записи
         self.stop = threading.Event()
         self.name = None
         self.note = None  # предупреждение о микрофоне: и тем, кто подпишется позже
@@ -418,11 +422,16 @@ class Source:
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
         barge = BargeIn()
+        next_alive_check = 0.0
         while not self.stop.is_set():
             data = self.reader.read()
             if len(data) == 0:
                 error = self.reader.error()
-                if error or not self.capture.alive():
+                dead = False
+                if not error and time.monotonic() >= next_alive_check:
+                    next_alive_check = time.monotonic() + ALIVE_CHECK_S
+                    dead = not self.capture.alive()
+                if error or dead:
                     self.hub.source_failed(self, error or "процесс захвата звука завершился")
                     return
                 time.sleep(POLL_S)
@@ -534,13 +543,25 @@ class Source:
         self.save_state()
 
     def save_state(self):
-        """Позиция, с которой новый рабочий процесс начнёт без потерь: до самой ранней неотданной фразы."""
-        with self.inflight_lock:
-            position = min([self.safe, *self.inflight.values()])
-        try:
-            journal.write_json(self.path / "state.json", {"position": max(position, 0)})
-        except OSError:
-            pass
+        """Позиция, с которой новый рабочий процесс начнёт без потерь: до самой ранней неотданной фразы.
+
+        Пишется не чаще STATE_SAVE_S, но сразу, когда сменилась самая ранняя неотданная фраза:
+        иначе новый рабочий повторил бы уже отданную. Между записями позиция отстаёт
+        не больше чем на STATE_SAVE_S без речи - перечитать её не страшно.
+        """
+        with self.save_lock:
+            with self.inflight_lock:
+                earliest = min(self.inflight.values(), default=None)
+                position = max(min([self.safe, *self.inflight.values()]), 0)
+            saved_position, saved_earliest, saved_at = self.saved
+            now = time.monotonic()
+            if position == saved_position or (earliest == saved_earliest and now - saved_at < STATE_SAVE_S):
+                return
+            try:
+                journal.write_json(self.path / "state.json", {"position": position})
+                self.saved = (position, earliest, now)
+            except OSError:
+                pass
 
     def close(self):
         self.stop.set()

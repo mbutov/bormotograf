@@ -497,6 +497,23 @@ class HubTest(unittest.TestCase):
         self.assertGreater(saved, stt.RATE)  # фраза отдана - позиция ушла дальше
         self.assertEqual([e["text"] for e in self.wait_events(0)], ["фраза"])
 
+    def test_state_saved_at_most_twice_a_second(self):
+        """state.json - не на каждом круге чтения (около 33 раз в секунду), а не чаще двух раз (#76)."""
+        writes = []
+        real = journal.write_json
+
+        def counting(path, data, private=False):
+            if Path(path).name == "state.json":
+                writes.append(time.monotonic())
+            real(path, data, private)
+
+        FakeCapture.signals = {"mic": bursts([], 3.0)}
+        with mock.patch.object(journal, "write_json", counting):
+            self.hub.subscribe([("mic", None, None)], self.send)
+            time.sleep(3)
+        self.assertGreater(len(writes), 2)
+        self.assertLessEqual(len(writes), 8, len(writes))
+
     def test_stop_tells_subscribers_and_recording(self):
         FakeCapture.signals = {"mic": bursts([], 2.0)}
         raw = []
