@@ -36,7 +36,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import audio
+from . import audio, models
 from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
 
 AUTO = "auto"
@@ -53,6 +53,28 @@ def config_path():
 
 def stop_path():
     return config_path().with_name("record.stop")
+
+
+def pid_path():
+    """Идущая запись: номер процесса bormo record и файл записи."""
+    return config_path().with_name("record.pid")
+
+
+STOP_WAIT_S = 15  # --stop ждёт, пока ffmpeg допишет файл
+
+
+def running():
+    """{"pid", "target"} идущей записи или None; отметку умершей записи убрать."""
+    path = pid_path()
+    try:
+        info = json.loads(path.read_text(encoding="utf-8"))
+        pid = int(info["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if models.pid_alive(pid):
+        return info
+    path.unlink(missing_ok=True)
+    return None
 
 
 def videos_dir():
@@ -474,12 +496,39 @@ def command(settings, target, feeders=None):
     return cmd + [str(target)], videos, sounds
 
 
-def request_stop():
-    """`bormo record --stop`: попросить идущую запись остановиться."""
-    path = stop_path()
+def write_pid(target):
+    path = pid_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch()
-    print(f"запись остановится в течение секунды ({path})", file=sys.stderr)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"pid": os.getpid(), "target": str(target)}, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def clear_pid():
+    """Убрать свою отметку (не чужую: вторая запись могла начаться позже)."""
+    try:
+        if json.loads(pid_path().read_text(encoding="utf-8")).get("pid") == os.getpid():
+            pid_path().unlink(missing_ok=True)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
+def request_stop(wait_s=STOP_WAIT_S):
+    """`bormo record --stop`: остановить идущую запись и дождаться, пока файл допишется."""
+    info = running()
+    if not info:
+        stop_path().unlink(missing_ok=True)  # просьба без записи не нужна
+        print("запись не идёт", file=sys.stderr)
+        return 1
+    stop_path().touch()
+    deadline = time.monotonic() + wait_s
+    while time.monotonic() < deadline:
+        if running() is None:
+            print(f"запись остановлена: {info.get('target')}", file=sys.stderr)
+            return 0
+        time.sleep(0.2)
+    print(f"запись останавливается, файл ещё дописывается: {info.get('target')} (pid {info['pid']})",
+          file=sys.stderr)
     return 0
 
 
@@ -599,12 +648,17 @@ def record(reconfigure=False, out=None):
     print("Предупредите собеседников о записи. Остановить - q или Ctrl+C.\n", file=sys.stderr, flush=True)
 
     stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
-    if WINDOWS:
-        # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-    else:
-        proc = subprocess.Popen(cmd)
-    code = wait(proc, feeders)
+    write_pid(target)
+    try:
+        if WINDOWS:
+            # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
+                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            proc = subprocess.Popen(cmd)
+        code = wait(proc, feeders)
+    finally:
+        clear_pid()
     for feeder in feeders:
         feeder.close()
     keeper.set()

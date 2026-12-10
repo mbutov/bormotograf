@@ -29,5 +29,66 @@ class RecordStopTest(unittest.TestCase):
         self.assertIsNotNone(proc.poll())
 
 
+
+class RecordStopRequestTest(unittest.TestCase):
+    """bormo record --stop: честный ответ, идёт ли запись, и ожидание конца записи."""
+
+    def setUp(self):
+        import os
+        import tempfile
+        from unittest import mock
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        record.config_path().parent.mkdir(parents=True)
+
+    def stop(self, **kw):
+        import io
+        from contextlib import redirect_stderr
+
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = record.request_stop(**kw)
+        return code, err.getvalue()
+
+    def test_not_recording(self):
+        record.stop_path().touch()  # просьба, оставшаяся от прошлого раза
+        self.assertEqual(self.stop(), (1, "запись не идёт\n"))
+        self.assertFalse(record.stop_path().exists())
+
+    def test_dead_recording_mark_removed(self):
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        record.pid_path().write_text(f'{{"pid": {dead.pid}, "target": "x.mkv"}}', encoding="utf-8")
+        self.assertEqual(self.stop()[0], 1)
+        self.assertFalse(record.pid_path().exists())
+
+    def test_waits_for_recording_to_finish(self):
+        record.write_pid("встреча.mkv")
+
+        def recorder():  # как wait(): видит просьбу, дописывает файл, убирает отметку
+            while not record.stop_path().exists():
+                time.sleep(0.05)
+            time.sleep(0.3)
+            record.clear_pid()
+
+        threading.Thread(target=recorder, daemon=True).start()
+        code, said = self.stop()
+        self.assertEqual(code, 0)
+        self.assertIn("запись остановлена: встреча.mkv", said)
+        self.assertFalse(record.pid_path().exists())
+
+    def test_still_finishing_reported(self):
+        record.write_pid("встреча.mkv")
+        code, said = self.stop(wait_s=0.3)
+        self.assertEqual(code, 0)
+        self.assertIn("ещё дописывается: встреча.mkv", said)
+        record.clear_pid()
+        self.assertFalse(record.pid_path().exists())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -93,6 +93,8 @@ sherpa-onnx.
   попросить пользователя один раз запустить `bormo record --setup` самому.
   Остановить - `bormo record --stop`
   (или `q`, Ctrl+C, в Linux - сигнал TERM), файл закрывается правильно.
+  `--stop` ждёт конца записи и пишет в stderr "запись остановлена: <файл>";
+  без идущей записи - "запись не идёт", код 1.
   В Wayland пишет только звук.
   Подробно: <https://mbutov.github.io/bormotograf/#record>
 - `bormo transcribe файл...` - аудио/видео
