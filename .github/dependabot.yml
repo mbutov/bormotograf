@@ -1,0 +1,11 @@
+# Действия GitHub закреплены по SHA (комментарий - тег версии): раз в месяц
+# один пул-реквест с новыми SHA. Зависимости Python не обновляются.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
