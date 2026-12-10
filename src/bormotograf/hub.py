@@ -987,9 +987,15 @@ def open_device(kind, spec=None, host=None, raw=False):
 
     raw - микрофон Windows без обработки драйвера (в других системах ничего не меняет).
     """
-    from . import audio
+    import os
 
     rate, block = journal.CAPTURE_RATE, journal.CAPTURE_RATE * stt.FRAME // stt.RATE
+    if os.environ.get("BORMO_TEST_AUDIO"):  # проверка связки целиком: устройства из файлов
+        from . import testing
+
+        return testing.open_device(kind, rate, block)
+    from . import audio
+
     if host:
         name = host if kind == "mic" else f"{host}: выход"
         return name, lambda stop: audio.ssh_frames(host, stop, output=kind == "out", rate=rate, block=block)

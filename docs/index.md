@@ -1052,6 +1052,10 @@ uv sync
 * [tests](https://github.com/mbutov/bormotograf/tree/main/tests) - тесты:
   `.venv/bin/python -m unittest discover -s tests`,
   линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`).
+  `test_chain.py` - связка целиком: настоящие сторож, рабочий процесс и
+  клиенты с подменными устройствами и моделями
+  ([testing.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/testing.py),
+  переменные `BORMO_TEST_AUDIO`, `BORMO_TEST_MODELS`).
 
 sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 нет espeak,
 и голоса Piper в ней не синтезируют.

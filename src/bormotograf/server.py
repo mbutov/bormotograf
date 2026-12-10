@@ -799,7 +799,7 @@ def start(idle_min=None):
 
 def serve(idle_min=None):
     """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
-    from . import talk, tts
+    from . import talk, testing, tts
 
     idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
     current = _read_info()
@@ -811,7 +811,7 @@ def serve(idle_min=None):
     def synth_for(engine, voice=None):
         key = tts.voice_key(engine, voice)  # без скорости: она - в вызове
         if key not in engines:
-            engines[key] = tts.engine(*key)
+            engines[key] = testing.Synth() if os.environ.get(testing.MODELS) else tts.engine(*key)
         return engines[key]
 
     def synthesize(text, engine, voice, speed):
@@ -826,7 +826,8 @@ def serve(idle_min=None):
 
         name = name or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
         if name not in recognizers:
-            recognizers[name] = stt.Recognizer(model=name)
+            recognizers[name] = (testing.Recognizer(name) if os.environ.get(testing.MODELS)
+                                 else stt.Recognizer(model=name))
         return recognizers[name]
 
     def recognize_phrase(samples, asr):
@@ -886,7 +887,11 @@ def serve(idle_min=None):
             hub.played(samples, rate, host, start=t, text=text)
 
         # кусками, с проверкой stop, - только если кто-то слушает с interrupt; иначе как всегда, целиком
-        return talk.play_marked(samples, rate, speaker, host, stop if hub.interrupts_on(host) else None, started)
+        stop = stop if hub.interrupts_on(host) else None
+        if os.environ.get(testing.AUDIO):  # проверка связки целиком: без устройства
+            started(time.time())
+            return testing.play(samples, rate, text, stop)
+        return talk.play_marked(samples, rate, speaker, host, stop, started)
 
     server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
     hub.on_interrupt = lambda host: server.stop_playing.set()
