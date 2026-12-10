@@ -87,10 +87,6 @@ class DeviceTest(unittest.TestCase):
         self.assertIs(audio.loopback(), monitor)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class InterruptiblePlayTest(unittest.TestCase):
     def test_mac_player_block_within_coreaudio_limit(self):
         """Прерываемое воспроизведение (chat --interrupt) в macOS - буфер не больше 512 кадров (#90)."""
@@ -206,3 +202,7 @@ class SshPlayTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event())
         self.assertIn("laptop", str(e.exception.code))
+
+
+if __name__ == "__main__":
+    unittest.main()

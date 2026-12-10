@@ -210,10 +210,6 @@ class ServerTest(unittest.TestCase):
         self.assertFalse(self.thread.is_alive())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SlowSubscriberTest(unittest.TestCase):
     """Клиент, который не читает (Ctrl+Z), не задерживает фразы остальным (#79)."""
 
@@ -442,3 +438,7 @@ class FollowTest(unittest.TestCase):
                     break
         self.assertEqual(got, [("out", "a"), ("out", "b"), ("mic", "я"), ("mic", "ещё")])
         self.assertEqual(calls[1], 11.0)  # с самой ранней из последних фраз источников
+
+
+if __name__ == "__main__":
+    unittest.main()

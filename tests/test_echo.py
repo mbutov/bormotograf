@@ -37,10 +37,6 @@ class EchoTest(unittest.TestCase):
         self.assertEqual(drop_echo([(0.0, 3.0, "Привет")], [(0.0, 3.0, "Привет")]), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(__import__("bormotograf.hub", fromlist=["hub"]).default_canceller(), "нет пакета livekit")
 class CancelEchoTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record очищается от звука собеседников."""
@@ -68,3 +64,7 @@ class CancelEchoTest(unittest.TestCase):
         out = voiced([0.5, 1.5], 3.0, 120, seed=4)
         mic = voiced([0.8, 2.0], 3.0, 210, seed=5)  # эха нет
         self.assertIs(cancel_echo(mic, out), mic)
+
+
+if __name__ == "__main__":
+    unittest.main()
