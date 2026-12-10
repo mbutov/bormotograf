@@ -42,6 +42,7 @@ IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
+OUTBOX_MAX = 1000  # событий в очереди подписчика: больше - клиент давно не читает, соединение закрыть
 MAX_REQUEST = 64 << 20  # запрос длиннее не читается: самый большой - фраза на распознавание, меньше 1 МБ
 # В потоках очередей ловится и SystemExit: им модули bormo сообщают об ошибке пользователя
 # ("нет голоса", "нет устройства"). Непойманный, он молча завершил бы поток очереди, и все
@@ -612,20 +613,40 @@ class Server:
         фразу за отказ и не мог переподключиться именно тогда, когда было что досылать.
         """
         lock = threading.Lock()
-        held = []  # события до ответа на подписку; None - ответ ушёл, дальше сразу в соединение
+        held = []  # события до ответа на подписку; None - ответ ушёл, дальше - в очередь соединения
+        # своя очередь и поток записи: клиент, который не читает (Ctrl+Z), не держит фразы остальным
+        outbox = queue.Queue(maxsize=OUTBOX_MAX)
 
         def write(event):
             conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
 
-        def send(event):
+        def drop():
+            """Клиент давно не читает: закрыть, очнувшись, он переподключится и получит пропущенное."""
             try:
-                with lock:
-                    if held is not None:
-                        held.append(event)
-                    else:
-                        write(event)
+                conn.shutdown(socket.SHUT_RDWR)
             except OSError:
-                pass  # клиент ушёл - подписку снимет цикл ниже
+                pass
+
+        def send(event):
+            with lock:
+                if held is not None:
+                    held.append(event)
+                    return
+            try:
+                outbox.put_nowait(event)
+            except queue.Full:
+                drop()
+
+        def writer():
+            while True:
+                event = outbox.get()
+                if event is None:
+                    return
+                try:
+                    write(event)
+                except OSError:
+                    drop()  # клиент ушёл - подписку снимет цикл ниже
+                    return
 
         def answer(first):
             nonlocal held
@@ -654,6 +675,7 @@ class Server:
                 answer({"ok": False, "error": str(e)})
                 return
             answer({"ok": True, "names": names, "paths": paths})
+            threading.Thread(target=writer, daemon=True).start()
             while True:  # клиент ничего не шлёт, ждём закрытия
                 if not conn.recv(1024):
                     break
@@ -662,6 +684,10 @@ class Server:
         finally:
             if sid is not None:
                 self.hub.unsubscribe(sid)
+            try:
+                outbox.put_nowait(None)  # поток записи - закончить
+            except queue.Full:
+                pass  # он уже вышел или выйдет на закрытом соединении
             conn.close()
             self._touch(-1, listening=True)
 

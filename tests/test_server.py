@@ -211,6 +211,64 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SlowSubscriberTest(unittest.TestCase):
+    """Клиент, который не читает (Ctrl+Z), не задерживает фразы остальным (#79)."""
+
+    def test_stuck_client_does_not_block_others(self):
+        import socket
+        from unittest import mock
+
+        from bormotograf import server as srv
+
+        sends = []
+
+        class FakeHub:
+            def subscribe(self, specs, send, *args):
+                sends.append(send)
+                return len(sends), {"mic": "микрофон"}, {}
+
+            def unsubscribe(self, sid):
+                pass
+
+        server = Server(lambda *a: ([], 1), lambda *a, **k: False, lambda *a: None, 30, None, None, FakeHub())
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.stopping.set)
+
+        def subscribe():
+            conn = socket.create_connection(("127.0.0.1", server.port))
+            conn.sendall((json.dumps({"cmd": "listen", "key": server.key}) + "\n").encode())
+            reader = conn.makefile(encoding="utf-8")
+            self.assertTrue(json.loads(reader.readline())["ok"])
+            return conn, reader
+
+        with mock.patch.object(srv, "OUTBOX_MAX", 50):
+            stuck, _ = subscribe()  # ответ на подписку прочитан, дальше не читает
+            stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            alive, reader = subscribe()
+            self.addCleanup(stuck.close)
+            self.addCleanup(alive.close)
+            got = []
+            listener = threading.Thread(target=lambda: got.extend(json.loads(reader.readline())["t"]
+                                                                  for _ in range(200)), daemon=True)
+            listener.start()
+            text = "ф" * 32768  # 64 КБ: буферы сокетов стоящего клиента (до 4 МБ) заполняются
+            started = time.time()
+            for i in range(200):
+                for send in sends:
+                    send({"t": float(i), "who": "mic", "text": text})
+                time.sleep(0.002)  # фразы идут не разом
+            self.assertLess(time.time() - started, 3)  # поток рассылки не ждал стоящего клиента
+            listener.join(5)
+            self.assertEqual(got, [float(i) for i in range(200)])
+            stuck.settimeout(5)
+            data = b""
+            try:
+                while chunk := stuck.recv(1 << 16):  # очередь переполнилась - соединение закрыто
+                    data += chunk
+            except TimeoutError:
+                self.fail("соединение клиента, который не читал, не закрыто")
+
+
 class ConnectTest(unittest.TestCase):
     def test_gives_up_with_supervisor_and_does_not_wait_twice(self):
         """Сторож сдался (рабочий процесс падает снова и снова): команда не ждёт весь срок запуска
