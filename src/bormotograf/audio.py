@@ -13,6 +13,7 @@ loopback-устройства выхода; на macOS его нет - нуже�
 import os
 import subprocess
 import sys
+import threading
 import time
 
 import numpy as np
@@ -208,24 +209,41 @@ PLAY_BUFFER_S = 0.2  # и держать в буфере устройства н
 SSH_AHEAD_S, SSH_LATENCY_MS = 0.5, 300  # по ssh: писать вперёд не больше и буфер pacat
 
 
-def play(audio, rate, spec=None, host=None, stop=None):
+SSH_START_MARK = b"bormo-start"  # та машина пишет её, запуская pacat: звук начинается после неё
+
+
+def _wait_start(proc, spawned, on_start):
+    """Отметка с той машины: pacat запущен, звук - через его буфер. Без отметки - время запуска ssh."""
+    line = proc.stdout.readline()  # отметка или конец: ssh не поднялся или его оборвали
+    if on_start:
+        ok = line.strip() == SSH_START_MARK
+        on_start(time.time() + SSH_LATENCY_MS / 1000 if ok else spawned)
+
+
+def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
     """Проигрывает float32-звук здесь или на другой машине по ssh.
 
     stop - событие: выставлено - замолчать (пользователь перебил агента).
     True - замолчал по stop, не доиграв.
+    on_start(t) - один раз: когда (по часам этой машины) звук начинает звучать.
     """
     if host:
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
         command = ["ssh", "--", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
         if stop is None:
+            if on_start:
+                on_start(time.time())
             subprocess.run(command, input=pcm, check=True)
             return False
         # С перебиванием - в темпе воспроизведения: канал ssh проглотил бы весь ответ за миллисекунды,
         # и оборванный ответ доигрывал бы на той машине, а его остаток chat принял бы за речь
         # пользователя. Запас вперёд и буфер pacat небольшие - после обрыва звук смолкает быстро,
         # но с запасом на задержки Wi-Fi, иначе звук рвётся.
-        command[-1] += f" --latency-msec={SSH_LATENCY_MS}"
-        proc = subprocess.Popen(command, stdin=subprocess.PIPE)
+        command[-1] = f"echo {SSH_START_MARK.decode()}; {command[-1]} --latency-msec={SSH_LATENCY_MS}"
+        spawned = time.time()
+        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        marked = threading.Thread(target=_wait_start, args=(proc, spawned, on_start), daemon=True)
+        marked.start()
         step = int(PLAY_CHUNK_S * rate) * 2
         started = time.monotonic()
         try:
@@ -246,13 +264,17 @@ def play(audio, rate, spec=None, host=None, stop=None):
             if proc.poll() is None:
                 proc.kill()
             proc.wait()
-            try:
-                proc.stdin.close()
-            except OSError:
-                pass
+            marked.join(1)
+            for pipe in (proc.stdin, proc.stdout):
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
         if proc.returncode:  # машина недоступна, нет pacat: say не должен отвечать "сказано"
             raise SystemExit(f"воспроизведение по ssh на {host} не удалось, код выхода {proc.returncode}")
         return False
+    if on_start:
+        on_start(time.time())
     if stop is None:
         speaker(spec).play(audio, samplerate=rate)
         return False

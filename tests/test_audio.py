@@ -151,6 +151,27 @@ class SshPlayTest(unittest.TestCase):
         sent_s = self.got.stat().st_size / 2 / rate
         self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
 
+    def test_start_time_from_remote_mark(self):
+        """Начало звука для образца голоса агента - по отметке той машины плюс буфер pacat (#87)."""
+        import time
+
+        import numpy as np
+
+        self.fake_ssh(f'sleep 0.4; echo bormo-start; cat > "{self.got}"')
+        starts = []
+        before = time.time()
+        audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event(),
+                   on_start=starts.append)
+        self.assertEqual(len(starts), 1)
+        self.assertGreaterEqual(starts[0] - before, 0.4 + audio.SSH_LATENCY_MS / 1000 - 0.05)
+        self.fake_ssh(f'cat > "{self.got}"')  # без отметки (старый ssh-сервер, сбой) - время запуска ssh
+        starts.clear()
+        before = time.time()
+        audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event(),
+                   on_start=starts.append)
+        self.assertEqual(len(starts), 1)
+        self.assertLess(abs(starts[0] - before), 0.2)
+
     def test_ssh_failure_reported(self):
         import numpy as np
 

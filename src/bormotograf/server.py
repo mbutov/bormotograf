@@ -878,9 +878,13 @@ def serve(idle_min=None):
     hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt, embed=embed)
 
     def play(samples, rate, speaker=None, host=None, text="", stop=None):
-        hub.played(samples, rate, host, text=text)  # образец голоса агента: вычесть из микрофона
+        # образец голоса агента (вычесть из микрофона) - с момента, когда звук начался: по ssh это
+        # после подключения и буфера pacat
+        def started(t):
+            hub.played(samples, rate, host, start=t, text=text)
+
         # кусками, с проверкой stop, - только если кто-то слушает с interrupt; иначе как всегда, целиком
-        return talk.play_marked(samples, rate, speaker, host, stop if hub.interrupts_on(host) else None)
+        return talk.play_marked(samples, rate, speaker, host, stop if hub.interrupts_on(host) else None, started)
 
     server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
     hub.on_interrupt = lambda host: server.stop_playing.set()

@@ -67,7 +67,7 @@ def write_audio(path, samples, rate):
 MARK_SLACK_S = 5  # отметка "сейчас играет" живёт не дольше фразы и этого запаса
 
 
-def play_marked(samples, rate, speaker=None, host=None, stop=None):
+def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None):
     """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа.
 
     В отметке - начало и ожидаемый конец: если процесс упадёт посреди фразы,
@@ -78,7 +78,7 @@ def play_marked(samples, rate, speaker=None, host=None, stop=None):
     started = time.time()
     now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S}")
     try:
-        return audio.play(samples, rate, speaker, host, stop)
+        return audio.play(samples, rate, speaker, host, stop, on_start)
     finally:
         start = started
         now.unlink(missing_ok=True)
