@@ -13,6 +13,7 @@ loopback-устройства выхода; на macOS его нет - нуже�
 import os
 import subprocess
 import sys
+import time
 
 import numpy as np
 
@@ -198,10 +199,13 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
     finally:
         if proc.poll() is None:
             proc.terminate()
+        proc.wait()
+        proc.stdout.close()
 
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто
 PLAY_BUFFER_S = 0.2  # и держать в буфере устройства не больше
+SSH_AHEAD_S, SSH_LATENCY_MS = 0.5, 300  # по ssh: писать вперёд не больше и буфер pacat
 
 
 def play(audio, rate, spec=None, host=None, stop=None):
@@ -216,19 +220,38 @@ def play(audio, rate, spec=None, host=None, stop=None):
         if stop is None:
             subprocess.run(command, input=pcm, check=True)
             return False
+        # С перебиванием - в темпе воспроизведения: канал ssh проглотил бы весь ответ за миллисекунды,
+        # и оборванный ответ доигрывал бы на той машине, а его остаток chat принял бы за речь
+        # пользователя. Запас вперёд и буфер pacat небольшие - после обрыва звук смолкает быстро,
+        # но с запасом на задержки Wi-Fi, иначе звук рвётся.
+        command[-1] += f" --latency-msec={SSH_LATENCY_MS}"
         proc = subprocess.Popen(command, stdin=subprocess.PIPE)
         step = int(PLAY_CHUNK_S * rate) * 2
+        started = time.monotonic()
         try:
             for i in range(0, len(pcm), step):
-                if stop.is_set():
+                ahead = i / 2 / rate - (time.monotonic() - started)  # записано вперёд, с
+                if stop.wait(max(ahead - SSH_AHEAD_S, 0)):
                     proc.kill()
                     return True
                 proc.stdin.write(pcm[i:i + step])
             proc.stdin.close()
-            proc.wait()
+            while proc.poll() is None:  # доигрывает буфер: перебить можно и сейчас
+                if stop.wait(PLAY_CHUNK_S):
+                    proc.kill()
+                    return True
+        except BrokenPipeError:  # ssh вышел раньше времени - код выхода ниже
+            pass
         finally:
             if proc.poll() is None:
                 proc.kill()
+            proc.wait()
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.returncode:  # машина недоступна, нет pacat: say не должен отвечать "сказано"
+            raise SystemExit(f"воспроизведение по ssh на {host} не удалось, код выхода {proc.returncode}")
         return False
     if stop is None:
         speaker(spec).play(audio, samplerate=rate)

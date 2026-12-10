@@ -104,3 +104,45 @@ class SshFramesTest(unittest.TestCase):
                 list(audio.ssh_frames("laptop", threading.Event()))
         self.assertIn("No route to host", str(e.exception.code))
         self.assertIn("laptop", str(e.exception.code))
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
+class SshPlayTest(unittest.TestCase):
+    """Ответ агента по --ssh с перебиванием: в темпе воспроизведения, обрыв и ошибки ssh (#17)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.got = Path(self.tmp.name) / "got"
+        patcher = mock.patch.dict(os.environ, {"PATH": f"{self.tmp.name}{os.pathsep}{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def fake_ssh(self, body):
+        ssh = Path(self.tmp.name) / "ssh"
+        ssh.write_text(f"#!/bin/sh\n{body}\n")
+        ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
+
+    def test_interrupted_answer_not_sent_ahead(self):
+        """Перебили на 0.5 с из 10: на ту машину ушло полсекунды звука с запасом, а не весь ответ."""
+        import time
+
+        import numpy as np
+
+        self.fake_ssh(f'cat > "{self.got}"')
+        rate = 16000
+        stop = threading.Event()
+        threading.Timer(0.5, stop.set).start()
+        started = time.monotonic()
+        self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop))
+        self.assertLess(time.monotonic() - started, 1.5)
+        sent_s = self.got.stat().st_size / 2 / rate
+        self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
+
+    def test_ssh_failure_reported(self):
+        import numpy as np
+
+        self.fake_ssh("cat > /dev/null; exit 255")
+        with self.assertRaises(SystemExit) as e:
+            audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event())
+        self.assertIn("laptop", str(e.exception.code))
