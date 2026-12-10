@@ -1,0 +1,119 @@
+"""Командная строка: разбор параметров и ветки cli.main, без звука и моделей."""
+
+import io
+import os
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
+
+from bormotograf import cli
+
+
+def run(*argv, env=None, stdin=""):
+    """(код выхода, stdout, stderr) команды bormo; проверка новой версии подменена."""
+    out, err = io.StringIO(), io.StringIO()
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("BORMO_")}
+    with mock.patch("sys.argv", ["bormo", *argv]), mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
+            mock.patch("sys.stdin", io.StringIO(stdin)), mock.patch("bormotograf.update.notify"), \
+            redirect_stdout(out), redirect_stderr(err):
+        try:
+            cli.main()
+            code = 0
+        except SystemExit as e:
+            code = e.code
+    return code, out.getvalue(), err.getvalue()
+
+
+class SayTest(unittest.TestCase):
+    def test_answer_from_background_process(self):
+        with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer:
+            code, out, _ = run("say", "привет", "мир", "--speed", "1.2", env={"BORMO_SPEAKER": "наушники"})
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "")
+        kwargs = answer.call_args.kwargs
+        self.assertEqual((kwargs["text"], kwargs["engine"], kwargs["speed"], kwargs["speaker"]),
+                         ("привет мир", "piper", 1.2, "наушники"))  # выход из переменной - здесь, не в процессе
+
+    def test_interrupted_and_note_printed(self):
+        with mock.patch("bormotograf.server.answer",
+                        return_value={"ok": True, "interrupted": True, "note": "микрофон не выключился"}):
+            _, out, _ = run("say", "--mute-mic", "текст")
+        self.assertIn("внимание: микрофон не выключился", out)
+        self.assertIn(cli.INTERRUPTED, out)
+
+    def test_without_background_process_says_itself(self):
+        with mock.patch("bormotograf.server.answer", return_value=None), \
+                mock.patch("bormotograf.talk.say") as say:
+            run("say", "--voice", "denis", stdin="из канала\n")
+        self.assertEqual(say.call_args.args[:3], ("из канала\n", "piper", "denis"))
+
+    def test_voice_chooses_engine_and_silero_installs_here(self):
+        with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer, \
+                mock.patch("bormotograf.update.ensure_torch") as torch, \
+                mock.patch("bormotograf.tts.silero_model") as model:
+            run("say", "--voice", "xenia", "текст")
+        self.assertEqual(answer.call_args.kwargs["engine"], "silero")
+        torch.assert_called_once()
+        model.assert_called_once()
+
+    def test_dry_run_and_empty_text(self):
+        with mock.patch("bormotograf.server.answer") as answer:
+            code, out, _ = run("say", "-n", "Встреча 4 декабря")
+            self.assertEqual((code, out), (0, "Встреча четвёртого декабря\n"))
+            run("say", stdin="  \n")
+        answer.assert_not_called()
+
+    def test_errors(self):
+        with mock.patch("bormotograf.server.answer") as answer:
+            code, _, _ = run("say", "-o", "ответ.txt", "текст")
+            self.assertIn("-o: файл звука", str(code))
+            code, _, _ = run("say", "--engine", "piper", "--voice", "xenia", "текст")
+            self.assertIn("--engine silero", str(code))
+        answer.assert_not_called()
+
+
+class CommandsTest(unittest.TestCase):
+    def test_bad_asr_variable_rejected(self):
+        code, _, err = run("chat", env={"BORMO_ASR": "large"})
+        self.assertEqual(code, 2)
+        self.assertIn("BORMO_ASR=large", err)
+
+    def test_chat_options(self):
+        with mock.patch("bormotograf.talk.chat") as chat:
+            run("chat", "--interrupt", "--typing", "--speech-events", "--asr", "ru", env={"BORMO_MIC": "гарнитура"})
+        mic, host, out, flags, interrupt, voice, speech = chat.call_args.args
+        self.assertEqual((mic, host, out, flags, interrupt, voice, speech),
+                         ("гарнитура", None, None, ["typing"], True, None, True))
+
+    def test_live_record_transcribe(self):
+        with mock.patch("bormotograf.live.live") as live:
+            run("live", "--me", "Иван", "--them", "Анна", "-o", "звонок.txt")
+        self.assertEqual(live.call_args.args[2:5], ("Иван", "Анна", "звонок.txt"))
+        with mock.patch("bormotograf.record.request_stop", return_value=1) as stop:
+            code, _, _ = run("record", "--stop")
+        self.assertEqual(code, 1)  # "запись не идёт"
+        stop.assert_called_once()
+        with mock.patch("bormotograf.transcribe.transcribe") as transcribe:
+            run("transcribe", "a.m4a", "b.mp3", "--plain", "--speakers", "--num-speakers", "3")
+        self.assertEqual(transcribe.call_args.args[:4], (["a.m4a", "b.mp3"], False, True, 3))
+
+    def test_serve_and_update(self):
+        with mock.patch("bormotograf.server.status", return_value=1) as status:
+            self.assertEqual(run("serve", "--status")[0], 1)
+        status.assert_called_once()
+        code, _, err = run("update", "0.6.0", "--check-period", "1w")
+        self.assertEqual(code, 2)
+        self.assertIn("--check-period - без версии", err)
+        with mock.patch("bormotograf.update.run", return_value=0) as update:
+            self.assertEqual(run("update", "0.6.0")[0], 0)
+        self.assertEqual(update.call_args.args[1], "0.6.0")
+
+    def test_version_and_unknown_command(self):
+        code, out, _ = run("--version")
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("bormotograf "))
+        self.assertEqual(run("speak", "текст")[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
