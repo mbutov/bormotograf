@@ -85,8 +85,12 @@ class DownloadTest(unittest.TestCase):
     def test_every_non_hf_file_pinned(self):
         names = [models.VAD, "silero-v5_5_ru.pt", models.EMBEDDING.name,
                  *(f"{m.name}.tar.bz2" for m in models.ASR.values()),
-                 *(f"{m[0].name}.tar.bz2" for m in models.VOICES.values())]
+                 *(f"{m[0].name}.tar.bz2" for m in models.VOICES.values() if m[0].release),
+                 "espeak-ng-data.tar.bz2"]
         self.assertEqual(sorted(names), sorted(models.SHA256))
+        # голоса Piper 1.5 - с Hugging Face, но сверяются сами: файл модели меняется при переводе
+        self.assertEqual(sorted(models.PIPER_SHA256),
+                         sorted(n for n, m in models.VOICES.items() if m[0].repo == models.PIPER_REPO))
         from bormotograf import tts
 
         self.assertTrue(tts.SILERO_URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
@@ -168,6 +172,59 @@ class WriteJsonTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"key": "секрет"})
             self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
+
+class PiperConvertTest(unittest.TestCase):
+    """Голос Piper 1.5 в формат sherpa-onnx (#78)."""
+
+    def test_metadata_is_protobuf_field_14(self):
+        """Байты разбираются как ModelProto.metadata_props: поле 14, внутри key = 1 и value = 2."""
+        data = models.onnx_metadata({"comment": "piper", "n_speakers": 1, "длинное": "x" * 200})
+
+        def varint(buf, pos):
+            value, shift = 0, 0
+            while True:
+                byte = buf[pos]
+                value, pos, shift = value | (byte & 0x7F) << shift, pos + 1, shift + 7
+                if not byte & 0x80:
+                    return value, pos
+
+        def field(buf, pos, number):
+            self.assertEqual(buf[pos], number << 3 | 2)  # поле с длиной
+            size, pos = varint(buf, pos + 1)
+            return buf[pos:pos + size], pos + size
+
+        entries, i = [], 0
+        while i < len(data):
+            entry, i = field(data, i, 14)
+            key, j = field(entry, 0, 1)
+            value, j = field(entry, j, 2)
+            self.assertEqual(j, len(entry))
+            entries.append((key.decode(), value.decode()))
+        self.assertEqual(entries, [("comment", "piper"), ("n_speakers", "1"), ("длинное", "x" * 200)])
+
+    def test_convert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, target = Path(tmp) / "src", Path(tmp) / "piper" / "ru_RU-x-medium"
+            source.mkdir()
+            (source / "ru_RU-x-medium.onnx").write_bytes(b"model")
+            config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
+                      "inference": {"noise_scale": 0.5, "noise_w": 0.333},
+                      "phoneme_id_map": {"_": [0], "a": [14], "aɪ": [161], " ": [3]}}
+            (source / "ru_RU-x-medium.onnx.json").write_text(json.dumps(config), encoding="utf-8")
+            (source / "MODEL_CARD").write_text("License: CC0", encoding="utf-8")
+            with self.assertRaises(SystemExit):  # сумма не совпала - не берём
+                with mock.patch.dict(models.PIPER_SHA256, {"x": "0" * 64}):
+                    models._convert_piper(source, "x", target)
+            self.assertFalse(target.exists())
+            with mock.patch.dict(models.PIPER_SHA256, {"x": hashlib.sha256(b"model").hexdigest()}):
+                models._convert_piper(source, "x", target)
+            self.assertTrue((target / "model.onnx").read_bytes().startswith(b"model\x72"))
+            # дифтонг одним символом sherpa-onnx не читает - его нет
+            self.assertEqual((target / "tokens.txt").read_text(encoding="utf-8"), "_ 0\na 14\n  3\n")
+            self.assertEqual(models._inference(target / "config.json")["noise_w"], 0.333)
+            self.assertTrue((target / "MODEL_CARD").is_file())
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["ru_RU-x-medium"])  # без временных
 
 if __name__ == "__main__":
     unittest.main()

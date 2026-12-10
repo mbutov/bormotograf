@@ -36,12 +36,14 @@ class Piper:
     def __init__(self, voice=models.DEFAULT_VOICE):
         import sherpa_onnx
 
-        path = models.voice(voice)
-        onnx = next(path.glob("*.onnx"))
+        files = models.voice(voice)
+        inference = files.inference  # настройки, с которыми голос обучен (Piper 1.5 - свои)
         config = sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(
                 vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                    model=str(onnx), tokens=str(path / "tokens.txt"), data_dir=str(path / "espeak-ng-data"),
+                    model=str(files.model), tokens=str(files.tokens), data_dir=str(files.data_dir),
+                    noise_scale=inference.get("noise_scale", 0.667), noise_scale_w=inference.get("noise_w", 0.8),
+                    length_scale=inference.get("length_scale", 1.0),
                 ),
                 num_threads=threads(),
             ),

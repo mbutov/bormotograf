@@ -781,9 +781,10 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
 | GigaAM v4 | распознавание | `bormo setup` | 237 |
 | GigaAM v3 | распознавание только русского (`--asr ru`) | `bormo setup --asr ru` или первый запуск с `--asr ru` | 222 |
 | Silero VAD | отсев шума, нарезка записей | `bormo setup` | 0.6 |
-| Piper `dmitri` | синтез, мужской голос по умолчанию | `bormo setup` | 79 |
-| Piper `denis` | синтез, мужской голос | `bormo setup --voice denis` или первый `say --voice denis` | 79 |
-| Piper `irina` | синтез, женский голос | `bormo setup --voice irina` или первый `say --voice irina` | 79 |
+| Piper `dmitri` | синтез, мужской голос по умолчанию | `bormo setup` | 63 |
+| Piper `denis` | синтез, мужской голос | `bormo setup --voice denis` или первый `say --voice denis` | 63 |
+| espeak-ng | словарь произношения для голосов Piper, один на все | с первым голосом | 19 |
+| Piper `irina` | синтез, женский голос, только некоммерческое использование | `bormo setup --voice irina` или первый `say --voice irina` | 79 |
 | Piper `ruslan` | синтез, мужской голос, только некоммерческое использование | `bormo setup --voice ruslan` или первый `say --voice ruslan` | 79 |
 | 3D-Speaker CAM++ | отпечатки голосов | `bormo setup --speakers` или первый `transcribe --speakers` | 27 |
 | Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | первый `say --engine silero` | 139 |
@@ -796,7 +797,7 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
 
 * `bormo setup` - около 320 МБ.
 * `bormo setup --speakers` - ещё 27 МБ.
-* Каждый дополнительный голос Piper - 79 МБ, все четыре - 316 МБ.
+* Каждый дополнительный голос Piper - 63-79 МБ, все четыре - около 300 МБ.
 * Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`.
 
 В каталоге `bormotograf` лежат ещё:
@@ -829,15 +830,19 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
   [проект Silero VAD](https://github.com/snakers4/silero-vad),
   [файл модели](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx).
 * Piper, синтез - [проект Piper](https://github.com/OHF-Voice/piper1-gpl),
-  описание и лицензия каждого голоса - на Hugging Face:
+  описание и лицензия каждого голоса - на Hugging Face.
+  `dmitri` и `denis` (Piper 1.5) берутся из репозитория голосов Piper,
+  при первой загрузке `bormo` переводит их в формат sherpa-onnx:
+  дописывает метаданные в файл модели и строит `tokens.txt`.
+  Копии других сборок для них нет, нужен Hugging Face
+  (или его зеркало - `HF_ENDPOINT`).
     * `dmitri` -
-       [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium),
-       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-dmitri-medium),
-       [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-dmitri-medium.tar.bz2),
+       [описание и модель](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium),
     * `denis` -
-       [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium),
-       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-denis-medium),
-       [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-denis-medium.tar.bz2),
+       [описание и модель](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium),
+    * словарь espeak-ng для них -
+       [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-dmitri-medium/tree/main/espeak-ng-data),
+       [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2),
     * `irina` -
        [описание](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/irina/medium),
        [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-irina-medium),
@@ -937,11 +942,25 @@ GigaAM v4 через sherpa-onnx на процессоре: русский и а
 bormo say --dry-run "Встреча 4 декабря в 10:30"
 ```
 
-Голоса и лицензии данных, на которых они обучены:
+Голоса и лицензии данных, на которых они обучены.
+Голос Piper дообучают от другого голоса, поэтому считается вся цепочка:
+его собственные записи и записи основы
+(подробно - [Commercial use](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md)
+проекта Piper).
 
-* `dmitri` (по умолчанию) и `denis` - мужские, CC0.
-* `irina` - женский, лицензия данных неизвестна.
-* `ruslan` - мужской, CC BY-NC-SA, только некоммерческое использование.
+* `dmitri` (по умолчанию) - мужской, записи CC0.
+  Основа - голос `hifi_tts_92` на записях
+  [Hi-Fi TTS](https://www.openslr.org/109/) (чтец 92, Cori Samuel),
+  CC BY 4.0: при использовании нужна ссылка на Hi-Fi TTS.
+* `denis` - мужской, вся цепочка CC0 (основа - `rdh`).
+* `irina` - женский, лицензия записей неизвестна, основа - `lessac`
+  (только некоммерческое использование).
+* `ruslan` - мужской, CC BY-NC-SA, основа - `lessac`,
+  только некоммерческое использование.
+
+`dmitri` и `denis` - переобученные в 2026 году версии Piper 1.5.
+До версии 0.6.1 `bormo` брал их прежние сборки, дообученные от `lessac`,
+их условия - как у `irina`.
 
 Silero звучит естественнее: женские голоса `xenia`, `baya`,
 `kseniya` и мужские `aidar`, `eugene`.
@@ -973,8 +992,11 @@ bormo say --voice xenia "текст"
 * soundcard, PyAV - BSD.
 * livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
 * num2words - LGPL 2.1.
+* espeak-ng (словарь произношения для голосов Piper) - GPL 3.0.
 * Голоса Piper и Silero TTS - см.
   [Синтез](#synthesis).
+  Ссылка для `dmitri`: Hi-Fi TTS (Bakhturina et al., 2021),
+  <https://www.openslr.org/109/>, CC BY 4.0.
 
 <a id="development"></a>
 

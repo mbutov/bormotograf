@@ -47,10 +47,9 @@ SHA256 = {
         "e4221f872c942dd8b552df3c855eb7a7a01ab11893a0aceae7578bef2b5b2b23",
     "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2":
         "f9620a0099019c6afcee26525ef9ed3297fa50dd5691c1902af0c948fc1a470b",
-    "vits-piper-ru_RU-dmitri-medium.tar.bz2": "c86d0803737de13d441923ff3b3f309482fab8d7af3ec85949942809eb9a3660",
-    "vits-piper-ru_RU-denis-medium.tar.bz2": "efa4c18e0b5e32b81d1b6df36b9d312831e5d545200e27848ef926a4cd930300",
     "vits-piper-ru_RU-irina-medium.tar.bz2": "1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008",
     "vits-piper-ru_RU-ruslan-medium.tar.bz2": "0690b1cad01f86e8db9ba988af24898bdc1af774e23cb2e46b9c730269b6fd83",
+    "espeak-ng-data.tar.bz2": "4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533",
 }
 
 # Каталоги по шаблону "каталог/**": модель готова, только если в нём есть эти файлы, а не просто каталог
@@ -114,19 +113,45 @@ def write_json(path, data, private=False):
 
 
 def _piper(name, revision):
+    """Голос Piper в сборке sherpa-onnx (до 2026 года): дообучен от lessac."""
     onnx = f"ru_RU-{name}-medium.onnx"
     return HfModel(f"vits-piper-ru_RU-{name}-medium", f"csukuangfj/vits-piper-ru_RU-{name}-medium", revision,
                    [onnx, f"{onnx}.json", "tokens.txt", "MODEL_CARD", "espeak-ng-data/**"], "tts-models")
 
 
-# Голоса Piper для синтеза. Лицензия - по данным, на которых обучен голос.
+# Голоса Piper 1.5, переобученные без lessac (его записи не разрешают коммерческое использование):
+# из репозитория голосов Piper, в формат sherpa-onnx переводятся при первой загрузке (piper_files).
+PIPER_REPO, PIPER_REVISION = "rhasspy/piper-voices", "3aa81dc90fa03bbac332095ba85e1f705d495d13"
+PIPER_SHA256 = {
+    "dmitri": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
+    "denis": "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
+}
+
+
+def _piper15(name):
+    folder = f"ru/ru_RU/{name}/medium"
+    onnx = f"{folder}/ru_RU-{name}-medium.onnx"
+    return HfModel(f"piper-ru_RU-{name}-medium", PIPER_REPO, PIPER_REVISION,
+                   [onnx, f"{onnx}.json", f"{folder}/MODEL_CARD"], None)
+
+
+# Словарь произношения espeak-ng для голосов Piper 1.5 (GPL-3.0): из сборки sherpa-onnx,
+# запасной источник - архив в релизах sherpa-onnx, такой же.
+ESPEAK = HfModel("piper-espeak-ng-data", "csukuangfj/vits-piper-ru_RU-dmitri-medium",
+                 "51cc3e9ea521e33ef3771f11e02b29ecb42a91f1", ["espeak-ng-data/**"], "tts-models")
+
+# Голоса Piper для синтеза. Лицензия - по всей цепочке данных: свои записи голоса и записи голоса,
+# от которого он дообучен (docs/COMMERCIAL_USE.md проекта Piper).
 VOICES = {
-    "dmitri": (_piper("dmitri", "51cc3e9ea521e33ef3771f11e02b29ecb42a91f1"), "мужской, данные CC0"),
-    "denis": (_piper("denis", "1e2f78fc13100abc60bf56264dc2ee254b4c5f8e"), "мужской, данные CC0"),
-    "irina": (_piper("irina", "b095bed45c39813266edf14ffa2bade5ebfc929c"), "женский, лицензия данных неизвестна"),
-    "ruslan": (_piper("ruslan", "22c226825c24319e30cbf8a3844a240b9f6b1951"), "мужской, CC BY-NC-SA - только некоммерческое"),
+    "dmitri": (_piper15("dmitri"), "мужской, данные CC0, основа - Hi-Fi TTS (CC BY 4.0, нужна ссылка)"),
+    "denis": (_piper15("denis"), "мужской, вся цепочка CC0"),
+    "irina": (_piper("irina", "b095bed45c39813266edf14ffa2bade5ebfc929c"),
+              "женский, лицензия данных неизвестна, основа lessac - только некоммерческое"),
+    "ruslan": (_piper("ruslan", "22c226825c24319e30cbf8a3844a240b9f6b1951"),
+               "мужской, CC BY-NC-SA, основа lessac - только некоммерческое"),
 }
 DEFAULT_VOICE = "dmitri"
+VoiceFiles = namedtuple("VoiceFiles", "model tokens data_dir inference")
 
 
 def home():
@@ -410,9 +435,96 @@ def vad():
 
 
 def voice(name):
+    """Файлы голоса Piper для sherpa-onnx: VoiceFiles."""
     if name not in VOICES:
         raise SystemExit(f"нет голоса {name}, есть: {', '.join(VOICES)}")
-    return _model_dir(VOICES[name][0])
+    model = VOICES[name][0]
+    if model.repo == PIPER_REPO:
+        return piper_files(name, model)
+    path = _model_dir(model)
+    onnx = path / f"ru_RU-{name}-medium.onnx"
+    return VoiceFiles(onnx, path / "tokens.txt", path / "espeak-ng-data", _inference(path / f"{onnx.name}.json"))
+
+
+def espeak_data():
+    path = _from_hf(ESPEAK)
+    if path:
+        return path / "espeak-ng-data"
+    return _archive(ESPEAK.release, "espeak-ng-data")  # в архиве - сам каталог espeak-ng-data
+
+
+def _inference(config_path):
+    """Настройки синтеза голоса (noise_scale, noise_w, length_scale) из его .onnx.json."""
+    try:
+        return json.loads(Path(config_path).read_text(encoding="utf-8")).get("inference") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def piper_files(name, model):
+    """Голос Piper 1.5: скачать, сверить сумму и один раз перевести в формат sherpa-onnx."""
+    target = home() / "piper" / f"ru_RU-{name}-medium-{model.revision[:12]}"
+    if not (target / "model.onnx").is_file():
+        source = _from_hf(model)
+        if source is None:
+            raise SystemExit(f"голос {name} скачивается с Hugging Face ({model.repo}), а он недоступен "
+                             f"(или HF_HUB_OFFLINE=1); через зеркало - переменная HF_ENDPOINT")
+        _convert_piper(source / Path(model.files[0]).parent, name, target)
+    return VoiceFiles(target / "model.onnx", target / "tokens.txt", espeak_data(), _inference(target / "config.json"))
+
+
+def _convert_piper(source, name, target):
+    """Метаданные sherpa-onnx в модель и tokens.txt по phoneme_id_map; MODEL_CARD - рядом (лицензия)."""
+    import hashlib
+
+    onnx = source / f"ru_RU-{name}-medium.onnx"
+    data = onnx.read_bytes()
+    if hashlib.sha256(data).hexdigest() != PIPER_SHA256[name]:
+        raise SystemExit(f"голос {name}: файл {onnx} не совпадает с закреплённой суммой, удалите его и повторите")
+    config = json.loads((source / f"{onnx.name}.json").read_text(encoding="utf-8"))
+    meta = {"model_type": "vits", "comment": "piper", "language": "Russian", "voice": config["espeak"]["voice"],
+            "has_espeak": 1, "n_speakers": config["num_speakers"], "sample_rate": config["audio"]["sample_rate"]}
+    # Piper 1.5 добавил дифтонги ("aɪ") одним символом, sherpa-onnx берёт только по одному знаку;
+    # в русских записях они почти не встречаются (у dmitri - один раз)
+    tokens = "".join(f"{symbol} {ids[0]}\n" for symbol, ids in config["phoneme_id_map"].items() if len(symbol) == 1)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{target.name}."))
+    try:
+        (tmp / "model.onnx").write_bytes(data + onnx_metadata(meta))
+        (tmp / "tokens.txt").write_text(tokens, encoding="utf-8")
+        shutil.copyfile(source / f"{onnx.name}.json", tmp / "config.json")
+        shutil.copyfile(source / "MODEL_CARD", tmp / "MODEL_CARD")
+        try:
+            tmp.rename(target)
+        except OSError:  # другой процесс подготовил голос раньше
+            if not (target / "model.onnx").is_file():
+                raise
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _varint(value):
+    out = bytearray()
+    while True:
+        byte, value = value & 0x7F, value >> 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def onnx_metadata(meta):
+    """Поля metadata_props (номер 14 в ModelProto) в виде байтов protobuf.
+
+    Дописанные в конец файла модели, они добавляются к её метаданным: повторяющееся поле
+    protobuf можно продолжать в любом месте сообщения. Пакет onnx для этого не нужен.
+    """
+    out = bytearray()
+    for key, value in meta.items():
+        k, v = str(key).encode("utf-8"), str(value).encode("utf-8")
+        entry = b"\x0a" + _varint(len(k)) + k + b"\x12" + _varint(len(v)) + v  # key = 1, value = 2
+        out += b"\x72" + _varint(len(entry)) + entry  # поле 14, длина и байты
+    return bytes(out)
 
 
 def embedding():
