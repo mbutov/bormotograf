@@ -4,9 +4,12 @@
 # Ставит uv (если его нет), утилиту bormo с PyPI и модели (около 320 МБ).
 # Параметры передаются в `bormo setup`, например `sh -s -- --speakers`.
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
+# Если каталога команд uv нет в PATH, добавляет его в настройки оболочки
+# (uv tool update-shell); BORMO_NO_MODIFY_PATH=1 - не трогать, только сказать.
 set -eu
 
 PACKAGE="bormotograf${BORMO_VERSION:+==$BORMO_VERSION}"
+USER_PATH="$PATH"  # PATH пользователя: ниже скрипт дополняет свой
 
 if ! command -v uv >/dev/null 2>&1; then
     echo "ставлю uv"
@@ -36,3 +39,19 @@ PATH="$(uv tool dir --bin):$PATH"
 
 bormo setup "$@" </dev/null
 echo "готово: $(bormo --version 2>/dev/null || echo "$PACKAGE"), справка - bormo --help"
+
+# без каталога команд uv в PATH bormo в новом терминале не найдётся
+BIN="$(uv tool dir --bin)"
+case ":$USER_PATH:" in
+    *":$BIN:"* | *":$BIN/:"*) ;;
+    *)
+        UV="$(command -v uv)"
+        if [ -z "${BORMO_NO_MODIFY_PATH:-}" ] &&
+            { OUT="$(PATH="$USER_PATH" "$UV" tool update-shell </dev/null 2>&1)" ||
+                echo "$OUT" | grep -q "already up-to-date"; }; then
+            echo "каталог $BIN добавлен в PATH: bormo заработает в новом терминале"
+        else
+            echo "каталога $BIN нет в PATH: добавьте его в настройки оболочки или выполните uv tool update-shell"
+        fi
+        ;;
+esac

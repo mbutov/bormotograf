@@ -2,14 +2,18 @@
 #   irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 # Ставит uv (если его нет), утилиту bormo с PyPI и модели (около 320 МБ).
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
+# Если каталога команд uv нет в PATH пользователя, добавляет его
+# (uv tool update-shell); BORMO_NO_MODIFY_PATH=1 - не трогать, только сказать.
 $ErrorActionPreference = "Stop"
 
 # GitHub Pages отдаёт файл без кодировки, и irm в Windows PowerShell 5.1 читает
 # его как Latin-1: русские сообщения пришли бы кракозябрами. Тогда в строке
 # "ё" два символа, и сообщения перекодируются обратно в UTF-8.
 $latin1 = "ё".Length -ne 1
-function Say($text) {
+# $value (путь, может быть с русскими буквами) подставляется в {0} после перекодировки
+function Say($text, $value) {
     if ($latin1) { $text = [Text.Encoding]::UTF8.GetString([Text.Encoding]::GetEncoding(28591).GetBytes($text)) }
+    if ($null -ne $value) { $text = $text -f $value }
     Write-Host $text
 }
 
@@ -49,3 +53,27 @@ if ($LASTEXITCODE) { Say "не удалось скачать модели"; thro
 $version = try { bormo --version 2>$null } catch { $null }
 if (-not $version) { $version = $package }
 Say "готово: $version, справка - bormo --help"
+
+# без каталога команд uv в PATH пользователя bormo в новом окне не найдётся
+$bin = (uv tool dir --bin | Out-String).Trim().TrimEnd("\")
+$saved = @("User", "Machine") | ForEach-Object { [Environment]::GetEnvironmentVariable("Path", $_) -split ";" }
+if (-not ($saved | Where-Object { $_ -and $_.Trim().TrimEnd("\") -ieq $bin })) {
+    $added = $false
+    if (-not $env:BORMO_NO_MODIFY_PATH) {
+        # uv проверяет и PATH этого процесса, а скрипт его дополнил: на время - PATH из реестра
+        $uv = (Get-Command uv).Source
+        $current = $env:Path
+        $env:Path = $saved -join ";"
+        # uv пишет и об успехе в stderr: при "Stop" это прервало бы скрипт
+        $ErrorActionPreference = "Continue"
+        $out = & $uv tool update-shell 2>&1 | Out-String
+        $added = ($LASTEXITCODE -eq 0) -or ($out -match "already up-to-date")
+        $ErrorActionPreference = "Stop"
+        $env:Path = $current
+    }
+    if ($added) {
+        Say "каталог {0} добавлен в PATH: bormo заработает в новом окне" $bin
+    } else {
+        Say "каталога {0} нет в PATH: добавьте его в PATH пользователя или выполните uv tool update-shell" $bin
+    }
+}
