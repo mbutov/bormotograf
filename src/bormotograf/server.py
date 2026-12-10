@@ -416,7 +416,8 @@ def status():
         return 1
     answer = _call(info, {"cmd": "ping"}, timeout=5)
     print(f"фоновый процесс {info['pid']}, bormotograf {info['version'].split()[0]}, порт {info['port']}, "
-          f"в очереди {answer.get('queued', 0)}, выход после {answer.get('idle_min')} мин простоя")
+          f"запросов в работе {answer.get('queued', 0)}, слушают {answer.get('listening', 0)}, "
+          f"выход после {answer.get('idle_min')} мин простоя")
     return 0
 
 
@@ -447,7 +448,8 @@ class Server:
         self.ready = queue.Queue(maxsize=2)  # синтезированные, ждут воспроизведения
         self.stop_playing = threading.Event()  # пользователь перебил агента
         self.cut = 0.0  # ответы, пришедшие раньше перебивания, не играть
-        self.busy = 0
+        self.busy = 0  # запросы в работе и подписки: пока не 0, процесс не выходит по простою
+        self.listeners = 0  # из них подписки chat, live, listen
         self.last = time.time()
         self.lock = threading.Lock()
         self.stopping = threading.Event()
@@ -455,9 +457,11 @@ class Server:
         self.sock.settimeout(1.0)
         self.port = self.sock.getsockname()[1]
 
-    def _touch(self, delta=0):
+    def _touch(self, delta=0, listening=False):
         with self.lock:
             self.busy += delta
+            if listening:
+                self.listeners += delta
             self.last = time.time()
 
     def _synth_loop(self):
@@ -573,7 +577,9 @@ class Server:
             return
         cmd = msg.get("cmd")
         if cmd == "ping":
-            conn.sendall((json.dumps({"ok": True, "queued": self.busy, "idle_min": self.idle_s // 60}) + "\n").encode())
+            with self.lock:
+                counts = {"queued": self.busy - self.listeners, "listening": self.listeners}
+            conn.sendall((json.dumps({"ok": True, **counts, "idle_min": self.idle_s // 60}) + "\n").encode())
             conn.close()
         elif cmd == "stop":
             self.stopping.set()
@@ -584,7 +590,7 @@ class Server:
             msg["_t"] = time.time()
             self.jobs.put((conn, msg))
         elif cmd == "listen" and self.hub:
-            self._touch(+1)  # пока слушают, процесс не выходит по простою
+            self._touch(+1, listening=True)  # пока слушают, процесс не выходит по простою
             threading.Thread(target=self._listen, args=(conn, msg), daemon=True).start()
         elif cmd in ("recognize", "transcribe", "warm") and self.recognize:
             if cmd == "warm":
@@ -657,7 +663,7 @@ class Server:
             if sid is not None:
                 self.hub.unsubscribe(sid)
             conn.close()
-            self._touch(-1)
+            self._touch(-1, listening=True)
 
     def run(self, on_ready=None, on_leaving=None):
         """on_leaving() - запросы больше не принимаются, процесс доигрывает принятое и выходит."""

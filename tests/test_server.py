@@ -147,6 +147,15 @@ class ServerTest(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(call(self.server, {"cmd": "ping"})["queued"], 0)  # иначе процесс не вышел бы по простою
 
+    def test_listeners_are_not_queue(self):
+        """Открытый chat - "слушают 1", а не "в очереди 1" в serve --status (#77)."""
+        self.start()
+        self.server._touch(+1, listening=True)
+        answer = call(self.server, {"cmd": "ping"})
+        self.assertEqual((answer["queued"], answer["listening"]), (0, 1))
+        self.server._touch(-1, listening=True)
+        self.assertEqual(call(self.server, {"cmd": "ping"})["listening"], 0)
+
     def test_malformed_request_does_not_stop_server(self):
         """Запрос без ключа и не по форме (число, список, не JSON) закрывается, приём запросов жив."""
         self.start()

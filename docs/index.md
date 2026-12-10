@@ -375,7 +375,7 @@ bormo chat --raw-mic                      # Windows: микрофон без о�
 ```bash
 bormo serve              # запустить заранее, консоль сразу свободна
 bormo serve --idle 120   # и не выходить 2 часа простоя
-bormo serve --status     # запущен ли, сколько запросов в очереди
+bormo serve --status     # запущен ли, сколько запросов в работе и подписок
 bormo serve --stop       # остановить
 ```
 
