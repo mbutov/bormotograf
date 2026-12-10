@@ -161,5 +161,26 @@ class SpeakableTest(unittest.TestCase):
         self.assertIn("7", text)
         self.assertIn("сбой разбора", err.getvalue())
 
+    def test_preposition_table_with_units(self):
+        """Каждый предлог таблицы: число 1, 2, 5, 21 с единицей мужского и женского рода в нужном падеже."""
+        from bormotograf.speech import PREPOSITION_CASE
+
+        forms = {  # падеж: (рубли для 1, 2, 5, 21), (минуты для 1, 2, 5, 21)
+            "genitive": (("одного рубля", "двух рублей", "пяти рублей", "двадцати одного рубля"),
+                         ("одной минуты", "двух минут", "пяти минут", "двадцати одной минуты")),
+            "dative": (("одному рублю", "двум рублям", "пяти рублям", "двадцати одному рублю"),
+                       ("одной минуте", "двум минутам", "пяти минутам", "двадцати одной минуте")),
+            "prepositional": (("одном рубле", "двух рублях", "пяти рублях", "двадцати одном рубле"),
+                              ("одной минуте", "двух минутах", "пяти минутах", "двадцати одной минуте")),
+            "accusative": (("один рубль", "два рубля", "пять рублей", "двадцать один рубль"),
+                           ("одну минуту", "две минуты", "пять минут", "двадцать одну минуту")),
+        }
+        for preposition, case in PREPOSITION_CASE.items():
+            for unit, expected in zip(("руб.", "мин."), forms[case], strict=True):
+                for number, form in zip((1, 2, 5, 21), expected, strict=True):
+                    with self.subTest(preposition=preposition, number=number, unit=unit):
+                        self.assertEqual(speakable(f"{preposition} {number} {unit}").rstrip("."),
+                                         f"{preposition} {form}")
+
 if __name__ == "__main__":
     unittest.main()
