@@ -11,14 +11,19 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       # линтер: версия закреплена, набор правил по умолчанию меняется от версии к версии
-      - run: uvx ruff@0.17.6 check .
+      - if: runner.os == 'Linux'
+        run: uvx ruff@0.17.6 check .
       - run: uv sync --quiet
-      - run: .venv/bin/bormo --help
-      - run: .venv/bin/bormo --version
-      - run: .venv/bin/python -m unittest discover -s tests
-      - run: .venv/bin/python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server"
+      - run: uv run --no-sync bormo --help
+      - run: uv run --no-sync bormo --version
+      - run: uv run --no-sync python -m unittest discover -s tests
+      - run: uv run --no-sync python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server"
