@@ -84,7 +84,7 @@ class CleanupTest(unittest.TestCase):
 
         from bormotograf import models
 
-        def download(url, target):
+        def download(url, target, sha256=None):
             time.sleep(0.1)
             Path(target).write_bytes(b"x" * 1000)
 
