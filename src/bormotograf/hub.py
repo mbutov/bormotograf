@@ -435,7 +435,7 @@ class Source:
     def _run(self):
         try:
             self._read_loop()
-        except Exception as e:  # noqa: BLE001 - не умирать молча: клиенты ждали бы фраз вечно
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - не умирать молча: клиенты ждали бы фраз вечно
             import traceback
 
             traceback.print_exc()

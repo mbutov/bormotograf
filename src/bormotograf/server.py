@@ -489,7 +489,8 @@ class Server:
         if self.warm:
             try:
                 self.warm("tts", {})
-            except Exception as e:  # noqa: BLE001 - без прогрева модель загрузится по первому запросу
+            except FAILURES as e:  # без прогрева модель загрузится по первому запросу, ошибка - клиенту;
+                # SystemExit (голос не скачался) молча завершил бы поток, и say ждал бы вечно (#93)
                 print(f"# прогрев синтеза: {e}", file=sys.stderr, flush=True)
         while True:
             job = self.jobs.get()
@@ -739,7 +740,7 @@ class Server:
             # распознавании): ping сторожа раз в 2 с не должен держать процесс вечно
             try:
                 self._handle(conn)
-            except Exception as e:  # noqa: BLE001 - один запрос не останавливает приём остальных
+            except FAILURES as e:  # один запрос не останавливает приём остальных
                 print(f"# запрос отклонён: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
                 conn.close()
         self.sock.close()

@@ -86,7 +86,8 @@ class DownloadTest(unittest.TestCase):
         names = [models.VAD, "silero-v5_5_ru.pt", models.EMBEDDING.name,
                  *(f"{m.name}.tar.bz2" for m in models.ASR.values()),
                  *(f"{m[0].name}.tar.bz2" for m in models.VOICES.values() if m[0].release),
-                 "espeak-ng-data.tar.bz2"]
+                 "espeak-ng-data.tar.bz2",
+                 *(f"ru_RU-{n}-medium.{ext}" for n in models.PIPER_SHA256 for ext in ("onnx.json", "MODEL_CARD"))]
         self.assertEqual(sorted(names), sorted(models.SHA256))
         # голоса Piper 1.5 - с Hugging Face, но сверяются сами: файл модели меняется при переводе
         self.assertEqual(sorted(models.PIPER_SHA256),
@@ -225,6 +226,48 @@ class PiperConvertTest(unittest.TestCase):
             self.assertEqual(models._inference(target / "config.json")["noise_w"], 0.333)
             self.assertTrue((target / "MODEL_CARD").is_file())
             self.assertEqual([p.name for p in target.parent.iterdir()], ["ru_RU-x-medium"])  # без временных
+
+    def voice_release(self, root, name):
+        """Файлы голоса, как в релизе voices-piper15, и их суммы."""
+        release = root / "release"
+        release.mkdir()
+        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
+                  "phoneme_id_map": {"_": [0], "a": [14]}}
+        files = {f"ru_RU-{name}-medium.onnx": b"model", f"ru_RU-{name}-medium.onnx.json": json.dumps(config).encode(),
+                 f"ru_RU-{name}-medium.MODEL_CARD": b"License: CC0"}
+        for file, data in files.items():
+            (release / file).write_bytes(data)
+        sums = {file: hashlib.sha256(data).hexdigest() for file, data in files.items()}
+        return release, sums
+
+    def test_hf_down_voice_from_github(self):
+        """HF недоступен - голос из релиза проекта на GitHub, с проверкой сумм (#93)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            release, sums = self.voice_release(root, "x")
+            model = models.HfModel("piper-ru_RU-x-medium", models.PIPER_REPO, "c0ffee" * 7,
+                                   ["ru/ru_RU/x/medium/ru_RU-x-medium.onnx"], None)
+            with mock.patch.dict(os.environ, {"BORMO_MODELS": str(root / "home")}), \
+                    mock.patch.object(models, "_from_hf", return_value=None), \
+                    mock.patch.object(models, "espeak_data", return_value=root / "espeak-ng-data"), \
+                    mock.patch.object(models, "VOICES_RELEASE", release.as_uri()), \
+                    mock.patch.dict(models.PIPER_SHA256, {"x": sums["ru_RU-x-medium.onnx"]}), \
+                    mock.patch.dict(models.SHA256, {k: v for k, v in sums.items() if not k.endswith(".onnx")}):
+                files = models.piper_files("x", model)
+                self.assertTrue(files.model.read_bytes().startswith(b"model"))
+                self.assertEqual((files.model.parent / "MODEL_CARD").read_text(encoding="utf-8"), "License: CC0")
+                self.assertEqual([p.name for p in (root / "home").iterdir()], ["piper"])  # временные удалены
+                # и GitHub недоступен (здесь - подменённый файл): ошибка с причиной, без голоса
+                (release / "ru_RU-x-medium.onnx.json").write_bytes(b"{}")
+                import shutil
+
+                shutil.rmtree(files.model.parent)
+                with self.assertRaises(SystemExit) as e:
+                    models.piper_files("x", model)
+                self.assertIn("GitHub", str(e.exception.code))
+                self.assertIn("HF_ENDPOINT", str(e.exception.code))
+                self.assertEqual([p.name for p in (root / "home" / "piper").iterdir()], [])
+
 
 if __name__ == "__main__":
     unittest.main()

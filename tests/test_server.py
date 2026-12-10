@@ -337,6 +337,23 @@ class InterruptedPlayTest(unittest.TestCase):
         self.assertGreaterEqual(t, before)
 
 
+class WarmFailureTest(unittest.TestCase):
+    def test_voice_not_downloaded_answers_error(self):
+        """Прогрев бросил SystemExit (голос не скачался): поток синтеза жив, say получает ошибку (#93)."""
+
+        def broken(*args):
+            raise SystemExit("голос dmitri: Hugging Face недоступен")
+
+        server = Server(broken, lambda *a, **k: False, lambda *a: None, 30, None, broken)
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.stopping.set)
+        conn = call(server, {"cmd": "say", "text": "ответ"}, wait=False)
+        conn.settimeout(10)  # раньше ответа не было никогда
+        data = conn.makefile("rb").readline()
+        conn.close()
+        self.assertEqual(json.loads(data), {"ok": False, "error": "голос dmitri: Hugging Face недоступен"})
+
+
 class ConnectTest(unittest.TestCase):
     def test_gives_up_with_supervisor_and_does_not_wait_twice(self):
         """Сторож сдался (рабочий процесс падает снова и снова): команда не ждёт весь срок запуска

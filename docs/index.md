@@ -834,12 +834,14 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
   `dmitri` и `denis` (Piper 1.5) берутся из репозитория голосов Piper,
   при первой загрузке `bormo` переводит их в формат sherpa-onnx:
   дописывает метаданные в файл модели и строит `tokens.txt`.
-  Копии других сборок для них нет, нужен Hugging Face
-  (или его зеркало - `HF_ENDPOINT`).
+  Если Hugging Face недоступен - те же файлы из
+  [релиза проекта на GitHub](https://github.com/mbutov/bormotograf/releases/tag/voices-piper15).
     * `dmitri` -
        [описание и модель](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/dmitri/medium),
+       [файл на GitHub](https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-dmitri-medium.onnx),
     * `denis` -
        [описание и модель](https://huggingface.co/rhasspy/piper-voices/tree/main/ru/ru_RU/denis/medium),
+       [файл на GitHub](https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-denis-medium.onnx),
     * словарь espeak-ng для них -
        [Hugging Face](https://huggingface.co/csukuangfj/vits-piper-ru_RU-dmitri-medium/tree/main/espeak-ng-data),
        [архив на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2),

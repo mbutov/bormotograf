@@ -35,8 +35,8 @@ DOWNLOAD_TIMEOUT_S = 60  # столько ждать ответа и очере�
 # release - раздел релизов.
 HfModel = namedtuple("HfModel", "name repo revision files release")
 
-# sha256 файлов, которые качаются не с Hugging Face (у него свои хеши): релизы sherpa-onnx на GitHub
-# (запасной источник) и Silero. Подменённый или перезалитый файл - ошибка, а не молча другая модель:
+# sha256 файлов, которые качаются не с Hugging Face (у него свои хеши): релизы sherpa-onnx и голоса
+# Piper 1.5 на GitHub (запасной источник) и Silero. Подменённый или перезалитый файл - ошибка, а не молча другая модель:
 # Silero TTS - pickle, загрузка подменённого - выполнение чужого кода.
 SHA256 = {
     "silero_vad.onnx": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6",
@@ -50,6 +50,11 @@ SHA256 = {
     "vits-piper-ru_RU-irina-medium.tar.bz2": "1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008",
     "vits-piper-ru_RU-ruslan-medium.tar.bz2": "0690b1cad01f86e8db9ba988af24898bdc1af774e23cb2e46b9c730269b6fd83",
     "espeak-ng-data.tar.bz2": "4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533",
+    # голоса Piper 1.5 (модель сверяет PIPER_SHA256)
+    "ru_RU-dmitri-medium.onnx.json": "c3741c9c1558fc38e902fd80d39155c32a7d019d7d17e3a43eac66b7bd3fbe09",
+    "ru_RU-dmitri-medium.MODEL_CARD": "4da875aca6642bd96f0327705e874cbbcc44bc1790ee1d08b3fc0eb266523e5d",
+    "ru_RU-denis-medium.onnx.json": "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb",
+    "ru_RU-denis-medium.MODEL_CARD": "917110d5056810771fd3daea2644bbadf1341816b7631f2043b33be245903432",
 }
 
 # Каталоги по шаблону "каталог/**": модель готова, только если в нём есть эти файлы, а не просто каталог
@@ -121,7 +126,9 @@ def _piper(name, revision):
 
 # Голоса Piper 1.5, переобученные без lessac (его записи не разрешают коммерческое использование):
 # из репозитория голосов Piper, в формат sherpa-onnx переводятся при первой загрузке (piper_files).
+# Запасной источник - те же файлы в релизе проекта на GitHub (MODEL_CARD с именем голоса).
 PIPER_REPO, PIPER_REVISION = "rhasspy/piper-voices", "3aa81dc90fa03bbac332095ba85e1f705d495d13"
+VOICES_RELEASE = "https://github.com/mbutov/bormotograf/releases/download/voices-piper15"
 PIPER_SHA256 = {
     "dmitri": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a",
     "denis": "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841",
@@ -466,11 +473,26 @@ def piper_files(name, model):
     target = home() / "piper" / f"ru_RU-{name}-medium-{model.revision[:12]}"
     if not (target / "model.onnx").is_file():
         source = _from_hf(model)
-        if source is None:
-            raise SystemExit(f"голос {name} скачивается с Hugging Face ({model.repo}), а он недоступен "
-                             f"(или HF_HUB_OFFLINE=1); через зеркало - переменная HF_ENDPOINT")
-        _convert_piper(source / Path(model.files[0]).parent, name, target)
+        if source is not None:
+            _convert_piper(source / Path(model.files[0]).parent, name, target)
+        else:
+            with tempfile.TemporaryDirectory(dir=home()) as tmp:
+                _convert_piper(_piper_from_github(name, Path(tmp)), name, target)
     return VoiceFiles(target / "model.onnx", target / "tokens.txt", espeak_data(), _inference(target / "config.json"))
+
+
+def _piper_from_github(name, folder):
+    """Файлы голоса из релиза проекта на GitHub в folder, как в репозитории голосов Piper."""
+    onnx = f"ru_RU-{name}-medium.onnx"
+    files = [(onnx, onnx, PIPER_SHA256[name]), (f"{onnx}.json", f"{onnx}.json", SHA256[f"{onnx}.json"]),
+             (f"ru_RU-{name}-medium.MODEL_CARD", "MODEL_CARD", SHA256[f"ru_RU-{name}-medium.MODEL_CARD"])]
+    try:
+        for remote, local, sha256 in files:
+            _download(f"{VOICES_RELEASE}/{remote}", folder / local, sha256)
+    except OSError as e:
+        raise SystemExit(f"голос {name}: Hugging Face недоступен, запасной источник на GitHub тоже "
+                         f"({type(e).__name__}: {str(e)[:200]}); через зеркало HF - переменная HF_ENDPOINT") from e
+    return folder
 
 
 def _convert_piper(source, name, target):
