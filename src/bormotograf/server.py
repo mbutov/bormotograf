@@ -645,7 +645,9 @@ class Server:
         def drop():
             """Клиент давно не читает: закрыть, очнувшись, он переподключится и получит пропущенное."""
             try:
-                conn.shutdown(socket.SHUT_RDWR)
+                conn.shutdown(socket.SHUT_RDWR)  # в Linux и macOS будит recv ниже
+                if sys.platform == "win32":  # в Windows recv будит только закрытие
+                    conn.close()
             except OSError:
                 pass
 

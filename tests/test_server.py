@@ -233,6 +233,9 @@ class SlowSubscriberTest(unittest.TestCase):
             def unsubscribe(self, sid):
                 pass
 
+            def close(self, reason):
+                pass
+
         server = Server(lambda *a: ([], 1), lambda *a, **k: False, lambda *a: None, 30, None, None, FakeHub())
         threading.Thread(target=server.run, daemon=True).start()
         self.addCleanup(server.stopping.set)
@@ -263,10 +266,13 @@ class SlowSubscriberTest(unittest.TestCase):
             self.assertLess(time.time() - started, 3)  # поток рассылки не ждал стоящего клиента
             listener.join(5)
             self.assertEqual(got, [float(i) for i in range(200)])
-            # очередь стоящего переполнилась - его подписка снята, живой остался
-            deadline = time.time() + 10
+            # очередь стоящего переполнилась - его подписка снята, живой остался. Буферы сокетов
+            # в Windows больше, чем в Linux: досылать стоящему, пока не переполнятся
+            deadline = time.time() + 20
             while call(server, {"cmd": "ping"})["listening"] != 1:
                 self.assertLess(time.time(), deadline, "подписка клиента, который не читал, не снята")
+                for _ in range(20):
+                    sends[0]({"t": 0.0, "who": "mic", "text": text})
                 time.sleep(0.05)
 
 
