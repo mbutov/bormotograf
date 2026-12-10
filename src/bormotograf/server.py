@@ -131,7 +131,6 @@ def asr_key(asr):
 
 def _spawn(idle_min=None):
     trim(_log_path())
-    log = open(_log_path(), "a", encoding="utf-8")
     cmd = [sys.executable, "-m", "bormotograf.supervisor"]  # сторож запустит рабочий процесс
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
@@ -140,11 +139,14 @@ def _spawn(idle_min=None):
     # запустивший фоновый процесс, сменил бы модель по умолчанию всем следующим клиентам
     for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR"):
         env.pop(name, None)
-    if sys.platform == "win32":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
-    else:
-        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+    # у процесса своя копия дескриптора: здесь лог закрывается сразу (в Windows открытый файл не удалить)
+    with open(_log_path(), "a", encoding="utf-8") as log:
+        if sys.platform == "win32":
+            flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
+        else:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
+                             start_new_session=True)
 
 
 def _supervisor_call(cmd):
