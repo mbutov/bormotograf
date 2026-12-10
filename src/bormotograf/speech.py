@@ -18,9 +18,33 @@ Piper (espeak) читает числа без согласования ("чет�
 
 import html
 import re
+import sys
 import unicodedata
 
 from num2words import num2words
+
+
+def _sub(pattern, repl, text, flags=0):
+    """re.sub, у которого ошибка в замене одного совпадения оставляет его как есть.
+
+    Одна необычная форма (число, дата, единица) не отменяет всю фразу say:
+    её прочитает сам синтезатор, причина - в stderr.
+    """
+    if callable(repl):
+        repl = _keep_on_error(repl)
+    return re.sub(pattern, repl, text, flags=flags)
+
+
+def _keep_on_error(repl):
+    def safe(m):
+        try:
+            return repl(m)
+        except Exception as e:  # любая ошибка разбора - фрагмент как есть  # noqa: BLE001
+            print(f"# озвучка: не разобран фрагмент {m.group(0)!r}: {type(e).__name__}: {e}",
+                  file=sys.stderr, flush=True)
+            return m.group(0)
+
+    return safe
 
 # --- разметка и символы ----------------------------------------------------
 
@@ -44,19 +68,19 @@ HTML_TAG = re.compile(r"(?<!\w)<[A-Za-z][\w-]*(?:\s[^<>]*)?/?>|</[A-Za-z][\w-]*\
 
 
 def _strip_markup(text):
-    text = CODE_BLOCK.sub(" ", text)
-    text = html.unescape(HTML_TAG.sub(" ", text))
-    text = MD_LINK.sub(r"\1", text)
-    text = re.sub(r"(ссылк\w*)\s*:?\s*" + URL.pattern, r"\1", text, flags=re.I)
-    text = URL.sub("ссылка", text)
-    text = EMAIL.sub(" почта ", text)
-    text = PATH.sub(lambda m: m.group(1) or m.group(2), text)
+    text = _sub(CODE_BLOCK, " ", text)
+    text = html.unescape(_sub(HTML_TAG, " ", text))
+    text = _sub(MD_LINK, r"\1", text)
+    text = _sub(r"(ссылк\w*)\s*:?\s*" + URL.pattern, r"\1", text, flags=re.I)
+    text = _sub(URL, "ссылка", text)
+    text = _sub(EMAIL, " почта ", text)
+    text = _sub(PATH, lambda m: m.group(1) or m.group(2), text)
     text = text.replace("`", "")
-    text = re.sub(r"(?<!\w)[:;]-?[)(DPp](?!\w)", "", text)      # смайлики
-    text = re.sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "", text)  # хеши коммитов
-    text = re.sub(r"(?<![\w.])\.(?=[A-Za-z]\w*)", "точка ", text)  # .env
-    text = re.sub(r"(?<=\w)_(?=\w)", " ", text)
-    text = re.sub(r"(\*\*|__|\*|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+    text = _sub(r"(?<!\w)[:;]-?[)(DPp](?!\w)", "", text)      # смайлики
+    text = _sub(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b", "", text)  # хеши коммитов
+    text = _sub(r"(?<![\w.])\.(?=[A-Za-z]\w*)", "точка ", text)  # .env
+    text = _sub(r"(?<=\w)_(?=\w)", " ", text)
+    text = _sub(r"(\*\*|__|\*|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
     # Заголовки и пункты списков - отдельные фразы; строки абзаца, разбитого
     # переносами, склеиваются.
     blocks, current = [], []
@@ -219,7 +243,7 @@ def _unit_phrase(value, key, case):
     gender, one, few, many, frac = UNITS[key]
     single = value % 10 == 1 and value % 100 != 11
     if case == "accusative":  # "через одну минуту": у женского рода в единственном числе своя форма
-        one = re.sub(r"я$", "ю", re.sub(r"а$", "у", one)) if gender == "f" else one
+        one = _sub(r"я$", "ю", _sub(r"а$", "у", one)) if gender == "f" else one
         return f"{cardinal(value, case, gender)} {plural(value, one, few, many)}"
     if case == "genitive":  # frac - родительный единственного: "до двадцати одного рубля"
         return f"{cardinal(value, case, gender)} {frac if single else many}"
@@ -309,7 +333,7 @@ def cardinal(value, case="nominative", gender="m"):
     except TOO_LONG:
         return _by_digits(value)
     # "одна тысяча пятьсот" так не говорят: "тысяча пятьсот"
-    return re.sub(r"^(?:одн\w*|один) (тысяч\w*|миллион\w*|миллиард\w*)", r"\1", words)
+    return _sub(r"^(?:одн\w*|один) (тысяч\w*|миллион\w*|миллиард\w*)", r"\1", words)
 
 
 def fraction(value, gender="m", case="nominative"):
@@ -466,17 +490,17 @@ COMPARATIVES = set("больше меньше более менее выше н�
 def _accusative_fraction(words, before):
     """Дробь после "на", "в", "за", "через": "на одну целую пять сотых"."""
     if re.search(r"\b(на|в|за|через|про)\s*$", before, re.I):
-        return re.sub(r"\bодна целая\b", "одну целую", words)
+        return _sub(r"\bодна целая\b", "одну целую", words)
     return words
 
 
 def _numbers(text):
-    text = CARD.sub(lambda m: ", ".join(_digit_words(m.group(i)) for i in (1, 3, 4, 5)), text)
-    text = PHONE.sub(_phone, text)
+    text = _sub(CARD, lambda m: ", ".join(_digit_words(m.group(i)) for i in (1, 3, 4, 5)), text)
+    text = _sub(PHONE, _phone, text)
     # +5%, 2+2=4: знаки между числами - словами (плюс перед телефоном уже прочитан)
-    text = re.sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
-    text = re.sub(r"(?<=\d)\s?\+\s?(?=\d)", " плюс ", text)
-    text = re.sub(r"(?<=\d)\s?=\s?(?=\d)", " равно ", text)
+    text = _sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
+    text = _sub(r"(?<=\d)\s?\+\s?(?=\d)", " плюс ", text)
+    text = _sub(r"(?<=\d)\s?=\s?(?=\d)", " равно ", text)
     # 1:30:00 - длительность
     def duration(m):
         h, mi, sec = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -487,13 +511,13 @@ def _numbers(text):
             parts.append(f"{cardinal(sec, gender='f')} {plural(sec, 'секунда', 'секунды', 'секунд')}")
         return " ".join(parts) or "ноль секунд"
 
-    text = re.sub(r"\b(\d{1,2}):(\d{2}):(\d{2})\b", duration, text)
+    text = _sub(r"\b(\d{1,2}):(\d{2}):(\d{2})\b", duration, text)
     # 2026-12-31
-    text = re.sub(r"\b(\d{4})-(\d{2})-(\d{2})\b",
+    text = _sub(r"\b(\d{4})-(\d{2})-(\d{2})\b",
                   lambda m: _date(int(m.group(3)), int(m.group(2)), int(m.group(1)), _date_case(text, m.start()))
                   if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else m.group(0), text)
     # с 9.00 до 18.00: время, если минуты не могут быть месяцем
-    text = re.sub(r"\b(с|до|в|к|от|после|около|по)(\s+)(\d{1,2})\.(\d{2})\b(?!\.\d)",
+    text = _sub(r"\b(с|до|в|к|от|после|около|по)(\s+)(\d{1,2})\.(\d{2})\b(?!\.\d)",
                   lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}:{m.group(4)}"
                   if int(m.group(3)) <= 24 and (m.group(4) == "00" or 12 < int(m.group(4)) < 60 and
                                                 int(m.group(4)) % 5 == 0)  # 9.30, 18.45; 3.13 - версия или дробь
@@ -508,7 +532,7 @@ def _numbers(text):
         case = "instrumental" if end in ("мя", "тью", "ью", "мью") else "genitive"
         return cardinal(value, case, "f" if FEMININE.match(text[m.end():].lstrip()) else "m")
 
-    text = re.sub(r"\b(\d+)-(х|ти|ми|и|мя|тью|ью|мью)\b", short_case, text)
+    text = _sub(r"\b(\d+)-(х|ти|ми|и|мя|тью|ью|мью)\b", short_case, text)
     # даты: 04.12.2026, 04.12
     def date(m):
         if not m.group(3) and DOTTED_BEFORE.search(text[:m.start()]):
@@ -524,7 +548,7 @@ def _numbers(text):
         tail = " " if m.group(4) else ""
         return _date(day, month, year, _date_case(text, m.start())) + tail
 
-    text = re.sub(r"\b(\d{1,2})\.(\d{2})(?:\.(\d{4}|\d{2}))?(?!\.?\d)(\s*г\.)?", date, text)
+    text = _sub(r"\b(\d{1,2})\.(\d{2})(?:\.(\d{4}|\d{2}))?(?!\.?\d)(\s*г\.)?", date, text)
 
     # 4-10 декабря: "с четвёртого по десятое декабря"
     def day_range(m):
@@ -535,18 +559,18 @@ def _numbers(text):
         return f"с {ordinal(a, 'genitive', 'n')} по {ordinal(b, 'accusative', 'n')} {m.group(3)}"
 
     # с 1 по 5 декабря: "с первого по пятое декабря"
-    text = re.sub(rf"\b(со?)\s+(\d{{1,2}})\s+по\s+(\d{{1,2}})\s+({MONTH_RE})",
+    text = _sub(rf"\b(со?)\s+(\d{{1,2}})\s+по\s+(\d{{1,2}})\s+({MONTH_RE})",
                   lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive', 'n')} по "
                             f"{ordinal(int(m.group(3)), 'accusative', 'n')} {m.group(4)}", text, flags=re.I)
-    text = re.sub(rf"\b(\d{{1,2}})\s*[-–—]\s*(\d{{1,2}})\s+({MONTH_RE})", day_range, text)
+    text = _sub(rf"\b(\d{{1,2}})\s*[-–—]\s*(\d{{1,2}})\s+({MONTH_RE})", day_range, text)
 
     # 4 декабря: "четвёртое декабря", "до четвёртого декабря"
     def day_month(m):
         return f"{ordinal(int(m.group(1)), _date_case(text, m.start()), 'n')} {m.group(2)}"
 
-    text = re.sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
+    text = _sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
     # 1 мая 2026 прошла: год после месяца - и без слова "года"
-    text = re.sub(rf"\b({MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
+    text = _sub(rf"\b({MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
                   lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} года", text)
 
     # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
@@ -560,7 +584,7 @@ def _numbers(text):
             case, noun = "nominative", "годы"
         return f"{ordinal(a, case)} - {ordinal(b, case)} {noun}{_sentence_end(text, m.end(), m.group(0))}"
 
-    text = re.sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(?:гг\.|годах|годов|годы)", years, text)
+    text = _sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(?:гг\.|годах|годов|годы)", years, text)
 
     # годы: 2026 год, в 2026 году, 2026 г.
     def year(m):
@@ -581,7 +605,7 @@ def _numbers(text):
             case = "dative"
         return f"{ordinal(value, case)} {noun}"
 
-    text = re.sub(r"\b(\d{3,4})\s*(году|годом|годе|года|год|г\.)(?!\w)", year, text)
+    text = _sub(r"\b(\d{3,4})\s*(году|годом|годе|года|год|г\.)(?!\w)", year, text)
 
     # время 10:30
     def clock(m):
@@ -599,10 +623,10 @@ def _numbers(text):
             return f"{cardinal(h, case)} {cardinal(mi, case, 'f')}"
         return f"{cardinal(h)} {'ноль ' if mi < 10 else ''}{cardinal(mi, gender='f')}"
 
-    text = re.sub(r"\b(\d{1,2}):(\d{2})\b", clock, text)
+    text = _sub(r"\b(\d{1,2}):(\d{2})\b", clock, text)
 
     # версии 0.3.0, v1.2
-    text = re.sub(r"\bv?(\d+(?:\.\d+){2,})\b",
+    text = _sub(r"\bv?(\d+(?:\.\d+){2,})\b",
                   lambda m: " точка ".join(cardinal(int(x)) for x in m.group(1).split(".")), text)
 
     # порядковые с окончанием: 1-й, 2-я, 3-е, 5-го, 10-м
@@ -616,13 +640,13 @@ def _numbers(text):
     def ordinal_suffix(m):
         case, gender = endings[m.group(2)]
         if m.group(2) in ("е", "ые") and re.match(r"\s*год", text[m.end():]):
-            return re.sub(r"(ый|ий|ой)$", "ые", ordinal(int(m.group(1))))
+            return _sub(r"(ый|ий|ой)$", "ые", ordinal(int(m.group(1))))
         if m.group(2) in ("х", "ых"):
             word = ordinal(int(m.group(1)), "nominative", "m")
-            return re.sub(r"(ый|ий|ой)$", "ых", word)
+            return _sub(r"(ый|ий|ой)$", "ых", word)
         return ordinal(int(m.group(1)), case, gender)
 
-    text = re.sub(r"\b(\d+)-(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
+    text = _sub(r"\b(\d+)-(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
 
     # 15-секундный, 3-дневный: число в родительном, слитно
     def compound(m):
@@ -631,7 +655,7 @@ def _numbers(text):
             cardinal(value, "genitive").replace(" ", "")
         return head + m.group(2)
 
-    text = re.sub(r"\b(\d+)-([а-яё]{4,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю))\b", compound, text)
+    text = _sub(r"\b(\d+)-([а-яё]{4,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю))\b", compound, text)
 
     # диапазоны 2-5 минут: "от двух до пяти минут"
     def num_range(m):
@@ -652,18 +676,18 @@ def _numbers(text):
         dot = _sentence_end(text, m.end(), m.group(0))
         return f"{cardinal(a, case, UNITS[key][0])} - {_unit_phrase(b, key, case)}{dot}"
 
-    text = re.sub(rf"(?<![\w.,-])(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)\s*(?P<unit>{UNIT_RE})(?:\.|(?![\w/]))",
+    text = _sub(rf"(?<![\w.,-])(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)\s*(?P<unit>{UNIT_RE})(?:\.|(?![\w/]))",
                   lambda m: unit_range(m, m.group("unit").lower()), text, flags=re.I)
-    text = re.sub(rf"(?P<unit>[{re.escape(CURRENCY_SIGNS)}])\s?(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)(?![\w.,]\d)",
+    text = _sub(rf"(?P<unit>[{re.escape(CURRENCY_SIGNS)}])\s?(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)(?![\w.,]\d)",
                   lambda m: unit_range(m, m.group("unit")), text)
-    text = re.sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
+    text = _sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
 
     # $5 млн - пять миллионов долларов, $20 - двадцать долларов
     signs = f"[{re.escape(CURRENCY_SIGNS)}]"
-    text = re.sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)\s*(тыс|млн|млрд)\.?(?!\w)",
+    text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)\s*(тыс|млн|млрд)\.?(?!\w)",
                   lambda m: f"{m.group(2)} {m.group(3)}. {UNITS[m.group(1)][3]}"
                             f"{_sentence_end(m.string, m.end(), m.group(0))}", text)
-    text = re.sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)", r"\2 \1", text)
+    text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)", r"\2 \1", text)
 
     # числа с единицами: 15%, 1500 руб., 2,5 млн руб., -5°C
     def with_unit(m):
@@ -680,7 +704,7 @@ def _numbers(text):
             return f"{prefix}{_accusative_fraction(fraction(value, gender, case), text[:m.start()])} {noun}{dot}"
         return f"{prefix}{_unit_phrase(value, key, case)}{dot}"
 
-    text = re.sub(rf"(?<![\w.])([-−])?((?:\d{{1,3}}(?:[  ]\d{{3}})+|\d+)(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
+    text = _sub(rf"(?<![\w.])([-−])?((?:\d{{1,3}}(?:[  ]\d{{3}})+|\d+)(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
                   with_unit, text, flags=re.I)
 
     # "с" - секунды только в конце фразы: "0.25 с", но не "40 с Кириллом"
@@ -691,23 +715,23 @@ def _numbers(text):
         value = int(raw)
         return f"{cardinal(value, gender='f')} {plural(value, 'секунда', 'секунды', 'секунд')}"
 
-    text = re.sub(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*с(?=\s*[.,;:!?)]|\s*$)", seconds, text)
+    text = _sub(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*с(?=\s*[.,;:!?)]|\s*$)", seconds, text)
     # рубли/миллионы после уже прочитанного числа: "два миллиона руб."
-    text = re.sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
+    text = _sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
                   lambda m: f"{m.group(1)} рублей{_sentence_end(m.string, m.end(), m.group(0))}", text)
 
     # 04/12/2026 - дата
-    text = re.sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
+    text = _sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
                   lambda m: _date(int(m.group(1)), int(m.group(2)), int(m.group(3)), _date_case(text, m.start()))
                   if 1 <= int(m.group(1)) <= 31 and 1 <= int(m.group(2)) <= 12 else m.group(0), text)
     # 3/4 стакана: простые дроби перед словом
-    text = re.sub(r"(?<![\w/])([123])/([234])(?![\w/])(?=\s+[а-яё])",
+    text = _sub(r"(?<![\w/])([123])/([234])(?![\w/])(?=\s+[а-яё])",
                   lambda m: COMMON_FRACTIONS.get(m.groups(), m.group(0)), text)
     # 50/50, 24/7
-    text = re.sub(r"\b(\d+)/(\d+)\b", r"\1 на \2", text)
-    text = re.sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
+    text = _sub(r"\b(\d+)/(\d+)\b", r"\1 на \2", text)
+    text = _sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
     # минус перед числом
-    text = re.sub(r"(?<![\w\d])[-−](\d)", r"минус \1", text)
+    text = _sub(r"(?<![\w\d])[-−](\d)", r"минус \1", text)
 
     # остальные числа: согласование с предлогом и родом следующего слова
     def number(m):
@@ -716,7 +740,7 @@ def _numbers(text):
             value = float(raw) if "." in raw else int(raw)
         except ValueError:
             return m.group(0)
-        before = re.sub(r"\d+\.\d+\s*[-–—]\s*$", "", text[:m.start()])  # Python 3.10-3.14
+        before = _sub(r"\d+\.\d+\s*[-–—]\s*$", "", text[:m.start()])  # Python 3.10-3.14
         if "." in m.group(0) and (DOTTED_BEFORE.search(before) or DOTTED_ZERO.fullmatch(m.group(0))):
             return _dotted(raw)
         if isinstance(value, float):
@@ -744,7 +768,7 @@ def _numbers(text):
                 gender = "f"
         return cardinal(value, case, gender)
 
-    text = re.sub(r"(?<![\w.])\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
+    text = _sub(r"(?<![\w.])\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
     return text
 
 
@@ -880,7 +904,7 @@ CONSONANTS = "bcdfghjklmnpqrstvwxz"
 def _transliterate(word):
     """Английское слово русскими буквами по упрощённым правилам чтения."""
     w = word.lower()
-    vowels = len(re.findall(r"[aeiouy]+", re.sub(r"e$", "", w)))  # слоги, без немого e
+    vowels = len(re.findall(r"[aeiouy]+", _sub(r"e$", "", w)))  # слоги, без немого e
     # окончания: -ed (failed, skipped, tested), -age (message), -ice (office)
     tail = ""
     m = re.match(rf"^(.*[{CONSONANTS}aeiouy])ed$", w)
@@ -901,7 +925,7 @@ def _transliterate(word):
         w = w[:m.start()] + long + consonant + m.group(3)
     elif w.endswith("e") and len(w) > 3:
         w = w[:-1]
-    w = re.sub(rf"([{CONSONANTS}])\1", r"\1", w)  # двойные согласные
+    w = _sub(rf"([{CONSONANTS}])\1", r"\1", w)  # двойные согласные
     out = []
     if w.startswith("e"):  # enter, edit: э
         out.append("э")
@@ -942,12 +966,12 @@ def _latin(word):
 
 def _words(text):
     # имена файлов: tts.py -> tts точка py
-    text = re.sub(r"\b(\w+)\.([A-Za-z]{1,5})\b(?!\.\w)", r"\1 точка \2", text)
+    text = _sub(r"\b(\w+)\.([A-Za-z]{1,5})\b(?!\.\w)", r"\1 точка \2", text)
 
     def latin(m):
         return _latin(m.group(0))
 
-    text = re.sub(r"[A-Za-z][A-Za-z0-9']*", latin, text)
+    text = _sub(r"[A-Za-z][A-Za-z0-9']*", latin, text)
 
     def cyrillic_abbr(m):
         word = m.group(0)
@@ -958,7 +982,7 @@ def _words(text):
         return _spell(word, RU_LETTERS)
 
     # ЖКУ, МФЦ, ЭТрН: от двух заглавных, все буквы кириллица
-    text = re.sub(r"\b(?=\w*[А-ЯЁ]\w*[А-ЯЁ])[А-ЯЁа-яё]{2,6}\b",
+    text = _sub(r"\b(?=\w*[А-ЯЁ]\w*[А-ЯЁ])[А-ЯЁа-яё]{2,6}\b",
                   lambda m: cyrillic_abbr(m) if sum(ch.isupper() for ch in m.group(0)) >= 2 and
                   not m.group(0)[1:].islower() else m.group(0), text)
     return text
@@ -983,9 +1007,9 @@ def _romans(text):
                 "веку": "dative"}[m.group(2)]
         return f"{ordinal(_roman(m.group(1)), case)} {m.group(2)}"
 
-    text = re.sub(r"\b([IVXLC]{1,6})\s+(века|веке|веком|веку|век)\b", century, text)
+    text = _sub(r"\b([IVXLC]{1,6})\s+(века|веке|веком|веку|век)\b", century, text)
     # Пётр I, Николай II
-    text = re.sub(r"\b([А-ЯЁ][а-яё]+)\s+([IVX]{1,4})\b",
+    text = _sub(r"\b([А-ЯЁ][а-яё]+)\s+([IVX]{1,4})\b",
                   lambda m: f"{m.group(1)} {ordinal(_roman(m.group(2)))}", text)
     return text
 
@@ -1005,23 +1029,23 @@ def speakable(text):
     for pattern, words in ABBREVIATIONS:
         # предложение кончается только на "и т.д." и подобных, не на "см." или "т.е."
         if words.startswith(("и ", "так далее")):
-            text = re.sub(pattern, lambda m, w=words: w + _sentence_end(m.string, m.end(), m.group(0)), text, flags=re.I)
+            text = _sub(pattern, lambda m, w=words: w + _sentence_end(m.string, m.end(), m.group(0)), text, flags=re.I)
         else:
-            text = re.sub(pattern, words, text, flags=re.I)
+            text = _sub(pattern, words, text, flags=re.I)
     text = _romans(text)
     # A/B: буквы через косую черту читаются подряд
-    text = re.sub(r"\b([A-Za-z])/([A-Za-z])\b", r"\1 \2", text)
+    text = _sub(r"\b([A-Za-z])/([A-Za-z])\b", r"\1 \2", text)
     # k8s: слова с цифрой внутри - целиком по словарю, пока буквы не отделены от цифр
-    text = re.sub(r"\b[A-Za-z]+\d+[A-Za-z]+\b", lambda m: ENGLISH.get(m.group(0).lower(), m.group(0)), text)
-    text = re.sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z]{2})", " ", text)
+    text = _sub(r"\b[A-Za-z]+\d+[A-Za-z]+\b", lambda m: ENGLISH.get(m.group(0).lower(), m.group(0)), text)
+    text = _sub(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z]{2})", " ", text)
     # Т2: одна заглавная кириллическая буква и число - буква по названию
-    text = re.sub(r"\b([А-ЯЁ])(\d+)\b", lambda m: f"{RU_LETTERS[m.group(1)]} {m.group(2)}", text)
+    text = _sub(r"\b([А-ЯЁ])(\d+)\b", lambda m: f"{RU_LETTERS[m.group(1)]} {m.group(2)}", text)
     # ETRN-2263, CR39, Q3: буквы отдельно от цифр; 2FA, 3D
-    text = re.sub(r"\b([23])[DdДд]\b", lambda m: cardinal(int(m.group(1))) + " дэ", text)
-    text = re.sub(r"\b([A-Za-z]+|[А-Яа-яЁё]{2,})-?(\d+)(?=\b|_)", r"\1 \2", text)
-    text = re.sub(r"\b(\d+)([A-Za-z]{1,4})\b", r"\1 \2", text)
+    text = _sub(r"\b([23])[DdДд]\b", lambda m: cardinal(int(m.group(1))) + " дэ", text)
+    text = _sub(r"\b([A-Za-z]+|[А-Яа-яЁё]{2,})-?(\d+)(?=\b|_)", r"\1 \2", text)
+    text = _sub(r"\b(\d+)([A-Za-z]{1,4})\b", r"\1 \2", text)
     text = _numbers(text)
     text = _words(text)
     for pattern, words in SYMBOLS:
-        text = re.sub(pattern, words, text)
+        text = _sub(pattern, words, text)
     return text.strip()

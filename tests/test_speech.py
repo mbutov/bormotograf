@@ -137,5 +137,29 @@ class SpeakableTest(unittest.TestCase):
                 self.assertNotRegex(speakable(text), r"\d")
 
 
+    def test_failed_fragment_does_not_cancel_phrase(self):
+        """Ошибка разбора одного фрагмента: он остаётся как есть, остальное читается (#74)."""
+        import io
+        from contextlib import redirect_stderr
+        from unittest import mock
+
+        from bormotograf import speech
+
+        real = speech.cardinal
+
+        def broken(value, *args, **kwargs):
+            if value == 7:
+                raise ValueError("сбой разбора")
+            return real(value, *args, **kwargs)
+
+        err = io.StringIO()
+        with mock.patch.object(speech, "cardinal", broken), redirect_stderr(err):
+            text = speakable("Встреча 4 декабря в 10:00, задач 7, скидка 15%.")
+        self.assertIn("четвёртого декабря", text)
+        self.assertIn("десять часов", text)
+        self.assertIn("пятнадцать процентов", text)
+        self.assertIn("7", text)
+        self.assertIn("сбой разбора", err.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
