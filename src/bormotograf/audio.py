@@ -210,15 +210,21 @@ PLAY_BUFFER_S = 0.2  # и держать в буфере устройства н
 SSH_AHEAD_S, SSH_LATENCY_MS = 0.5, 300  # по ssh: писать вперёд не больше и буфер pacat
 
 
-SSH_START_MARK = b"bormo-start"  # та машина пишет её, запуская pacat: звук начинается после неё
+SSH_START_MARK = b"bormo-start"  # та машина пишет её, запуская pacat: звук начинается сразу после неё
 
 
 def _wait_start(proc, spawned, on_start):
-    """Отметка с той машины: pacat запущен, звук - через его буфер. Без отметки - время запуска ssh."""
+    """Отметка с той машины: pacat запущен. Без отметки - время запуска ssh.
+
+    Начало образца - сам приход отметки, без буфера pacat: pacat начинает играть, не дожидаясь
+    заполнения буфера, а отметка и кадры микрофона той машины идут по одной сети, и её задержка
+    гасится. Замер (Linux-лаптоп по VPN): эхо в микрофоне на 25 мс позже отметки; с прибавкой
+    буфера образец был на 270 мс позже эха, и подавитель его не вычитал (#96).
+    """
     line = proc.stdout.readline()  # отметка или конец: ssh не поднялся или его оборвали
     if on_start:
         ok = line.strip() == SSH_START_MARK
-        on_start(time.time() + SSH_LATENCY_MS / 1000 if ok else spawned)
+        on_start(time.time() if ok else spawned)
 
 
 def play(audio, rate, spec=None, host=None, stop=None, on_start=None):

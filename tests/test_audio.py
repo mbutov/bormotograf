@@ -175,7 +175,7 @@ class SshPlayTest(unittest.TestCase):
         self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
 
     def test_start_time_from_remote_mark(self):
-        """Начало звука для образца голоса агента - по отметке той машины плюс буфер pacat (#87)."""
+        """Начало звука для образца голоса агента - по приходу отметки той машины (#87, #96)."""
         import time
 
         import numpy as np
@@ -186,7 +186,8 @@ class SshPlayTest(unittest.TestCase):
         audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event(),
                    on_start=starts.append)
         self.assertEqual(len(starts), 1)
-        self.assertGreaterEqual(starts[0] - before, 0.4 + audio.SSH_LATENCY_MS / 1000 - 0.05)
+        self.assertGreaterEqual(starts[0] - before, 0.35)
+        self.assertLess(starts[0] - before, 0.4 + audio.SSH_LATENCY_MS / 1000 / 2)  # без буфера pacat
         self.fake_ssh(f'cat > "{self.got}"')  # без отметки (старый ssh-сервер, сбой) - время запуска ssh
         starts.clear()
         before = time.time()
