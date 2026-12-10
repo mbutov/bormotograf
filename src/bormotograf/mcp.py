@@ -30,6 +30,8 @@ PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LISTEN_IDLE_S = 300
 SPEECH_STUCK_S = 12  # нарезчик режет фразы до 8 с: дольше без строки - не речь пользователя
 PROGRESS_S = 5  # уведомления о ходе долгого ожидания
+# расшифровка в файле: в ответе только начало - часовой созвон не помещается в ответ инструмента
+PREVIEW_LINES, PREVIEW_CHARS = 40, 4000
 SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events, как talk.SPEECH_MARKS
 PROGRESS_S = 5
 LIVE_START_S = 30
@@ -132,7 +134,8 @@ TOOLS = [
         "description": "Распознать аудио- или видеофайл (ogg, m4a, mp3, wav, mp4, mkv и другие): "
                        "[ЧЧ:ММ:СС] текст от начала файла. speakers=true - разметить по говорящим "
                        "и сохранить расшифровку рядом с записью (<запись>.txt, если он уже есть - <запись>-2.txt, "
-                       "путь - в ответе); дальше speakers и name.",
+                       "путь - в ответе); дальше speakers и name. С записью в файл (speakers или out) в ответе "
+                       "путь, число строк и начало текста, целиком - в файле: для длинных записей лучше так.",
         "inputSchema": {"type": "object", "required": ["files"], "properties": {
             "files": {"type": "array", "items": {"type": "string"}, "minItems": 1,
                       "description": "абсолютные пути к файлам"},
@@ -262,6 +265,23 @@ def _path(value):
 
 AUDIO_SUFFIXES = (".wav", ".ogg", ".opus", ".mp3", ".m4a")
 TEXT_SUFFIXES = (".txt", ".md")
+
+
+def _preview(text, target):
+    """Ответ о расшифровке в файле: короткая - целиком, длинная - начало, путь и число строк."""
+    if not text:
+        return f"речи не найдено\n\n# сохранено в {target}"
+    lines = text.splitlines()
+    shown, size = [], 0
+    for line in lines[:PREVIEW_LINES]:
+        size += len(line) + 1
+        if shown and size > PREVIEW_CHARS:
+            break
+        shown.append(line)
+    if len(shown) == len(lines):
+        return f"{text}\n\n# сохранено в {target}"
+    return (f"# сохранено в {target}: строк - {len(lines)}, ниже первые {len(shown)}, целиком - в файле\n\n"
+            + "\n".join(shown) + "\n...")
 
 
 def _new_file(value, suffixes, what):
@@ -647,7 +667,7 @@ class Server:
             target = out or _free_path(path.with_suffix(".txt"))  # прежнюю расшифровку не затирать
             text = call.run("transcribe", str(path), *options, "-o", str(target)).strip()
             title = f"== {path}\n" if len(paths) > 1 else ""
-            parts.append(f"{title}{text or 'речи не найдено'}\n\n# сохранено в {target}")
+            parts.append(f"{title}{_preview(text, target)}")
         return "\n\n".join(parts)
 
     def speakers(self, call, transcript, examples=5):

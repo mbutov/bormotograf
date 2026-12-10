@@ -51,6 +51,10 @@ elif cmd == "transcribe":
         print("# начало", file=sys.stderr)
         print("не удалось прочитать файл", file=sys.stderr)
         sys.exit(2)
+    if any("длинный" in a for a in args):
+        for i in range(500):
+            print(f"[00:{i // 60:02d}:{i % 60:02d}] Анна: фраза {i}")
+        sys.exit(0)
     print("[00:00:01] " + " ".join(args[1:]))
 else:
     print(cmd)
@@ -208,6 +212,17 @@ class McpTest(unittest.TestCase):
         text, error = self.tool("transcribe", files=[str(bad)])
         self.assertTrue(error)
         self.assertIn("не удалось прочитать файл", text)
+
+    def test_long_transcript_preview(self):
+        """Часовой созвон в файл: в ответе путь, число строк и начало, а не всё (#71)."""
+        audio = self.tmp / "длинный.m4a"
+        audio.write_bytes(b"")
+        text, error = self.tool("transcribe", files=[str(audio)], speakers=True)
+        self.assertFalse(error, text)
+        self.assertIn(f"# сохранено в {audio.with_suffix('.txt')}: строк - 500, ниже первые 40", text)
+        self.assertIn("фраза 39\n...", text)
+        self.assertNotIn("фраза 40", text)
+        self.assertLess(len(text), mcp.PREVIEW_CHARS + 500)
 
     def test_files_not_overwritten(self):
         """Агент просит записать файл: только расширения звука или текста и только новый файл (#46)."""
