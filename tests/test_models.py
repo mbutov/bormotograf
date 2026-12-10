@@ -1,7 +1,9 @@
 """Перенос моделей из прежнего каталога в кэш Hugging Face без скачивания."""
 
 import hashlib
+import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -152,6 +154,20 @@ class DownloadTest(unittest.TestCase):
                     models._extract(archive(bad), self.root / "bad")
         self.assertFalse((self.root / "evil").exists())
 
+
+
+class WriteJsonTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "права файла - только в Linux и macOS")
+    def test_private_file_owner_only(self):
+        """Ключ доступа и отпечатки голосов: файл только для владельца, без окна с правами по умолчанию (#75)."""
+        import stat
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "server.json"
+            models.write_json(path, {"key": "секрет"}, private=True)
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"key": "секрет"})
+            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
 
 if __name__ == "__main__":
     unittest.main()

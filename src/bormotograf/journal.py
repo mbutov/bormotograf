@@ -24,19 +24,17 @@ Windows и macOS, где такого каталога нет, - во време
 import bisect
 import json
 import os
-import threading
 import time
 from pathlib import Path
 
 import numpy as np
 
+from .models import write_json
 from .stt import RATE
 
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
 MARKS_FIT = 20  # по стольким отметкам рядом усредняются часы журнала
-REPLACE_TRIES = 50  # write_json: попыток подменить файл, занятый читателем (Windows)
-REPLACE_PAUSE_S = 0.01
 CAPTURE_RATE = 48000  # частота журнала: качество записи; распознаванию - RATE через Downsampler
 
 
@@ -126,27 +124,6 @@ class Writer:
             self.file.close()
         self.clock.close()
         (self.path / "end").touch()
-
-
-def write_json(path, data):
-    """JSON целиком или никак: читатель не увидит файл пустым или недописанным.
-
-    Пишем рядом и подменяем (os.replace). В Windows подмена не проходит, пока
-    файл открыт читателем, - несколько коротких повторов, потом OSError.
-    """
-    path = Path(path)
-    # свой временный файл у каждого потока: state.json пишут и поток источника, и поток фраз
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    for attempt in range(REPLACE_TRIES):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == REPLACE_TRIES - 1:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(REPLACE_PAUSE_S)
 
 
 def fail(path, error):

@@ -831,14 +831,10 @@ def serve(idle_min=None):
     hub.on_interrupt = lambda host: server.stop_playing.set()
 
     def ready(srv):
-        path = _info_path()
-        tmp = path.with_suffix(f".{os.getpid()}.tmp")
-        tmp.write_text(json.dumps({"pid": os.getpid(), "port": srv.port, "key": srv.key, "version": _version(),
-                                   "worker": os.environ.get(supervisor.WORKER_ID)}),
-                       encoding="utf-8")
-        if sys.platform != "win32":
-            os.chmod(tmp, 0o600)
-        tmp.replace(path)
+        # клиенты читают файл раз в 0.2 с как раз сейчас: подмена с повторами (Windows), ключ - сразу 0600
+        models.write_json(_info_path(), {"pid": os.getpid(), "port": srv.port, "key": srv.key,
+                                         "version": _version(), "worker": os.environ.get(supervisor.WORKER_ID)},
+                          private=True)
         print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
               file=sys.stderr, flush=True)
 

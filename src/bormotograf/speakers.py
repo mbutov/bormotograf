@@ -187,7 +187,7 @@ def load_reference():
 
 
 def save_reference(reference):
-    _reference_path().write_text(json.dumps(reference, ensure_ascii=False), encoding="utf-8")
+    models.write_json(_reference_path(), reference, private=True)  # сбой посреди записи не портит справочник
 
 
 def match_reference(prints, reference):
@@ -228,9 +228,8 @@ def label(phrases, samples, key, speakers=0):
             who = f"Говорящий {numbers[speaker]}"
         out.append((start, who, text))
     labels_of = {sp: names.get(sp) or f"Говорящий {numbers.get(sp, '?')}" for sp in prints}
-    _record_path(key, create=True).write_text(
-        json.dumps({labels_of[sp]: data for sp, data in prints.items()}, ensure_ascii=False), encoding="utf-8"
-    )
+    models.write_json(_record_path(key, create=True), {labels_of[sp]: data for sp, data in prints.items()},
+                      private=True)
     forget_old_records()
     return out
 
@@ -301,7 +300,7 @@ def name(path, pairs):
             remembered += 1
         save_reference(reference)
         voices = {renamed.get(label, label): data for label, data in voices.items()}
-        voices_file.write_text(json.dumps(voices, ensure_ascii=False), encoding="utf-8")
+        models.write_json(voices_file, voices, private=True)
     print(f"имена подставлены: {len(mapping)}, реплик: {sum(replaced.values())}, голосов запомнено: {remembered}")
 
 
@@ -345,7 +344,7 @@ def list_voices(forget=None):
         for file in _record_files():
             data = json.loads(file.read_text(encoding="utf-8"))
             if data.pop(forget, None) is not None:
-                file.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+                models.write_json(file, data, private=True)
         print(f"'{forget}' удалён из справочника")
         return
     if not reference:

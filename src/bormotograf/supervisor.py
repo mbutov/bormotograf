@@ -335,12 +335,8 @@ def main():
     idle = sys.argv[1:]  # --idle N - рабочему процессу
     cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]
     sup = Supervisor(cmd, models.home() / "server.json")
-    path = models.home() / "supervisor.json"
-    tmp = path.with_name(f"supervisor.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"pid": os.getpid(), "port": sup.port, "key": sup.key}), encoding="utf-8")
-    if sys.platform != "win32":
-        os.chmod(tmp, 0o600)
-    tmp.replace(path)
+    models.write_json(models.home() / "supervisor.json", {"pid": os.getpid(), "port": sup.port, "key": sup.key},
+                      private=True)
     try:
         return sup.run()
     finally:

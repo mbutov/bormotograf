@@ -15,12 +15,14 @@
 Модели скачиваются при первом использовании или командой `bormo setup`.
 """
 
+import json
 import os
 import shutil
 import sys
 import tarfile
 import tempfile
 import threading
+import time
 import urllib.request
 from collections import namedtuple
 from pathlib import Path
@@ -79,6 +81,36 @@ VAD = "silero_vad.onnx"
 EMBEDDING = HfModel("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
                     "csukuangfj/speaker-embedding-models", "a8055d6daef723a6a4ecf4de233708575bf4994f",
                     ["3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"], "speaker-recongition-models")
+
+
+
+REPLACE_TRIES = 50  # write_json: попыток подменить файл, занятый читателем (Windows)
+REPLACE_PAUSE_S = 0.01
+
+
+def write_json(path, data, private=False):
+    """JSON целиком или никак: читатель не увидит файл пустым или недописанным.
+
+    Пишем рядом и подменяем (os.replace). В Windows подмена не проходит, пока
+    файл открыт читателем, - несколько коротких повторов, потом OSError.
+    private - файл только для владельца (ключ доступа, отпечатки голосов):
+    0600 с момента создания, а не после записи.
+    """
+    path = Path(path)
+    # свой временный файл у каждого потока: state.json пишут и поток источника, и поток фраз
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600 if private else 0o666)
+    with open(fd, "w", encoding="utf-8") as file:
+        json.dump(data, file, ensure_ascii=False)
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(REPLACE_PAUSE_S)
 
 
 def _piper(name, revision):

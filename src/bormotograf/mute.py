@@ -101,7 +101,7 @@ def remember(key, command):
     except (OSError, ValueError):
         data = {}
     data[key] = command
-    path.write_text(json.dumps(data), encoding="utf-8")
+    models.write_json(path, data)
 
 
 def forget(key):
@@ -112,7 +112,7 @@ def forget(key):
         return
     data.pop(key, None)
     if data:
-        path.write_text(json.dumps(data), encoding="utf-8")
+        models.write_json(path, data)
     else:
         path.unlink(missing_ok=True)
 
