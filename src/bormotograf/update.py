@@ -1,10 +1,11 @@
 """Новая версия: проверка при запуске и команда bormo update.
 
 Раз в сутки (update_check_period в ~/.config/bormotograf/config.json) при
-запуске читает с PyPI последнюю выпущенную версию и запоминает её в кэше
-моделей (update.json). Если она новее установленной,
-печатает в stderr, что можно запустить bormo update: stdout команд читают
-агенты, его не трогаем. Без сети проверка молча пропускается и до следующих
+запуске в фоне читает с PyPI последнюю выпущенную версию и запоминает её в
+кэше моделей (update.json), команду не задерживает. Если версия из кэша новее
+установленной, печатает в stderr, что можно запустить bormo update: stdout
+команд читают агенты, его не трогаем. Новую версию bormo называет со
+следующего запуска. Без сети проверка молча пропускается и до следующего
 срока не повторяется. Срок задаёт `bormo update --check-period 12h|3d|2w|1m`,
 0 - не проверять; BORMO_NO_UPDATE_CHECK=1 - не проверять в этом запуске.
 
@@ -19,6 +20,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -32,7 +34,7 @@ CHANGES = f"{SITE}/changes/"
 CHECK_PERIOD = "1d"  # по умолчанию - раз в сутки
 UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400}  # m - месяц
 PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
-TIMEOUT_S = 2
+TIMEOUT_S = 10  # проверка в фоне, команду не держит
 FETCH_TIMEOUT_S = 30
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 PYTORCH_CPU = "https://download.pytorch.org/whl/cpu"
@@ -76,15 +78,18 @@ def period_seconds(text):
     return float(m[1]) * UNITS[m[2]] if m else None
 
 
-def latest(period_s=UNITS["d"]):
-    """Последняя выпущенная версия: из кэша, если он моложе period_s секунд."""
+def cached():
+    """(время проверки, последняя версия) из кэша; без кэша - (0, None)."""
     path = models.home() / "update.json"
     try:
-        cached = json.loads(path.read_text(encoding="utf-8"))
-        if time.time() - cached["checked"] < period_s:
-            return cached["latest"]
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return float(data["checked"]), data["latest"]
     except (OSError, ValueError, KeyError, TypeError):
-        pass
+        return 0, None
+
+
+def refresh():
+    """Последняя выпущенная версия с PyPI - в кэш; без сети - None."""
     try:
         versions = fetch_versions()
         found = max(versions, key=parse) if versions else None
@@ -140,14 +145,23 @@ def set_check_period(text):
 
 
 def notify(current):
+    """Напомнить о новой версии из кэша; устаревший кэш обновить в фоне.
+
+    Возвращает поток проверки или None (для тестов).
+    """
     period_s = check_period()
     if not period_s:
-        return
-    new = latest(period_s)
-    if not new or not parse(current) or parse(new) <= parse(current):
-        return
+        return None
+    checked, new = cached()
+    thread = None
+    if time.time() - checked >= period_s:
+        thread = threading.Thread(target=refresh, name="update-check", daemon=True)
+        thread.start()
+    if not isinstance(new, str) or not parse(new) or not parse(current) or parse(new) <= parse(current):
+        return thread
     print(f"# доступна bormotograf {new} (установлена {current}), что нового - {CHANGES}\n"
           f"# обновить: bormo update, не проверять: bormo update --check-period 0", file=sys.stderr, flush=True)
+    return thread
 
 
 # --- bormo update ------------------------------------------------------------

@@ -29,7 +29,7 @@ class UpdateTest(unittest.TestCase):
     def test_notify_only_when_newer(self):
         for latest, shown in (("0.3.0", True), ("0.2.0", False), (None, False)):
             err = io.StringIO()
-            with mock.patch.object(update, "latest", return_value=latest), redirect_stderr(err), \
+            with mock.patch.object(update, "cached", return_value=(update.time.time(), latest)), redirect_stderr(err), \
                     mock.patch.dict("os.environ", {}, clear=False):
                 update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
                 update.notify("0.2.0")
@@ -53,9 +53,9 @@ class UpdateTest(unittest.TestCase):
             self.assertEqual(update.check_period(), 86400)
             update.set_check_period("0")
             self.assertEqual(update.load_config(), {"update_check_period": "0"})
-            with mock.patch.object(update, "latest") as latest:
-                update.notify("0.2.0")
-                latest.assert_not_called()  # 0 - и в сеть не ходит
+            with mock.patch.object(update, "fetch_versions") as fetch:
+                self.assertIsNone(update.notify("0.2.0"))
+                fetch.assert_not_called()  # 0 - и в сеть не ходит
             self.assertEqual(err.getvalue(), "")
             self.assertEqual(update.set_check_period("неделя"), 2)
             self.assertEqual(update.load_config(), {"update_check_period": "0"})
@@ -64,17 +64,46 @@ class UpdateTest(unittest.TestCase):
             cache.write_text(f'{{"checked": {time.time() - 3 * 86400}, "latest": "9.0.0"}}', encoding="utf-8")
             update.set_check_period("1w")
             with mock.patch.object(update, "fetch_versions") as fetch:
-                update.notify("0.2.0")
+                self.assertIsNone(update.notify("0.2.0"))
                 fetch.assert_not_called()
             self.assertIn("bormo update --check-period 0", err.getvalue())
             update.set_check_period("12H")
             self.assertEqual(update.load_config(), {"update_check_period": "12h"})
+            # кэш устарел: напоминание по нему сразу, PyPI - в фоне, новая версия - со следующего запуска
             with mock.patch.object(update, "fetch_versions", return_value={"9.1.0"}) as fetch:
-                update.notify("0.2.0")
+                update.notify("0.2.0").join(5)
                 fetch.assert_called_once()
+            self.assertIn("9.0.0", err.getvalue())
+            self.assertNotIn("9.1.0", err.getvalue())
+            with mock.patch.object(update, "fetch_versions") as fetch:
+                self.assertIsNone(update.notify("0.2.0"))
+                fetch.assert_not_called()
             self.assertIn("9.1.0", err.getvalue())
             update.save_config({"update_check_period": 5})
             self.assertEqual(update.check_period(), 86400)  # испорченная - по умолчанию
+
+    def test_notify_does_not_wait_for_network(self):
+        """PyPI отвечает долго: команда не ждёт, проверка идёт в фоне."""
+        import tempfile
+        import threading
+
+        release = threading.Event()
+
+        def slow(timeout=None):
+            release.wait(5)
+            return {"9.1.0"}
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp, "BORMO_MODELS": tmp}, clear=False), \
+                mock.patch.object(update, "fetch_versions", slow), redirect_stderr(io.StringIO()):
+            update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
+            start = update.time.monotonic()
+            thread = update.notify("0.2.0")
+            self.assertLess(update.time.monotonic() - start, 0.5)
+            self.assertTrue(thread.is_alive())
+            release.set()
+            thread.join(5)
+            self.assertEqual(update.cached()[1], "9.1.0")
 
 if __name__ == "__main__":
     unittest.main()
