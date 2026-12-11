@@ -53,8 +53,10 @@ def live(mic=None, speaker=None, me="я", them="собеседник", out=None,
 
     def capture(label, device):
         mine = label == me
-        seg = stt.Segmenter(lambda started, samples: phrases.put((started, label, samples)),
-                            typing=mine and "typing" in mic_flags)
+        gain = mine and "nogain" not in mic_flags  # тихий микрофон; выход собеседника - как есть
+        seg = stt.Segmenter(lambda started, samples: phrases.put(
+            (started, label, stt.normalize(samples) if gain else samples)),
+            typing=mine and "typing" in mic_flags, gain=gain)
         for frame in audio.frames(device, stop, raw=mine and "raw" in mic_flags):
             seg.push(frame)
         seg.flush()

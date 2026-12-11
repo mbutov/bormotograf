@@ -90,6 +90,21 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual((mic, host, out, flags, interrupt, voice, speech),
                          ("гарнитура", None, None, ["typing"], True, None, True))
 
+    def test_mic_gain(self):
+        """Усиление тихого микрофона по умолчанию, off - флаг микрофона nogain (#99)."""
+        for args, env, flags in ((("chat",), {}, []),
+                                 (("chat", "--mic-gain", "off"), {}, ["nogain"]),
+                                 (("chat",), {"BORMO_MIC_GAIN": "off"}, ["nogain"]),
+                                 (("chat", "--mic-gain", "auto"), {"BORMO_MIC_GAIN": "off"}, [])):
+            with mock.patch("bormotograf.talk.chat") as chat:
+                run(*args, env=env)
+            self.assertEqual(chat.call_args.args[3], flags, (args, env))
+        with mock.patch("bormotograf.live.live") as live:
+            run("live", "--mic-gain", "off")
+        self.assertEqual(live.call_args.args[6], ["nogain"])
+        code, _, _ = run("chat", env={"BORMO_MIC_GAIN": "громко"})
+        self.assertIn("BORMO_MIC_GAIN=громко", str(code))
+
     def test_live_record_transcribe(self):
         with mock.patch("bormotograf.live.live") as live:
             run("live", "--me", "Иван", "--them", "Анна", "-o", "звонок.txt")

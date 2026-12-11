@@ -25,11 +25,22 @@ def mic_options(parser):
                         help="Windows: микрофон без обработки драйвера - его шумоподавление глушит начала фраз")
     parser.add_argument("--typing", action="store_true",
                         help="рядом стучат по клавиатуре: стук не продлевает фразу, она печатается раньше")
+    parser.add_argument("--mic-gain", choices=MIC_GAIN, default=None,
+                        help="тихий микрофон: auto - усиливать в bormo (по умолчанию), off - не усиливать "
+                             "(BORMO_MIC_GAIN)")
+
+
+MIC_GAIN = ("auto", "off")
 
 
 def mic_flags(args):
-    """Флаги микрофона из --raw-mic и --typing."""
+    """Флаги микрофона из --raw-mic, --typing и --mic-gain (BORMO_MIC_GAIN)."""
     flags = []
+    gain = args.mic_gain or os.environ.get("BORMO_MIC_GAIN") or "auto"
+    if gain not in MIC_GAIN:
+        raise SystemExit(f"BORMO_MIC_GAIN={gain}: можно {', '.join(MIC_GAIN)}")
+    if gain != "auto":
+        flags.append({"off": "nogain"}[gain])
     if args.raw_mic:
         if sys.platform != "win32" or args.ssh:
             print("# --raw-mic действует только на микрофоне Windows", file=sys.stderr)

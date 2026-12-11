@@ -491,6 +491,30 @@ class HubTest(unittest.TestCase):
         events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021)
         self.assertEqual([e["who"] for e in events], ["mic"])
 
+    def test_very_quiet_mic_raised(self):
+        """Речь около -55 дБ (гарнитура на столе, #99): слышна, распознаватель получает её поднятой;
+        с флагом nogain - как раньше, ниже границы -50 дБ."""
+        levels = []
+
+        def recognize(samples, asr):
+            levels.append(stt.loud_db([stt.level_db(f) for f in samples[:len(samples) // stt.FRAME * stt.FRAME]
+                                       .reshape(-1, stt.FRAME)]))
+            return "фраза"
+
+        signal = (bursts([1.5], 4.0, level=0.0025, seed=1) * 0.5).astype(np.float32)
+        for flags, heard in (((), True), (("nogain",), False)):
+            with self.subTest(flags=flags):
+                self.hub.close()
+                self.setUp()
+                self.hub.recognize = recognize
+                levels.clear()
+                FakeCapture.signals = {"mic": signal}
+                self.hub.subscribe([("mic", None, None)], self.send, mic_flags=flags)
+                events = self.wait_events()
+                self.assertEqual(len(events), int(heard))
+                if heard:
+                    self.assertAlmostEqual(levels[0], stt.GAIN_TARGET_DB, delta=3)
+
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])

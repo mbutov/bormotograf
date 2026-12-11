@@ -3,6 +3,12 @@
 Recognizer распознаёт одну фразу (float32, 16 кГц, моно) за доли секунды.
 Segmenter режет живой поток на фразы по паузам. Для файлов - split(): нарезка
 детектором речи Silero.
+
+Тихий микрофон (гарнитура на столе, массив микрофонов ноутбука на низкой
+громкости) даёт речь тише -50 дБ. Нарезчик микрофона (gain=True) подбирает
+усиление по уровню недавней речи и шума и на столько же опускает нижнюю границу
+порога речи, а normalize() поднимает фразу перед распознаванием до рабочего
+уровня. Звук в записи и в журнале не меняется.
 """
 
 import os
@@ -15,6 +21,13 @@ from . import models
 
 RATE = 16000
 FRAME = 480  # 30 мс
+SPEECH_FLOOR_DB = -50.0  # нижняя граница порога речи без усиления: ровная тишина и тихий фон - не фразы
+GAIN_TARGET_DB = -26.0  # громкие кадры речи после усиления
+GAIN_MAX_DB = 30.0
+GAIN_NOISE_CEIL_DB = -45.0  # шум после усиления не громче: тишину комнаты в речь не поднимать
+GAIN_MEMORY_S = 120.0  # уровень речи - по фразам за столько последних секунд
+GAIN_UPDATE_FRAMES = 10  # между фразами усиление пересчитывается раз в 0.3 с
+PEAK_LIMIT = 0.97  # усиленная фраза не перегружается
 
 
 def stop_on_term():
@@ -142,6 +155,29 @@ def level_db(frame):
     return 10 * np.log10(power) if power > 0 else -100.0
 
 
+def loud_db(levels):
+    """Уровень речи по уровням её кадров: 95-й перцентиль (громкие слоги, не щелчок)."""
+    return float(np.percentile(levels, 95)) if len(levels) else -100.0
+
+
+def normalize(samples):
+    """Фраза тихого микрофона - до рабочего уровня распознавания: громкие кадры к GAIN_TARGET_DB,
+    не больше чем на GAIN_MAX_DB и без перегруза. Громкую фразу не трогает (только поднимает)."""
+    samples = np.asarray(samples, dtype=np.float32)
+    n = len(samples) // FRAME
+    if n == 0:
+        return samples
+    frames = samples[:n * FRAME].reshape(n, FRAME).astype(np.float64)
+    power = np.mean(frames * frames, axis=1)
+    levels = 10 * np.log10(power[power > 0]) if np.any(power > 0) else np.array([])
+    gain_db = min(max(GAIN_TARGET_DB - loud_db(levels), 0.0), GAIN_MAX_DB)
+    peak = float(np.max(np.abs(samples)))
+    if gain_db <= 0 or peak == 0:
+        return samples
+    gain = min(10 ** (gain_db / 20), PEAK_LIMIT / peak)
+    return samples * np.float32(gain) if gain > 1 else samples
+
+
 class Segmenter:
     """Режет поток кадров по 30 мс на фразы по паузам.
 
@@ -154,6 +190,12 @@ class Segmenter:
     Фраза кончается после 0.6 с тишины; длиннее 8 с - режется в самом тихом
     месте последних 40%. Детектор речи здесь не годится: на живом потоке
     он терял короткие "Да.", "Угу.".
+
+    gain - микрофон: нижняя граница порога (SPEECH_FLOOR_DB) опускается на усиление
+    gain_db. Оно подбирается между фразами: громкие кадры речи за последние
+    GAIN_MEMORY_S (медиана по фразам, до первой фразы - громкие кадры потока) к
+    GAIN_TARGET_DB, не больше GAIN_MAX_DB и так, чтобы шум после него был не громче
+    GAIN_NOISE_CEIL_DB. Порог от шума (floor + margin) от усиления не зависит.
 
     typing - рядом стучат по клавиатуре: внутри фразы речью считаются только
     CLICK_RUN кадров выше порога подряд, щелчок (один кадр) фразу не
@@ -169,9 +211,10 @@ class Segmenter:
     NOISE_WINDOW = 300
     MARGIN_DB = 12.0  # порог речи над шумом
     MIN_MARGIN_DB = 3.0  # на ровном шуме - не меньше этого
+    GAIN_MIN_MARGIN_DB = 10.0  # микрофон с усилением: уровень кадров тихого шума гуляет на 7-11 дБ
     CLICK_RUN = 2  # typing: столько кадров речи подряд продлевают фразу
 
-    def __init__(self, on_phrase, clock=time.time, typing=False, on_speech=None):
+    def __init__(self, on_phrase, clock=time.time, typing=False, on_speech=None, gain=False):
         self.on_phrase = on_phrase  # (время начала, звук)
         # on_speech(True) - началась речь (возможная фраза), on_speech(False) - фраза кончилась:
         # listen не отвечает агенту, пока пользователь говорит, хотя строки ещё нет
@@ -181,16 +224,35 @@ class Segmenter:
         self.frames, self.levels, self.history = [], [], []
         self.started = None
         self.speech = self.silence = self.run = 0
+        self.adaptive = gain
+        self.gain_db = 0.0
+        self.spoken = []  # [(время, уровень речи фразы)] за GAIN_MEMORY_S
+        self.since_update = 0
 
     def threshold(self):
+        limit = SPEECH_FLOOR_DB - self.gain_db
         if len(self.history) < 30:
-            return -50.0
+            return limit
         levels = sorted(self.history)
         floor, peak = levels[len(levels) // 5], levels[len(levels) * 19 // 20]
         # речь на ровном шуме (собеседник из машины) не поднимается на 12 дБ над ним:
         # порог - посередине между шумом и громкими кадрами, но не ниже шума + MIN_MARGIN_DB
-        margin = min(self.MARGIN_DB, max(self.MIN_MARGIN_DB, (peak - floor) / 2))
-        return max(floor + margin, -50.0)
+        least = self.GAIN_MIN_MARGIN_DB if self.gain_db > 0 else self.MIN_MARGIN_DB
+        margin = min(self.MARGIN_DB, max(least, (peak - floor) / 2))
+        return max(floor + margin, limit)
+
+    def _update_gain(self):
+        """Усиление между фразами: по уровню недавней речи, шум - не выше GAIN_NOISE_CEIL_DB."""
+        now = self.clock()
+        self.spoken = [(t, db) for t, db in self.spoken if now - t < GAIN_MEMORY_S]
+        if self.spoken:
+            speech = float(np.median([db for _, db in self.spoken]))
+        elif len(self.history) >= 30:
+            speech = loud_db(self.history)
+        else:
+            return
+        floor = sorted(self.history)[len(self.history) // 5]
+        self.gain_db = max(0.0, min(GAIN_TARGET_DB - speech, GAIN_MAX_DB, GAIN_NOISE_CEIL_DB - floor))
 
     def push(self, frame):
         db = level_db(frame)
@@ -203,6 +265,11 @@ class Segmenter:
         self.levels.append(db)
 
         if self.started is None:
+            if self.adaptive:
+                self.since_update += 1
+                if self.since_update >= GAIN_UPDATE_FRAMES:
+                    self.since_update = 0
+                    self._update_gain()
             if is_speech:
                 self.started = self.clock() - len(self.frames) * FRAME / RATE
                 self.speech, self.silence = 1, 0
@@ -229,6 +296,10 @@ class Segmenter:
         cut = len(self.frames) if cut is None else cut
         head, rest, rest_levels = self.frames[:cut], self.frames[cut:], self.levels[cut:]
         if self.speech >= self.MIN_SPEECH:
+            if self.adaptive:
+                threshold = self.threshold()
+                voiced = [db for db in self.levels[:cut] if db > threshold]
+                self.spoken.append((self.clock(), loud_db(voiced)))
             self.on_phrase(self.started, np.concatenate(head))
         if rest and max(rest_levels) > self.threshold():
             self.started = self.clock() - len(rest) * FRAME / RATE

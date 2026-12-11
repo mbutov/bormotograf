@@ -171,8 +171,8 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     не дожидаясь загрузки модели.
 
     mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
-    клавиш не продлевает фразу); interrupt - пользователь заговорил, пока
-    звучит ответ `say`, - ответ обрывается; voice - печатать только фразы
+    клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона); interrupt - пользователь
+    заговорил, пока звучит ответ `say`, - ответ обрывается; voice - печатать только фразы
     голосом этого человека из справочника голосов; speech - печатать в stderr
     начало и конец речи (SPEECH_MARKS), чтобы ждущий фразу не принял паузу за конец реплики.
     """
@@ -213,8 +213,10 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     ready = threading.Event()
     stop = threading.Event()
 
+    gain = "nogain" not in mic_flags
+
     def on_phrase(started, samples):
-        phrases.append((started, samples))
+        phrases.append((started, stt.normalize(samples) if gain else samples))
         ready.set()
 
     def capture():
@@ -224,7 +226,7 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
             if speech:
                 print(SPEECH_MARKS[active], file=sys.stderr, flush=True)
 
-        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech)
+        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech, gain=gain)
         try:
             for frame in source:
                 seg.push(frame)

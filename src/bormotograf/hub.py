@@ -446,7 +446,12 @@ class Source:
     def _segmenter(self):
         return stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
                              typing="typing" in self.flags,
-                             on_speech=lambda active: self.hub.speech(self.key, active))
+                             on_speech=lambda active: self.hub.speech(self.key, active), gain=self.gain)
+
+    @property
+    def gain(self):
+        """Цифровое усиление тихого микрофона (по умолчанию; флаг nogain - без него)."""
+        return self.kind == "mic" and "nogain" not in self.flags
 
     def _read_loop(self):
         seg = self._segmenter()
@@ -709,8 +714,8 @@ class Hub:
         raw - нужен только звук (запись звонка): фразы такому подписчику не
         распознаются и не шлются, источник просто держится открытым.
         mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
-        клавиш не продлевает фразу); interrupt - обрывать ответ агента, когда
-        пользователь заговорил; voice - только фразы голосом этого человека из справочника;
+        клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона); interrupt - обрывать
+        ответ агента, когда пользователь заговорил; voice - только фразы голосом этого человека из справочника;
         speech - присылать и {"speech": true|false}: в источнике началась или кончилась речь.
 
         Возвращает id подписки, имена устройств и пути журналов; ошибка устройства - SystemExit.
@@ -976,6 +981,8 @@ class Hub:
                     raw_only = bool(subs) and not any(send for send, _ in subs.values())
                 if raw_only:
                     continue  # слушает только запись: распознавать некому
+                # проверки эха выше - по сырому звуку, распознавание и отпечаток - по поднятому
+                samples = stt.normalize(samples) if source.gain else samples
                 texts = {None: self.recognize(samples, None)}  # и для памяти недавних фраз
                 if source.kind == "mic" and texts[None] and repeats(texts[None], self.said.text(source.key[2], started, end)):
                     debug(f"mic: фраза {serial} - слова агента, отброшена: {texts[None]}")
