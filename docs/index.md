@@ -61,7 +61,6 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 <a id="agents"></a>
 <a id="agents-skill"></a>
 <a id="agents-md"></a>
-<a id="agents-mcp"></a>
 
 ### Подключение к агентам
 
@@ -112,6 +111,34 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Дальше в любой сессии: "давай голосом", "расшифровывай звонок",
 "кто что говорил на созвоне", "распознай этот файл".
+
+<a id="agents-mcp"></a>
+
+### MCP
+
+Агенту с поддержкой MCP bormo подключается как MCP-сервер,
+тогда ему не нужны ни скилл, ни командная строка.
+Кнопки и расширения выше делают именно это.
+Агент, который сам запускает команды, подключит его по фразе:
+
+```text
+Подключи Бормотограф как MCP-сервер по https://mbutov.github.io/bormotograf/llms.txt
+```
+
+Затем начните новую сессию или перезапустите приложение.
+Или вручную - в настройки MCP агента:
+
+```json
+{"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
+```
+
+Если утилита не установлена, вместо `bormo` - `uvx`,
+аргументы `["--python", "3.13", "bormotograf@latest", "mcp"]`.
+Если приложение не находит `bormo`, укажите полный путь из `which bormo`
+(Windows - `where bormo`).
+
+Инструменты: `say`, `listen`, `stop_listening`, `transcribe`, `speakers`,
+`name`, `live_start`, `live_read`, `live_stop`, `devices`, `voices`.
 
 <a id="install-manual"></a>
 
