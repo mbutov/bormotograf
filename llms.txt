@@ -126,11 +126,48 @@ sherpa-onnx.
   (фраза пользователя с микрофона),
   `stop_listening`, `transcribe`, `speakers`, `name`, `live_start`, `live_read`,
   `live_stop`, `devices`, `voices`.
-  Подключение: `{"command": "bormo", "args": ["mcp"]}`, подробно:
-  <https://mbutov.github.io/bormotograf/#agents-mcp>
+  Подключение - ниже, "Подключение к агенту".
 - `--mic`, `--speaker` - устройство по части имени из `bormo devices`.
   `--ssh user@host` у `chat`, `live` и `say` - микрофон, звук выхода и динамики
   другой Linux-машины.
+
+Подключение к агенту (если пользователь просит подключить bormo -
+выбрать способ для его агента, остальные - запасные):
+
+- Скилл: `npx skills add mbutov/bormotograf -g` (Claude Code, Codex, OpenCode,
+  Cursor, Gemini CLI и другие), утилита `bormo` нужна заранее.
+- Агент без скиллов: строка в `AGENTS.md` (глобальном или проекта) -
+  ``Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt``.
+- Агент не умеет читать вывод фоновых процессов: `bormo chat -o chat.txt`,
+  читать новые строки файла.
+- MCP-сервер, любой агент: команда `bormo`, аргумент `mcp`, транспорт stdio -
+  `{"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}`.
+  Приложения с окнами могут не видеть `~/.local/bin` в `PATH`: тогда полный
+  путь из `which bormo` (Windows - `where bormo`).
+  Без установленной утилиты - `"command": "uvx"`,
+  `"args": ["--python", "3.13", "bormotograf@latest", "mcp"]`
+  (`@latest`: uv проверяет новую версию при каждом запуске, без неё
+  осталась бы первая скачанная; первый запуск долгий - uv качает пакеты).
+- Claude Code: плагин со скиллом и MCP-сервером -
+  `claude plugin install bormo --marketplace mbutov/bormotograf`
+  (в сессии - `/plugin install ...`; до 2.1.275 -
+  `claude plugin marketplace add mbutov/bormotograf`, затем
+  `claude plugin install bormo@bormotograf`).
+  Только MCP: `claude mcp add -s user bormo -- bormo mcp`.
+- Claude Desktop: расширение https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb - открыть, Install
+  (сам ставит uv, Python и bormo).
+  Вручную - `claude_desktop_config.json` в `~/Library/Application Support/Claude/`
+  (macOS), `%APPDATA%\Claude\` (Windows), `~/.config/Claude/` (Linux).
+- Gemini CLI: расширение со скиллом и MCP-сервером -
+  `gemini extensions install https://github.com/mbutov/bormotograf`;
+  только MCP - `gemini mcp add -s user bormo bormo mcp`.
+- Codex: `codex mcp add bormo -- bormo mcp`.
+- OpenCode: `opencode mcp add --global bormo -- bormo mcp`.
+- VS Code: `code --add-mcp '{"name":"bormo","command":"bormo","args":["mcp"]}'`.
+- Cursor - `~/.cursor/mcp.json`, Windsurf - `~/.codeium/windsurf/mcp_config.json`,
+  содержимое - как у MCP-сервера выше.
+- LM Studio, Goose, Kiro, Cursor, VS Code: кнопки установки в один щелчок -
+  <https://mbutov.github.io/bormotograf/#agents>.
 
 Звонок с записью и агентом:
 `bormo record` и `bormo live` работают одновременно и не мешают друг другу.
@@ -195,7 +232,8 @@ sherpa-onnx.
 - [Запись звонка](https://mbutov.github.io/bormotograf/#record): `bormo record`,
   расшифровка записи по дорожкам, запись вместе с агентом.
 - [Подключение к агентам](https://mbutov.github.io/bormotograf/#agents):
-  скилл для Claude Code, OpenCode, Codex, строка для `AGENTS.md`, MCP-сервер.
+  для людей - по одному способу на агента и кнопки установки,
+  полный набор - выше, "Подключение к агенту".
 - Скилл для агентов: `npx skills add mbutov/bormotograf -g`
   (Claude Code, Codex, OpenCode и др.) -
   готовый сценарий голосового разговора и расшифровки звонка.

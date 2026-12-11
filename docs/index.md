@@ -58,7 +58,66 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 `BORMO_NO_MODIFY_PATH=1` - настройки не трогать, только сказать.
 Проверка: `bormo devices` показывает, какие устройства звука видны.
 
-Вручную:
+<a id="agents"></a>
+<a id="agents-skill"></a>
+<a id="agents-md"></a>
+<a id="agents-mcp"></a>
+
+### Подключение к агентам
+
+Любому агенту - одной фразой, он подключит bormo сам:
+
+```text
+Подключи Бормотограф по https://mbutov.github.io/bormotograf/llms.txt
+```
+
+Или готовой командой для своего агента:
+
+=== "Claude Code"
+
+    ```bash
+    claude plugin install bormo --marketplace mbutov/bormotograf
+    ```
+
+=== "Claude Desktop"
+
+    Скачайте [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb),
+    откройте его и нажмите Install.
+
+=== "Gemini CLI"
+
+    ```bash
+    gemini extensions install https://github.com/mbutov/bormotograf
+    ```
+
+=== "Cursor"
+
+    [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=bormo&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCJib3Jtb3RvZ3JhZkBsYXRlc3QiLCJtY3AiXX0%3D)
+
+=== "VS Code"
+
+    [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
+
+=== "LM Studio"
+
+    [![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=bormo&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCJib3Jtb3RvZ3JhZkBsYXRlc3QiLCJtY3AiXX0=)
+
+=== "Goose"
+
+    [![Install in Goose](https://block.github.io/goose/img/extension-install-dark.svg)](https://block.github.io/goose/extension?cmd=uvx&arg=--python&arg=3.13&arg=bormotograf%40latest&arg=mcp&id=bormo&name=bormo&description=%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B0%D1%8F%20%D1%80%D0%B5%D1%87%D1%8C%20%D0%BD%D0%B0%20%D1%81%D0%B2%D0%BE%D1%91%D0%BC%20%D0%BA%D0%BE%D0%BC%D0%BF%D1%8C%D1%8E%D1%82%D0%B5%D1%80%D0%B5&timeout=300)
+
+=== "Kiro"
+
+    [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
+
+Дальше в любой сессии: "давай голосом", "расшифровывай звонок",
+"кто что говорил на созвоне", "распознай этот файл".
+
+<a id="install-manual"></a>
+
+### Вручную
+
+Без установщика:
 
 ```bash
 uv tool install --python 3.13 bormotograf
@@ -157,180 +216,6 @@ bormo mcp                                 # MCP-сервер для агенто
 
 В Linux bormo берёт вход, парный выходу по умолчанию, то есть гарнитуру.
 Системный микрофон bormo не берёт: им бывает веб-камера.
-
-<a id="agents"></a>
-
-## Подключение к агентам
-
-<a id="agents-skill"></a>
-
-### Скилл
-
-Claude Code и Gemini CLI - скилл и MCP-сервер одной командой,
-утилиту ставить заранее не нужно (MCP-сервер запускается через uvx):
-
-=== "Claude Code"
-
-    ```bash
-    claude plugin install bormo --marketplace mbutov/bormotograf
-    ```
-
-    В сессии - `/plugin install bormo --marketplace mbutov/bormotograf`.
-    До версии 2.1.275 - в два шага:
-    `claude plugin marketplace add mbutov/bormotograf`,
-    затем `claude plugin install bormo@bormotograf`.
-
-=== "Gemini CLI"
-
-    ```bash
-    gemini extensions install https://github.com/mbutov/bormotograf
-    ```
-
-Codex, OpenCode, Cursor и другие агенты - только скилл:
-
-```bash
-npx skills add mbutov/bormotograf -g
-```
-
-Или одним промптом любому агенту - он поставит и утилиту, и скилл:
-
-```text
-Поставь Бормотограф по https://mbutov.github.io/bormotograf/llms.txt: утилиту bormo и скилл для себя, затем проверь bormo devices.
-```
-
-Дальше в любой сессии: "давай голосом", "расшифровывай звонок",
-"кто что говорил на созвоне", "распознай этот файл".
-
-<a id="agents-md"></a>
-
-### Без скилла
-
-Агенту без поддержки скиллов достаточно строки в `AGENTS.md`
-(глобальном или проекта):
-
-```markdown
-Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt
-```
-
-Если агент не умеет читать вывод фоновых процессов, дайте ему файл:
-`bormo chat -o chat.txt`, а агент читает из него новые строки.
-
-<a id="agents-mcp"></a>
-
-### MCP
-
-Агенту с поддержкой MCP bormo можно подключить как MCP-сервер `bormo mcp`.
-Тогда агенту не нужны ни скилл, ни командная строка.
-
-В один щелчок, без установки bormo заранее:
-
-[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=bormo&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCJib3Jtb3RvZ3JhZkBsYXRlc3QiLCJtY3AiXX0%3D)
-[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_MCP-0098FF?logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
-[![Add to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-dark.svg)](https://lmstudio.ai/install-mcp?name=bormo&config=eyJjb21tYW5kIjoidXZ4IiwiYXJncyI6WyItLXB5dGhvbiIsIjMuMTMiLCJib3Jtb3RvZ3JhZkBsYXRlc3QiLCJtY3AiXX0=)
-[![Install in Goose](https://block.github.io/goose/img/extension-install-dark.svg)](https://block.github.io/goose/extension?cmd=uvx&arg=--python&arg=3.13&arg=bormotograf%40latest&arg=mcp&id=bormo&name=bormo&description=%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B0%D1%8F%20%D1%80%D0%B5%D1%87%D1%8C%20%D0%BD%D0%B0%20%D1%81%D0%B2%D0%BE%D1%91%D0%BC%20%D0%BA%D0%BE%D0%BC%D0%BF%D1%8C%D1%8E%D1%82%D0%B5%D1%80%D0%B5&timeout=300)
-[![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
-
-Кнопка открывает приложение и показывает команду перед установкой:
-`uvx --python 3.13 bormotograf@latest mcp`.
-`@latest` - при каждом запуске uv проверяет новую версию (полсекунды, без
-сети - из кэша), иначе так и осталась бы первая скачанная.
-Первый запуск дольше: uv скачивает пакеты, модели скачиваются при первом
-вызове инструмента.
-Вручную - ниже.
-
-=== "Claude Code"
-
-    ```bash
-    claude mcp add -s user bormo -- bormo mcp
-    ```
-
-=== "Codex"
-
-    ```bash
-    codex mcp add bormo -- bormo mcp
-    ```
-
-=== "Gemini CLI"
-
-    ```bash
-    gemini mcp add -s user bormo bormo mcp
-    ```
-
-=== "OpenCode"
-
-    ```bash
-    opencode mcp add --global bormo -- bormo mcp
-    ```
-
-=== "VS Code"
-
-    ```bash
-    code --add-mcp '{"name":"bormo","command":"bormo","args":["mcp"]}'
-    ```
-
-=== "Cursor"
-
-    В `~/.cursor/mcp.json`:
-
-    ```json
-    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
-    ```
-
-=== "Windsurf"
-
-    В `~/.codeium/windsurf/mcp_config.json`:
-
-    ```json
-    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
-    ```
-
-=== "Claude Desktop"
-
-    Скачайте [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb) и откройте его двойным щелчком
-    (или перетащите в окно Claude Desktop), затем Install.
-    Claude Desktop сам поставит uv, Python и bormo, первая установка - пара
-    минут, нужен интернет.
-
-    Вручную - в `claude_desktop_config.json`:
-    macOS - `~/Library/Application Support/Claude/`,
-    Windows - `%APPDATA%\Claude\`.
-
-    ```json
-    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
-    ```
-
-=== "Другие"
-
-    В настройках MCP-серверов агента - команда `bormo` с аргументом `mcp`,
-    транспорт stdio.
-    Чаще всего в таком виде:
-
-    ```json
-    {"mcpServers": {"bormo": {"command": "bormo", "args": ["mcp"]}}}
-    ```
-
-Приложения с окнами могут не видеть `~/.local/bin` в `PATH`:
-тогда в `command` - полный путь из `which bormo` (Windows - `where bormo`).
-Без установленной утилиты - `"command": "uvx"`,
-`"args": ["--python", "3.13", "bormotograf@latest", "mcp"]`.
-
-Инструменты:
-
-* `say` - сказать вслух, `listen` - дождаться фразы пользователя:
-  вместе это голосовой разговор.
-  Микрофон остаётся открытым между вызовами `listen`, фразы не теряются.
-  Закрывается по `stop_listening` или через 5 минут без `listen`.
-* `transcribe` - расшифровать файлы,
-  с параметром `speakers=true` - с разметкой по говорящим.
-  Инструменты `speakers` и `name` затем подписывают говорящих по именам.
-  С записью в файл (`speakers=true` или `out`) в ответе путь, число строк
-  и начало текста (до 40 строк), целиком расшифровка - в файле.
-* `live_start`, `live_read`, `live_stop` - расшифровка звонка в фоне,
-  агент читает новые фразы и подсказывает по ходу.
-* `devices` - устройства звука, `voices` - знакомые голоса.
-
-Дальше так же, как со скиллом: "давай голосом", "расшифровывай звонок",
-"распознай этот файл".
 
 <a id="chat"></a>
 
