@@ -56,6 +56,7 @@ class FakeCapture:
     opened: ClassVar[list] = []
     rate = stt.RATE
     world = None
+    stall: ClassVar[dict] = {}  # kind -> (с какой секунды сигнала, на сколько): захват замер и догоняет
 
     def __init__(self, kind, spec, host, path, flags=()):
         self.kind, self.path, self.flags = kind, path, flags
@@ -79,9 +80,13 @@ class FakeCapture:
             signal = np.repeat(signal, rate // stt.RATE)
         frame = stt.FRAME * rate // stt.RATE
         late = int((time.time() - t0) * rate) // frame * frame  # открыт позже начала: начало не слышно
+        stall_at, stall_s = FakeCapture.stall.get(self.kind, (None, 0))
         for i in range(late, len(signal) - frame + 1, frame):
             if self.stop.is_set():
                 break
+            if stall_at is not None and i >= stall_at * rate:
+                stall_at = None
+                time.sleep(stall_s)
             writer.write(signal[i:i + frame])
             delay = t0 + (i + frame) / rate - time.time()
             if delay > 0:
@@ -265,7 +270,7 @@ class HubTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
         FakeCapture.signals, FakeCapture.fail, FakeCapture.opened, FakeCapture.rate = {}, None, [], stt.RATE
-        FakeCapture.world = None
+        FakeCapture.world, FakeCapture.stall = None, {}
         self.playback = False
         self.hub = hub.Hub(lambda samples, asr: f"фраза {len(samples) * 10 // stt.RATE / 10:.1f}",
                            lambda start, end: self.playback, FakeCapture)
@@ -348,6 +353,11 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("out", None, None), ("mic", None, None)], self.send)
         events = self.wait_events()
         self.assertEqual([e["who"] for e in events], ["out", "out"])  # эхо в микрофоне отсеяно
+
+    def test_echo_dropped_when_out_lags(self):
+        """Захват выхода замер на 0.8 с перед второй фразой (#97): микрофон ждёт образец, а не берёт тишину."""
+        FakeCapture.stall = {"out": (1.6, 0.8)}
+        self.test_echo_of_out_in_mic_dropped()
 
     def test_own_speech_with_out_kept(self):
         FakeCapture.signals = {"out": bursts([0.4], 3.0, seed=1), "mic": bursts([1.6], 3.0, seed=3)}

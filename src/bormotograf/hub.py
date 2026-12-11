@@ -71,6 +71,7 @@ START_TIMEOUT_S = 10  # устройство не открылось за это
 ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
+AEC_WAIT_S = 1.5  # дольше выход, отставший от микрофона, не ждать
 AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
 AEC_RESIDUAL_DB = -22.0
 AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
@@ -491,7 +492,7 @@ class Source:
                 self.ref_t = self.ref_index = None
             self.aec = reference[0] if canceller else None
             # журнал выхода должен успеть дописаться; голос агента известен заранее
-            usable = len(buf) - (int(AEC_HOLD_S * stt.RATE) if self.aec == "out" else 0)
+            usable = self._out_ready(len(buf)) if self.aec == "out" else len(buf)
             whole = max(usable, 0) // stt.FRAME * stt.FRAME
             if whole == 0:
                 continue
@@ -540,6 +541,22 @@ class Source:
 
         if not mute.active():  # выключили мы сами на время подсказки (say --mute-mic)
             self.hub.source_note(self, silent_mic_note(self.name or self.kind))
+
+    def _out_ready(self, n):
+        """Сколько из n последних прочитанных сэмплов микрофона отдать подавителю эха по выходу.
+
+        Не ближе AEC_HOLD_S к концу и только то, для чего выход уже записан:
+        отставший захват выхода (перегрузка, ssh) дал бы подавителю тишину вместо образца,
+        и эхо ушло бы фразой. Выход отстал больше AEC_WAIT_S - не ждать его:
+        остановившийся захват выхода не держит микрофон.
+        """
+        usable = n - int(AEC_HOLD_S * stt.RATE)
+        if n == 0 or n > AEC_WAIT_S * stt.RATE or not self.ref or not self.ref._rate():
+            return usable
+        factor = self.reader.factor
+        first = self.reader.position - n * factor  # сэмпл журнала микрофона у buf[0]
+        written = self.reader.index_of(self.ref.time_of(self.ref.written()))
+        return min(usable, (written - first) // factor)
 
     def _reference(self, start, whole):
         """Образец для подавителя к куску микрофона с сэмпла start: звук выхода или голос агента.

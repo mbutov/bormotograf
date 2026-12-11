@@ -275,6 +275,18 @@ class Reader:
         out[lead:lead + len(data)] = data
         return out
 
+    def written(self):
+        """Сколько сэмплов журнала (в его частоте) уже записано."""
+        segments = [int(p.stem) for p in self.path.glob("*.pcm") if p.stem.isdigit()]
+        if not segments or not self._rate():
+            return 0
+        newest = max(segments)
+        try:
+            size = (self.path / f"{newest:06d}.pcm").stat().st_size
+        except OSError:
+            return 0
+        return newest * self.segment + size // 2
+
     def _oldest_segment(self):
         segments = sorted(int(p.stem) for p in self.path.glob("*.pcm") if p.stem.isdigit())
         return segments[0] if segments else None
