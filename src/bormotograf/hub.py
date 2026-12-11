@@ -71,12 +71,13 @@ START_TIMEOUT_S = 10  # устройство не открылось за это
 ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
-AEC_WAIT_S = 1.5  # дольше выход, отставший от микрофона, не ждать
+AEC_WAIT_S = 1.5  # выход не писал дольше - не ждать его
 AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
 AEC_RESIDUAL_DB = -22.0
 AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
 RESIDUAL_WINDOW_S = 0.5
-RESYNC_S = 0.03  # образец разошёлся с часами микрофона больше - сдвинуть
+RESYNC_S = 0.03  # образец опоздал относительно часов микрофона больше - сдвинуть
+RESYNC_EARLY_S = 0.15  # опережение образца терпеть до этого: подавитель его вычитает, а сдвиг сбивает
 QUIET_DB = -50.0  # выход тише - собеседник молчит, сравнивать не с чем
 
 
@@ -547,27 +548,35 @@ class Source:
 
         Не ближе AEC_HOLD_S к концу и только то, для чего выход уже записан:
         отставший захват выхода (перегрузка, ssh) дал бы подавителю тишину вместо образца,
-        и эхо ушло бы фразой. Выход отстал больше AEC_WAIT_S - не ждать его:
-        остановившийся захват выхода не держит микрофон.
+        и эхо ушло бы фразой. Последний звук выхода старше AEC_WAIT_S - не ждать его:
+        остановившийся захват выхода не держит микрофон. Отставание меряется по часам,
+        а не по накопленному куску микрофона: поток микрофона, который сам отстал,
+        читает сразу до секунды звука, и такой кусок не значит, что выход стоит.
         """
         usable = n - int(AEC_HOLD_S * stt.RATE)
-        if n == 0 or n > AEC_WAIT_S * stt.RATE or not self.ref or not self.ref._rate():
+        if n == 0 or not self.ref or not self.ref._rate():
+            return usable
+        written_t = self.ref.time_of(self.ref.written())
+        if written_t < time.time() - AEC_WAIT_S:
             return usable
         factor = self.reader.factor
         first = self.reader.position - n * factor  # сэмпл журнала микрофона у buf[0]
-        written = self.reader.index_of(self.ref.time_of(self.ref.written()))
-        return min(usable, (written - first) // factor)
+        return min(usable, (self.reader.index_of(written_t) - first) // factor)
 
     def _reference(self, start, whole):
         """Образец для подавителя к куску микрофона с сэмпла start: звук выхода или голос агента.
 
         Образец идёт сплошной лентой: кусок за куском без пропусков и повторов,
         иначе подавитель каждый раз заново ищет задержку и пропускает эхо. С
-        часами микрофона он сверяется, но сдвигается, только если разошёлся
-        больше чем на RESYNC_S.
+        часами микрофона он сверяется, но сдвигается, только если опоздал больше
+        RESYNC_S или опередил больше RESYNC_EARLY_S. Опережение не страшно:
+        подавитель вычитает эхо, пришедшее позже образца. А отметки часов журнала
+        ставятся при записи и на загруженной машине опаздывают на десятки мс:
+        пока их мало (первые секунды), оценка времени скачет, и сдвиг в обе
+        стороны на каждый скачок сбивал подавитель как раз на эхе.
         """
         now = self.reader.time_of(start)
-        if self.ref_t is None or abs(now - self.ref_t) > RESYNC_S:
+        if self.ref_t is None or self._drifted(self.ref_t - now):
             self.ref_t, self.ref_index = now, None
         t0 = self.ref_t
         self.ref_t += whole / stt.RATE
@@ -577,11 +586,16 @@ class Source:
             return np.zeros(whole, dtype=np.float32)
         expected = self.ref.index_of(t0)
         factor = self.ref.factor
-        if self.ref_index is None or abs(expected - self.ref_index) > RESYNC_S * self.ref.native:
+        if self.ref_index is None or self._drifted((self.ref_index - expected) / self.ref.native):
             self.ref_index = expected
         ref = self.ref.samples(self.ref_index, whole)
         self.ref_index += whole * factor
         return ref
+
+    @staticmethod
+    def _drifted(lead):
+        """Образец опережает нужное место на lead с (меньше нуля - опаздывает) настолько, что его сдвинуть."""
+        return lead < -RESYNC_S or lead > RESYNC_EARLY_S
 
     def _phrase(self, started, samples):
         # первый сэмпл фразы - по её времени: длинную фразу нарезчик режет раньше текущего кадра

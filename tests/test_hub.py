@@ -226,12 +226,39 @@ class JournalTest(unittest.TestCase):
                 self.assertAlmostEqual(r.time_of(i), t0 + stall + i / stt.RATE, delta=0.01)
             w.close()
 
+    def test_time_with_late_marks(self):
+        """Загруженная машина: кадры иногда пишутся на 80 мс позже (#98) - время с первых секунд не скачет.
+
+        Время спрашивается по ходу записи, как у рабочего процесса: есть только уже записанные отметки.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            w = journal.Writer(Path(tmp) / "mic", "тест")
+            r = journal.Reader(Path(tmp) / "mic")
+            t0 = time.time()
+            frame = np.zeros(stt.FRAME, dtype=np.float32)
+            for k in range(3 * stt.RATE // stt.FRAME):
+                end = (k + 1) * stt.FRAME
+                late = 0.08 if k % 5 == 4 else 0  # в том числе отметка первой секунды (кадр 34)
+                with mock.patch.object(journal.time, "time", return_value=t0 + end / stt.RATE + late):
+                    w.write(frame)
+                if end >= stt.RATE // 2:
+                    self.assertAlmostEqual(r.time_of(end), t0 + end / stt.RATE, delta=0.01, msg=f"сэмпл {end}")
+            w.close()
+
+    def test_reference_lead_tolerated(self):
+        """Образец, опережающий эхо, не сдвигается (подавитель его вычитает), опоздавший - сдвигается."""
+        self.assertFalse(hub.Source._drifted(0.1))
+        self.assertFalse(hub.Source._drifted(-0.02))
+        self.assertTrue(hub.Source._drifted(-0.05))
+        self.assertTrue(hub.Source._drifted(0.2))
+
     def test_audio_window_before_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = journal.Writer(Path(tmp) / "out", "тест")
             t0 = time.time()
-            for _ in range(20):
-                w.write(np.full(stt.FRAME, 0.5, dtype=np.float32))
+            for k in range(20):  # часы как у захвата: кадр пишется, когда он записан
+                with mock.patch.object(journal.time, "time", return_value=t0 + (k + 1) * stt.FRAME / stt.RATE):
+                    w.write(np.full(stt.FRAME, 0.5, dtype=np.float32))
             r = journal.Reader(Path(tmp) / "out")
             self.assertFalse(r.audio(t0 - 5, t0 - 4).any())  # целиком до начала - тишина
             part = r.audio(t0 - 0.1, t0 + 0.1)

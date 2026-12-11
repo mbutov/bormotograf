@@ -9,8 +9,8 @@
 * `NNNNNN.pcm` - сегменты по SEGMENT_S секунд, моно, int16, частота - в
   info.json (захват пишет CAPTURE_RATE: запись звонка берёт звук отсюда же);
   хранятся последние KEEP_SEGMENTS, старые удаляет писатель;
-* `clock` - строки "номер_сэмпла время": раз в секунду, по ним сэмплу
-  сопоставляется время по часам (общим для всех источников);
+* `clock` - строки "номер_сэмпла время": MARKS_PER_S раз в секунду, по ним
+  сэмплу сопоставляется время по часам (общим для всех источников);
 * `info.json` - имя устройства, pid процесса захвата и частота;
 * `error` - ошибка устройства, `end` - захват закончен.
 
@@ -34,7 +34,8 @@ from .stt import RATE
 
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
-MARKS_FIT = 20  # по стольким отметкам рядом усредняются часы журнала
+MARKS_PER_S = 10  # отметок часов в секунду: в первые секунды их уже хватает на медиану
+MARKS_FIT = 40  # по стольким отметкам рядом усредняются часы журнала
 CAPTURE_RATE = 48000  # частота журнала: качество записи; распознаванию - RATE через Downsampler
 
 
@@ -93,7 +94,7 @@ class Writer:
             # время конца кадра, который сейчас пишется
             self.clock.write(f"{self.count + len(pcm)} {time.time():.4f}\n")
             self.clock.flush()
-            self.next_mark += self.rate  # отметка раз в секунду
+            self.next_mark += self.rate // MARKS_PER_S
         while len(pcm):
             segment, offset = divmod(self.count, self.segment)
             if offset == 0 or self.file is None:
@@ -143,6 +144,7 @@ class Reader:
         self.path = Path(path)
         self.position = position  # следующий сэмпл журнала
         self.marks = []  # [(сэмпл, время)]
+        self.keys = None  # (сэмплы, времена) отметок для поиска: строятся, когда пришли новые
         self.clock_offset = 0
         self.wanted = rate
         self.native = None  # частота журнала: из info.json, когда захват его запишет
@@ -174,7 +176,8 @@ class Reader:
             index, t = line.split()
             self.marks.append((int(index), float(t)))
         self.clock_offset += end + 1
-        del self.marks[:-(KEEP_SEGMENTS * SEGMENT_S + 10)]
+        del self.marks[:-(KEEP_SEGMENTS * SEGMENT_S * MARKS_PER_S + MARKS_FIT)]
+        self.keys = None
 
     def _offset(self, key, value):
         """Смещение часов журнала: время сэмпла i - offset + i / частота.
@@ -188,8 +191,9 @@ class Reader:
         сдвигала бы время на десятые доли секунды, пока не уйдёт из окна.
         """
         rate = self.native if self._rate() else RATE
-        keys = [m[key] for m in self.marks]
-        at = bisect.bisect_left(keys, value)
+        if self.keys is None:
+            self.keys = ([m[0] for m in self.marks], [m[1] for m in self.marks])
+        at = bisect.bisect_left(self.keys[key], value)
         near = self.marks[max(at - MARKS_FIT // 2, 0):at + MARKS_FIT // 2] or self.marks[-1:]
         offsets = sorted(t - i / rate for i, t in near)
         mid = len(offsets) // 2
