@@ -10,7 +10,7 @@
 `uv tool install --python 3.13 bormotograf`, затем `bormo setup` (модели).
 Python 3.13 указан, потому что для новейшего Python нет готовых пакетов
 sherpa-onnx.
-Определённая версия - `bormotograf==0.6.0`.
+Определённая версия - `bormotograf==0.7.0`.
 Если uv нет - предложить пользователю поставить его по
 <https://docs.astral.sh/uv/getting-started/installation/> (или пакетным менеджером
 системы).

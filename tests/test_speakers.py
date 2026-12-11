@@ -76,7 +76,7 @@ class SpeakersTest(unittest.TestCase):
         self.label(speakers.record_key(second))
         self.assertNotEqual(speakers._record_path(speakers.record_key(first)),
                             speakers._record_path(speakers.record_key(second)))
-        legacy = models.voices() / "встреча.json"  # до 0.6.1 - рядом со справочником, по имени
+        legacy = models.voices() / "встреча.json"  # до 0.7.0 - рядом со справочником, по имени
         legacy.write_text("{}", encoding="utf-8")
         self.assertEqual(speakers._record_path(speakers.record_key(Path(self.tmp.name) / "встреча.txt")), legacy)
 
