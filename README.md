@@ -49,8 +49,12 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Скилл для агентов:
 
-* `npx skills add mbutov/bormotograf -g` - Claude Code, Codex, OpenCode,
-  Cursor и другие агенты;
+* Claude Code - скилл и MCP-сервер одной командой:
+  `/plugin install bormo --marketplace mbutov/bormotograf`;
+* Gemini CLI - так же:
+  `gemini extensions install https://github.com/mbutov/bormotograf`;
+* `npx skills add mbutov/bormotograf -g` - Codex, OpenCode, Cursor и другие
+  агенты;
 * или одним промптом любому агенту - он поставит и утилиту, и скилл:
 
 ```text

@@ -1,11 +1,30 @@
 {
   "name": "bormo",
-  "description": "Голос для агента через утилиту bormo: разговор голосом, расшифровка звонков и файлов, озвучка текста. Сама утилита ставится отдельно: uv tool install --python 3.13 bormotograf",
+  "version": "0.7.0",
+  "description": "Голос для агента: разговор голосом, расшифровка звонков и файлов, озвучка текста. Скилл bormo и MCP-сервер bormo (uvx bormotograf, ставить заранее не нужно)",
   "author": {
     "name": "Maxim Butov"
   },
   "homepage": "https://mbutov.github.io/bormotograf/",
   "repository": "https://github.com/mbutov/bormotograf",
   "license": "Apache-2.0",
-  "keywords": ["speech", "voice", "russian", "stt", "tts", "transcription"]
+  "keywords": [
+    "speech",
+    "voice",
+    "russian",
+    "stt",
+    "tts",
+    "transcription"
+  ],
+  "mcpServers": {
+    "bormo": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.13",
+        "bormotograf@latest",
+        "mcp"
+      ]
+    }
+  }
 }

@@ -31,6 +31,10 @@ description: "Что нового в каждой версии Бормотог�
   микрофона после подавителя.
 * MCP-сервер ставится в один щелчок: кнопки для Cursor, VS Code, LM Studio,
   Goose и Kiro в README и в разделе "MCP", ставить bormo заранее не нужно.
+* Плагин Claude Code и расширение Gemini CLI: скилл и MCP-сервер одной
+  командой - `/plugin install bormo --marketplace mbutov/bormotograf` и
+  `gemini extensions install https://github.com/mbutov/bormotograf`.
+  Утилиту ставить заранее не нужно, MCP-сервер запускается через uvx.
 * Вариант без установки в документации (`uvx ... bormotograf mcp`) запускал
   первую скачанную версию и не обновлялся.
   Теперь `bormotograf@latest`: uv проверяет новую версию при каждом запуске

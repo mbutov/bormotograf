@@ -32,6 +32,9 @@ jobs:
           grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
           [ "$(grep -c "\"version\": \"$V\"" server.json)" = 2 ] || { echo "в server.json другая версия, нужна $V (version и packages[0].version)"; exit 1; }
           grep -q "bormotograf==$V\`" llms.txt || { echo "в llms.txt другая версия, нужна $V"; exit 1; }
+          for f in .claude-plugin/plugin.json gemini-extension.json; do
+            grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
+          done
       - run: uv build
       - name: Описание версии
         run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md

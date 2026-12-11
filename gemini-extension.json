@@ -1,0 +1,16 @@
+{
+  "name": "bormo",
+  "version": "0.7.0",
+  "description": "Russian speech on your machine: voice chat with the agent, call and file transcription, text to speech (skill bormo and MCP server bormo)",
+  "mcpServers": {
+    "bormo": {
+      "command": "uvx",
+      "args": [
+        "--python",
+        "3.13",
+        "bormotograf@latest",
+        "mcp"
+      ]
+    }
+  }
+}

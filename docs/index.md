@@ -166,7 +166,27 @@ bormo mcp                                 # MCP-сервер для агенто
 
 ### Скилл
 
-Claude Code, Codex, OpenCode, Cursor и другие агенты:
+Claude Code и Gemini CLI - скилл и MCP-сервер одной командой,
+утилиту ставить заранее не нужно (MCP-сервер запускается через uvx):
+
+=== "Claude Code"
+
+    ```bash
+    claude plugin install bormo --marketplace mbutov/bormotograf
+    ```
+
+    В сессии - `/plugin install bormo --marketplace mbutov/bormotograf`.
+    До версии 2.1.275 - в два шага:
+    `claude plugin marketplace add mbutov/bormotograf`,
+    затем `claude plugin install bormo@bormotograf`.
+
+=== "Gemini CLI"
+
+    ```bash
+    gemini extensions install https://github.com/mbutov/bormotograf
+    ```
+
+Codex, OpenCode, Cursor и другие агенты - только скилл:
 
 ```bash
 npx skills add mbutov/bormotograf -g
