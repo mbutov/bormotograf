@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "bormotograf",
   "display_name": "Бормотограф",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Русская речь на своём компьютере: голосовой разговор с агентом, расшифровка звонков и записей, озвучка",
   "long_description": "Распознавание (GigaAM v4) и синтез (Piper, Silero) русской речи локально, без облака и GPU. Модели скачиваются при первом вызове, около 320 МБ. Документация: https://mbutov.github.io/bormotograf/",
   "author": {
