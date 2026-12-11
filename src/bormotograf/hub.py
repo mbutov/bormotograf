@@ -387,6 +387,8 @@ class Source:
         self.name = None
         self.note = None  # предупреждение о микрофоне: и тем, кто подпишется позже
         self.heard = self.kind != "mic"  # для микрофона: был ли хоть один не нулевой сэмпл
+        self.volume = None  # --mic-gain system: подстройка громкости входа (micvolume.SystemVolume)
+        self.seg = None
         self.silent = 0  # ровных нулей с начала, сэмплов
         self.thread = threading.Thread(target=self._run, daemon=True)
 
@@ -444,9 +446,10 @@ class Source:
             self.hub.source_failed(self, f"ошибка обработки звука {self.kind}: {type(e).__name__}: {e}")
 
     def _segmenter(self):
-        return stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
-                             typing="typing" in self.flags,
-                             on_speech=lambda active: self.hub.speech(self.key, active), gain=self.gain)
+        self.seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
+                                 typing="typing" in self.flags,
+                                 on_speech=lambda active: self.hub.speech(self.key, active), gain=self.gain)
+        return self.seg
 
     @property
     def gain(self):
@@ -454,6 +457,11 @@ class Source:
         return self.kind == "mic" and "nogain" not in self.flags
 
     def _read_loop(self):
+        if self.kind == "mic" and "sysgain" in self.flags and self.volume is None:
+            from . import micvolume
+
+            self.volume = micvolume.SystemVolume(self.key[1], self.key[2],
+                                                 note=lambda text: self.hub.source_note(self, text))
         seg = self._segmenter()
         buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         canceller, paired = None, None
@@ -610,6 +618,10 @@ class Source:
             serial = self.serial
             self.inflight[serial] = first
         debug(f"{self.kind}: фраза {serial} отрезана, сэмплы {first}..{getattr(self, 'frame_end', '?')}, t={started:.2f}")
+        if self.volume:  # уровень речи фразы нарезчик только что запомнил
+            from . import micvolume
+
+            micvolume.follow(self.volume, self.seg, samples)
         self.hub.phrases.put((self, started, samples, getattr(self, "aec", False), serial))
 
     def done(self, serial):
@@ -639,11 +651,18 @@ class Source:
             except OSError:
                 pass
 
+    def release_volume(self):
+        """--mic-gain system: вернуть прежнюю громкость входа."""
+        volume, self.volume = self.volume, None
+        if volume:
+            volume.close()
+
     def close(self):
         self.stop.set()
         self.capture.close()
         if self.thread.is_alive():
             self.thread.join(2)
+        self.release_volume()
         from . import models
 
         models.remove_tree(self.path)  # звук разговора не храним
@@ -714,7 +733,8 @@ class Hub:
         raw - нужен только звук (запись звонка): фразы такому подписчику не
         распознаются и не шлются, источник просто держится открытым.
         mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
-        клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона); interrupt - обрывать
+        клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона),
+        "sysgain" (и подстраивать громкость входа в системе); interrupt - обрывать
         ответ агента, когда пользователь заговорил; voice - только фразы голосом этого человека из справочника;
         speech - присылать и {"speech": true|false}: в источнике началась или кончилась речь.
 
@@ -879,6 +899,7 @@ class Hub:
             if send:
                 send({"error": error})
         source.capture.close()
+        source.release_volume()
         from . import models
 
         models.remove_tree(source.path)

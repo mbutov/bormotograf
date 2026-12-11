@@ -15,7 +15,8 @@ from . import audio, stt
 
 
 def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):
-    """mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук клавиш не продлевает фразу)."""
+    """mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук клавиш не продлевает фразу),
+    "nogain" (без усиления тихого микрофона), "sysgain" (и подстраивать громкость входа в системе)."""
     import os
 
     from . import server
@@ -52,14 +53,24 @@ def live(mic=None, speaker=None, me="я", them="собеседник", out=None,
     stop = threading.Event()
 
     def capture(label, device):
+        from . import micvolume
+
         mine = label == me
         gain = mine and "nogain" not in mic_flags  # тихий микрофон; выход собеседника - как есть
-        seg = stt.Segmenter(lambda started, samples: phrases.put(
-            (started, label, stt.normalize(samples) if gain else samples)),
-            typing=mine and "typing" in mic_flags, gain=gain)
-        for frame in audio.frames(device, stop, raw=mine and "raw" in mic_flags):
-            seg.push(frame)
-        seg.flush()
+        volume = micvolume.SystemVolume(mic) if mine and "sysgain" in mic_flags else None
+
+        def on_phrase(started, samples):
+            micvolume.follow(volume, seg, samples)
+            phrases.put((started, label, stt.normalize(samples) if gain else samples))
+
+        seg = stt.Segmenter(on_phrase, typing=mine and "typing" in mic_flags, gain=gain)
+        try:
+            for frame in audio.frames(device, stop, raw=mine and "raw" in mic_flags):
+                seg.push(frame)
+            seg.flush()
+        finally:
+            if volume:
+                volume.close()
 
     sources = [(them, audio.loopback(speaker)), (me, audio.microphone(mic))]
     stt.stop_on_term()

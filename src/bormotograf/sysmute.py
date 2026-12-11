@@ -1,11 +1,13 @@
-"""Выключение микрофона через API системы: Windows (WASAPI) и macOS (CoreAudio).
+"""Выключение микрофона и его громкость через API системы: Windows (WASAPI) и macOS (CoreAudio).
 
 В Linux микрофон выключает `pactl` (см. mute.py), здесь - то же для систем без
 него. Микрофон задаётся id устройства, как у soundcard: в Windows - строка
 id конечной точки, в macOS - число AudioObjectID.
 
 Команда, которая вернёт микрофон после сбоя: `python -m bormotograf.sysmute
-unmute ID` (её запускает сторож или следующий запуск фонового процесса).
+unmute ID` (её запускает сторож или следующий запуск фонового процесса), прежнюю
+громкость входа (`--mic-gain system`) - `python -m bormotograf.sysmute volume ID 0.4`.
+Громкость - доля от 0 до 1, как в настройках системы.
 Только ctypes, без новых зависимостей.
 """
 
@@ -29,6 +31,18 @@ def unmute_command(device_id):
     return [sys.executable, "-m", "bormotograf.sysmute", "unmute", str(device_id)]
 
 
+def get_volume(device_id):
+    return _backend().get_volume(device_id)
+
+
+def set_volume(device_id, value):
+    _backend().set_volume(device_id, min(max(float(value), 0.0), 1.0))
+
+
+def volume_command(device_id, value):
+    return [sys.executable, "-m", "bormotograf.sysmute", "volume", str(device_id), f"{value:.4f}"]
+
+
 def _backend():
     if sys.platform == "win32":
         return _Windows
@@ -38,7 +52,7 @@ def _backend():
 
 
 class _Windows:
-    """IAudioEndpointVolume конечной точки: GetMute и SetMute."""
+    """IAudioEndpointVolume конечной точки: GetMute и SetMute, громкость - Get/SetMasterVolumeLevelScalar."""
 
     CLSID_ENUMERATOR = "{BCDE0395-E52F-467C-8E3D-C4579291692E}"
     IID_ENUMERATOR = "{A95664D2-9614-4F35-A746-DE8DB63617E6}"
@@ -46,8 +60,10 @@ class _Windows:
     CLSCTX_ALL = 23
     # номера методов в таблице: 2 - Release (IUnknown),
     # IMMDeviceEnumerator.GetDevice - 5, IMMDevice.Activate - 3,
-    # IAudioEndpointVolume.SetMute - 14, GetMute - 15
+    # IAudioEndpointVolume.SetMute - 14, GetMute - 15,
+    # SetMasterVolumeLevelScalar - 7, GetMasterVolumeLevelScalar - 9
     RELEASE, GET_DEVICE, ACTIVATE, SET_MUTE, GET_MUTE = 2, 5, 3, 14, 15
+    SET_VOLUME, GET_VOLUME = 7, 9
 
     @classmethod
     def get(cls, device_id):
@@ -60,6 +76,18 @@ class _Windows:
     def set(cls, device_id, muted):
         cls._with_volume(device_id, lambda vol: cls._method(vol, cls.SET_MUTE, ctypes.c_int, ctypes.c_void_p)(
             vol, int(muted), None))
+
+    @classmethod
+    def get_volume(cls, device_id):
+        level = ctypes.c_float()
+        cls._with_volume(device_id, lambda vol: cls._method(vol, cls.GET_VOLUME, ctypes.POINTER(ctypes.c_float))(
+            vol, ctypes.byref(level)))
+        return float(level.value)
+
+    @classmethod
+    def set_volume(cls, device_id, value):
+        cls._with_volume(device_id, lambda vol: cls._method(vol, cls.SET_VOLUME, ctypes.c_float, ctypes.c_void_p)(
+            vol, value, None))
 
     @staticmethod
     def _guid(text):
@@ -103,12 +131,13 @@ class _Windows:
 
 
 class _Mac:
-    """Свойство kAudioDevicePropertyMute входа устройства CoreAudio."""
+    """Свойства входа устройства CoreAudio: kAudioDevicePropertyMute и kAudioDevicePropertyVolumeScalar."""
 
     class Address(ctypes.Structure):
         _fields_ = [("selector", ctypes.c_uint32), ("scope", ctypes.c_uint32), ("element", ctypes.c_uint32)]
 
     MUTE = int.from_bytes(b"mute", "big")
+    VOLUME = int.from_bytes(b"volm", "big")
     SCOPE_INPUT = int.from_bytes(b"inpt", "big")
     ELEMENT_MAIN = 0
     _lib = None
@@ -150,6 +179,39 @@ class _Mac:
         cls._check(cls._coreaudio().AudioObjectSetPropertyData(
             int(device_id), ctypes.byref(address), 0, None, 4, ctypes.byref(value)))
 
+    @classmethod
+    def _volume_elements(cls, device_id):
+        """Где у входа громкость: общий регулятор (элемент 0) или по каналам (USB-гарнитуры)."""
+        lib = cls._coreaudio()
+
+        def has(element):
+            return lib.AudioObjectHasProperty(int(device_id), ctypes.byref(
+                cls.Address(cls.VOLUME, cls.SCOPE_INPUT, element)))
+
+        if has(cls.ELEMENT_MAIN):
+            return [cls.ELEMENT_MAIN]
+        channels = [element for element in (1, 2) if has(element)]
+        if not channels:
+            raise OSError(f"у микрофона {device_id} в macOS нет регулятора громкости")
+        return channels
+
+    @classmethod
+    def get_volume(cls, device_id):
+        element = cls._volume_elements(device_id)[0]
+        address = cls.Address(cls.VOLUME, cls.SCOPE_INPUT, element)
+        value, size = ctypes.c_float(), ctypes.c_uint32(4)
+        cls._check(cls._coreaudio().AudioObjectGetPropertyData(
+            int(device_id), ctypes.byref(address), 0, None, ctypes.byref(size), ctypes.byref(value)))
+        return float(value.value)
+
+    @classmethod
+    def set_volume(cls, device_id, value):
+        for element in cls._volume_elements(device_id):
+            address = cls.Address(cls.VOLUME, cls.SCOPE_INPUT, element)
+            level = ctypes.c_float(value)
+            cls._check(cls._coreaudio().AudioObjectSetPropertyData(
+                int(device_id), ctypes.byref(address), 0, None, 4, ctypes.byref(level)))
+
     @staticmethod
     def _check(status):
         if status:
@@ -157,8 +219,13 @@ class _Mac:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["volume"] and len(sys.argv) in (3, 4):
+        if len(sys.argv) == 4:
+            set_volume(sys.argv[2], float(sys.argv[3]))
+        print(f"{get_volume(sys.argv[2]):.2f}")
+        raise SystemExit(0)
     if len(sys.argv) != 3 or sys.argv[1] not in ("mute", "unmute", "state"):
-        raise SystemExit("python -m bormotograf.sysmute mute|unmute|state ID")
+        raise SystemExit("python -m bormotograf.sysmute mute|unmute|state ID | volume ID [0..1]")
     command, device = sys.argv[1:]
     if command == "state":
         print("выключен" if is_muted(device) else "включён")

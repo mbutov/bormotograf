@@ -325,7 +325,8 @@ def main():
     from . import models, mute
 
     if mute.restore_all():  # прошлый запуск упал целиком, не вернув микрофон
-        print("# сторож: включила микрофон, оставшийся выключенным после сбоя", file=sys.stderr, flush=True)
+        print("# сторож: вернула микрофон (включила или прежнюю громкость), оставшийся после сбоя",
+              file=sys.stderr, flush=True)
     stale = [path for path in models.journals().iterdir() if not journal_alive(path)]
     for path in stale:
         models.remove_tree(path, wait_s=1)

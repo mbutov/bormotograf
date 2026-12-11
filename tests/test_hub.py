@@ -515,6 +515,35 @@ class HubTest(unittest.TestCase):
                 if heard:
                     self.assertAlmostEqual(levels[0], stt.GAIN_TARGET_DB, delta=3)
 
+    def test_system_volume_follows_phrases(self):
+        """--mic-gain system: регулятор громкости входа получает уровень каждой фразы и возвращает
+        громкость, когда микрофон перестают слушать (#99)."""
+        from bormotograf import micvolume
+
+        made = []
+
+        class FakeVolume:
+            def __init__(self, mic=None, host=None, note=None):
+                self.levels, self.closed = [], False
+                made.append(self)
+
+            def observe(self, level, peak):
+                self.levels.append((level, peak))
+
+            def close(self):
+                self.closed = True
+
+        FakeCapture.signals = {"mic": (bursts([1.5], 4.0, level=0.0025, seed=1) * 0.5).astype(np.float32)}
+        with mock.patch.object(micvolume, "SystemVolume", FakeVolume):
+            self.hub.subscribe([("mic", None, None)], self.send, mic_flags=("sysgain",))
+            self.assertEqual(len(self.wait_events()), 1)
+            self.hub.close()
+        volume, = made
+        level, peak = volume.levels[0]
+        self.assertLess(level, -45)  # уровень сырой речи, а не поднятой
+        self.assertGreater(peak, 0)
+        self.assertTrue(volume.closed)
+
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])

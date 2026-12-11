@@ -91,10 +91,10 @@ class CommandsTest(unittest.TestCase):
                          ("гарнитура", None, None, ["typing"], True, None, True))
 
     def test_mic_gain(self):
-        """Усиление тихого микрофона по умолчанию, off - флаг микрофона nogain (#99)."""
+        """Усиление тихого микрофона по умолчанию; off и system - флаги микрофона (#99)."""
         for args, env, flags in ((("chat",), {}, []),
                                  (("chat", "--mic-gain", "off"), {}, ["nogain"]),
-                                 (("chat",), {"BORMO_MIC_GAIN": "off"}, ["nogain"]),
+                                 (("chat",), {"BORMO_MIC_GAIN": "system"}, ["sysgain"]),
                                  (("chat", "--mic-gain", "auto"), {"BORMO_MIC_GAIN": "off"}, [])):
             with mock.patch("bormotograf.talk.chat") as chat:
                 run(*args, env=env)

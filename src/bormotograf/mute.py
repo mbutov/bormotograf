@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 from . import models, sysmute
 
@@ -29,6 +30,7 @@ UNMUTE_TRIES, UNMUTE_PAUSE_S = 3, 0.5  # включить микрофон по�
 PACTL = "LC_ALL=C XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
 
 
+STATE_LOCK = threading.Lock()  # muted.json пишут и say --mute-mic, и --mic-gain system
 NATIVE = None  # prefix: микрофон этой машины через API системы (Windows, macOS), а не pactl
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
@@ -94,40 +96,45 @@ def _state():
     return models.home() / "muted.json"
 
 
-def remember(key, command):
-    path = _state()
+def _load():
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_state().read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        data = {}
-    data[key] = command
-    models.write_json(path, data)
+        return {}
+
+
+def remember(key, command):
+    """Команда, которая вернёт микрофон: выключенный (say --mute-mic) или его громкость
+    (--mic-gain system, ключ "volume:...")."""
+    with STATE_LOCK:
+        data = _load()
+        data[key] = command
+        models.write_json(_state(), data)
 
 
 def forget(key):
-    path = _state()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    data.pop(key, None)
-    if data:
-        models.write_json(path, data)
-    else:
-        path.unlink(missing_ok=True)
+    with STATE_LOCK:
+        data = _load()
+        if key not in data:
+            return
+        data.pop(key)
+        if data:
+            models.write_json(_state(), data)
+        else:
+            _state().unlink(missing_ok=True)
 
 
 def active():
     """Микрофон сейчас выключен нами (say --mute-mic) или не возвращён после сбоя."""
-    return _state().exists()
+    return any(not key.startswith("volume:") for key in _load())
 
 
 def restore_all():
-    """Вернуть все микрофоны, выключенные нами и не возвращённые (после сбоя)."""
+    """Вернуть все микрофоны, выключенные нами, и их громкость (--mic-gain system) после сбоя."""
     path = _state()
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    with STATE_LOCK:
+        data = _load()
+    if not data:
         return 0
     for command in data.values():
         try:

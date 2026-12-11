@@ -171,7 +171,8 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     не дожидаясь загрузки модели.
 
     mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук
-    клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона); interrupt - пользователь
+    клавиш не продлевает фразу), "nogain" (без усиления тихого микрофона),
+    "sysgain" (и подстраивать громкость входа в системе); interrupt - пользователь
     заговорил, пока звучит ответ `say`, - ответ обрывается; voice - печатать только фразы
     голосом этого человека из справочника голосов; speech - печатать в stderr
     начало и конец речи (SPEECH_MARKS), чтобы ждущий фразу не принял паузу за конец реплики.
@@ -214,8 +215,12 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     stop = threading.Event()
 
     gain = "nogain" not in mic_flags
+    from . import micvolume
+
+    level = {"seg": None, "volume": None}  # нарезчик и регулятор громкости входа (--mic-gain system)
 
     def on_phrase(started, samples):
+        micvolume.follow(level["volume"], level["seg"], samples)
         phrases.append((started, stt.normalize(samples) if gain else samples))
         ready.set()
 
@@ -226,12 +231,16 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
             if speech:
                 print(SPEECH_MARKS[active], file=sys.stderr, flush=True)
 
-        seg = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech, gain=gain)
+        seg = level["seg"] = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech, gain=gain)
+        if "sysgain" in mic_flags:
+            level["volume"] = micvolume.SystemVolume(mic, host)
         try:
             for frame in source:
                 seg.push(frame)
             seg.flush()
         finally:  # и при ошибке устройства: иначе chat молча ждал бы фраз, которых не будет
+            if level["volume"]:
+                level["volume"].close()
             stop.set()
             ready.set()
 
