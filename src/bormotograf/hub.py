@@ -111,6 +111,10 @@ class EchoCanceller:
 BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
 BARGE_SPEECH = 0.7  # из них речь - не меньше такой доли кадров
 BARGE_GRACE_S = 1.0  # первую секунду ответа подавитель ещё не сошёлся: эхо проходит почти целиком
+ECHO_WINDOW = 5  # образец голоса агента к кадру микрофона - за столько кадров: эхо приходит позже и с отзвуком
+ECHO_FIT = 300  # остаток эха (микрофон после подавителя минус образец) - медиана по стольким кадрам, 9 с ответа
+ECHO_MIN_FIT = 30  # меньше кадров - остаток эха ещё не известен
+ECHO_MARGIN_DB = 6.0  # речь пользователя поверх ответа - громче ожидаемого остатка эха на столько
 # голос из справочника: близость отпечатка фразы к человеку. На созвонах (13 записей,
 # эталон по содержанию, отпечаток человека из другой записи) фразы 1-4 с: 17% фраз
 # человека не проходят, проходят 4-9% фраз других людей
@@ -118,6 +122,8 @@ VOICE_THRESHOLD = 0.45
 SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
 SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
 REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
+SIMILAR_WORD = 0.8  # искажённое эхо: слово агента с другим окончанием (difflib, "готова" - "готово" 0.83)
+SIMILAR_MIN_LEN = 4  # короткие слова ("да", "нет", "так") - только точно
 SAID_TEXT_MARGIN_S = 1.0  # слова ответа "около фразы": темп речи по ответу неровный, с запасом
 
 
@@ -233,13 +239,28 @@ def voice_ok(voice_print, emb):
     return emb is not None and float(voice_print @ emb) >= VOICE_THRESHOLD
 
 
+def _same_word(word, known):
+    """Слово агента и в искажённом эхе: распознаватель меняет окончания ("готова" вместо "готово").
+
+    Короче SIMILAR_MIN_LEN букв - только точно; длиннее - похожесть не меньше SIMILAR_WORD
+    (не "сделай" и "сделать": пользователь отвечает словами агента)."""
+    if word in known:
+        return True
+    if len(word) < SIMILAR_MIN_LEN:
+        return False
+    from difflib import SequenceMatcher
+
+    return any(len(other) >= SIMILAR_MIN_LEN and SequenceMatcher(None, word, other).ratio() >= SIMILAR_WORD
+               for other in known)
+
+
 def repeats(phrase, said):
     """Фраза почти целиком из слов агента: его голос, прошедший мимо подавителя."""
     words = [w.replace("ё", "е") for w in re.findall(r"\w+", phrase.lower())]
     known = {w.replace("ё", "е") for w in re.findall(r"\w+", said.lower())}
     if not words or not known:
         return False
-    return sum(w in known for w in words) >= REPEAT_SHARE * len(words)
+    return sum(_same_word(w, known) for w in words) >= REPEAT_SHARE * len(words)
 
 
 def default_canceller():
@@ -256,17 +277,39 @@ class BargeIn:
 
     Голос агента подавитель срезает на 10-15 дБ от сырого микрофона, речь
     пользователя - на 1-5 дБ. Перебил - если за BARGE_FRAMES кадров речь
-    (выше порога нарезчика) занимает BARGE_SPEECH кадров, а подавитель
-    срезал меньше AEC_REMOVED_DB, и ответ звучит дольше BARGE_GRACE_S.
+    занимает BARGE_SPEECH кадров, а подавитель срезал меньше AEC_REMOVED_DB,
+    и ответ звучит дольше BARGE_GRACE_S.
+
+    Речь - кадр выше порога нарезчика и громче ожидаемого остатка эха на
+    ECHO_MARGIN_DB. Остаток эха - насколько микрофон после подавителя тише
+    образца голоса агента (медиана за ECHO_FIT кадров ответа, с первой его
+    секунды). Где подавитель не сходится (Mac mini, гарнитура на столе слышит
+    динамики громко, #92), эхо срезано на 0-5 дБ, выше порога нарезчика, и без
+    этой проверки ответ обрывался собственным голосом.
     """
 
     def __init__(self):
         self.frames = collections.deque(maxlen=BARGE_FRAMES)
+        self.refs = collections.deque(maxlen=ECHO_WINDOW)  # мощность образца последних кадров
+        self.residual = collections.deque(maxlen=ECHO_FIT)  # после подавителя минус образец, дБ
 
-    def push(self, raw, after, threshold):
-        """Кадр до и после подавителя; True - пользователь говорит."""
+    def learn(self, after, ref):
+        """Кадр после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
+        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None)."""
+        self.refs.append(np.mean(ref.astype(np.float64) ** 2))
+        ref_db = 10 * np.log10(max(self.refs) + 1e-12)
         after_db = level_db(after)
-        self.frames.append((after_db > threshold, np.mean(raw.astype(np.float64) ** 2),
+        if ref_db > QUIET_DB:  # агент звучит: в микрофоне его эхо (и, может быть, пользователь)
+            self.residual.append(after_db - ref_db)
+        if len(self.residual) < ECHO_MIN_FIT or ref_db <= QUIET_DB:
+            return after_db, None
+        return after_db, ref_db + float(np.median(self.residual))
+
+    def push(self, raw, after, threshold, ref=None):
+        """Кадр до и после подавителя (и образец голоса агента к нему); True - пользователь говорит."""
+        after_db, echo_db = self.learn(after, ref) if ref is not None else (level_db(after), None)
+        speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
+        self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
                             np.mean(after.astype(np.float64) ** 2)))
         if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
             return False
@@ -523,21 +566,26 @@ class Source:
                 self.frame_end = end_index
                 seg.push(chunk[i:i + stt.FRAME])
                 if watch:
-                    self._watch_barge_in(barge, buf[i:i + stt.FRAME], chunk[i:i + stt.FRAME], seg, end_index)
+                    self._watch_barge_in(barge, buf[i:i + stt.FRAME], chunk[i:i + stt.FRAME], seg, end_index,
+                                         ref[i:i + stt.FRAME])
             buf = buf[whole:]
             # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
             self.safe = self.reader.position - (len(buf) + len(seg.frames) * stt.FRAME) * factor
             self.save_state()
         seg.flush()
 
-    def _watch_barge_in(self, barge, raw, after, seg, index):
+    def _watch_barge_in(self, barge, raw, after, seg, index, ref):
         """Пользователь заговорил, пока звучит ответ агента: оборвать ответ."""
         t = self.reader.time_of(index)
         started = self.hub.said.playing(self.key[2], t)
-        if started is None or t - started < BARGE_GRACE_S:
+        if started is None:
             barge.reset()
             return
-        if barge.push(raw, after, seg.threshold()):
+        if t - started < BARGE_GRACE_S:  # первая секунда: перебивать нельзя, но остаток эха - запомнить
+            barge.learn(after, ref)
+            barge.reset()
+            return
+        if barge.push(raw, after, seg.threshold(), ref):
             barge.reset()
             debug(f"mic: пользователь перебил агента, t={t:.2f}")
             self.hub.interrupt(self.key[2], t)

@@ -445,6 +445,30 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.agent_echo(coupling=0.0066, interrupt=True, agent_s=4.0), [])
         self.assertEqual(stopped, [])
 
+    def weak_canceller(self):
+        """Подавитель, который почти не сходится (Mac mini, гарнитура на столе, #92): срезает 3 дБ."""
+        class Weak:
+            def process(self, mic, ref):
+                return mic * np.float32(10 ** (-3 / 20))
+
+        self.hub.echo_canceller = Weak
+
+    def test_agent_alone_with_weak_canceller_not_interrupted(self):
+        """Эхо, которое подавитель не срезал, - не перебивание: микрофон не громче ожидаемого эха (#92)."""
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.weak_canceller()
+        self.agent_echo(interrupt=True, agent_s=4.0)
+        self.assertEqual(stopped, [])
+
+    def test_interrupt_with_weak_canceller(self):
+        """Подавитель не сходится, а пользователь громче эха на 10 дБ - перебивание слышно (#92)."""
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.weak_canceller()
+        self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
+        self.assertEqual(len(stopped), 1, stopped)
+
     def test_voice_filter(self):
         """chat --voice: только фразы голосом человека из справочника."""
         me, other = np.eye(4, dtype=np.float32)[:2]
@@ -593,6 +617,12 @@ class HubTest(unittest.TestCase):
         self.assertTrue(hub.repeats("Сейчас я расскажу, как устроен", "Сейчас я расскажу, как устроен фоновый процесс."))
         self.assertFalse(hub.repeats("Плюс добавила задачку по", "Сейчас я расскажу, как устроен фоновый процесс."))
         self.assertFalse(hub.repeats("стоп", ""))
+        # искажённое эхо: распознаватель поменял окончание (#92, лаптоп по --ssh)
+        self.assertTrue(hub.repeats("Готова.", "Готово. Я прогнал все тесты."))
+        self.assertTrue(hub.repeats("Я прогнала все тест", "Готово. Я прогнал все тесты."))
+        # а ответ пользователя словами агента - не эхо
+        self.assertFalse(hub.repeats("Да, сделай отчёт", "Сделать отчёт за неделю?"))
+        self.assertFalse(hub.repeats("Нет", "Нету данных."))  # короткие слова - только точно
         said = hub.Said()
         now = time.time()
         said.add(None, now, np.zeros(stt.RATE, np.float32), "Привет.")
