@@ -1,0 +1,98 @@
+{
+  "manifest_version": "0.4",
+  "name": "bormotograf",
+  "display_name": "Бормотограф",
+  "version": "0.7.0",
+  "description": "Русская речь на своём компьютере: голосовой разговор с агентом, расшифровка звонков и записей, озвучка",
+  "long_description": "Распознавание (GigaAM v4) и синтез (Piper, Silero) русской речи локально, без облака и GPU. Модели скачиваются при первом вызове, около 320 МБ. Документация: https://mbutov.github.io/bormotograf/",
+  "author": {
+    "name": "Maxim Butov",
+    "url": "https://github.com/mbutov"
+  },
+  "homepage": "https://mbutov.github.io/bormotograf/",
+  "documentation": "https://mbutov.github.io/bormotograf/#agents-mcp",
+  "support": "https://github.com/mbutov/bormotograf/issues",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mbutov/bormotograf"
+  },
+  "icon": "icon.png",
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "server.py"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "say",
+      "description": "Сказать текст вслух голосом агента"
+    },
+    {
+      "name": "listen",
+      "description": "Дождаться фразы пользователя с микрофона"
+    },
+    {
+      "name": "stop_listening",
+      "description": "Закрыть микрофон после разговора"
+    },
+    {
+      "name": "transcribe",
+      "description": "Расшифровать запись или видео, с разметкой по говорящим"
+    },
+    {
+      "name": "speakers",
+      "description": "Говорящие в расшифровке и их фразы"
+    },
+    {
+      "name": "name",
+      "description": "Подписать говорящих именами и запомнить голоса"
+    },
+    {
+      "name": "live_start",
+      "description": "Начать расшифровку звонка в реальном времени"
+    },
+    {
+      "name": "live_read",
+      "description": "Новые фразы идущего звонка"
+    },
+    {
+      "name": "live_stop",
+      "description": "Остановить расшифровку звонка"
+    },
+    {
+      "name": "devices",
+      "description": "Микрофоны и выходы звука"
+    },
+    {
+      "name": "voices",
+      "description": "Голоса из справочника"
+    }
+  ],
+  "keywords": [
+    "speech",
+    "voice",
+    "russian",
+    "stt",
+    "tts",
+    "transcription"
+  ],
+  "license": "Apache-2.0",
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "linux",
+      "win32"
+    ],
+    "runtimes": {
+      "python": ">=3.13,<3.14"
+    }
+  }
+}

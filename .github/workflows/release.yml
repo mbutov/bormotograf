@@ -1,7 +1,7 @@
 # Выпуск по метке версии X.Y.Z: пакет на PyPI (Trusted Publishing, без
 # токенов), server.json в реестре MCP (вход по токену GitHub Actions, без
-# логина владельца) и GitHub Release с пакетами и описанием версии из
-# docs/changes.md.
+# логина владельца) и GitHub Release с пакетами, расширением Claude Desktop
+# (bormotograf.mcpb, сборка из mcpb/) и описанием версии из docs/changes.md.
 # На PyPI один раз заводится доверенный издатель: проект bormotograf,
 # репозиторий mbutov/bormotograf, workflow release.yml, окружение pypi.
 
@@ -32,10 +32,14 @@ jobs:
           grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
           [ "$(grep -c "\"version\": \"$V\"" server.json)" = 2 ] || { echo "в server.json другая версия, нужна $V (version и packages[0].version)"; exit 1; }
           grep -q "bormotograf==$V\`" llms.txt || { echo "в llms.txt другая версия, нужна $V"; exit 1; }
-          for f in .claude-plugin/plugin.json gemini-extension.json; do
+          for f in .claude-plugin/plugin.json gemini-extension.json mcpb/manifest.json; do
             grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
           done
+          grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
       - run: uv build
+      # Расширение Claude Desktop: не в dist/ - оттуда всё уходит на PyPI
+      - name: Расширение Claude Desktop (.mcpb)
+        run: npx -y @anthropic-ai/mcpb@2.1.2 pack mcpb bundle/bormotograf.mcpb
       - name: Описание версии
         run: awk -v v="## $GITHUB_REF_NAME" '$0 == v {f=1; next} /^## / {f=0} f' docs/changes.md > notes.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -43,6 +47,7 @@ jobs:
           name: dist
           path: |
             dist/
+            bundle/
             notes.md
 
   pypi:
@@ -95,6 +100,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      - run: gh release create "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

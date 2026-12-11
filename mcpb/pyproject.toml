@@ -1,0 +1,8 @@
+# Расширение Claude Desktop (.mcpb, сервер типа uv): Claude Desktop ставит uv, Python и этот пакет
+# сам, по этому файлу. Версия bormotograf - та же, что у выпуска (проверка в release.yml).
+[project]
+name = "bormotograf-mcpb"
+version = "0.7.0"
+description = "Бормотограф для Claude Desktop: MCP-сервер bormo из пакета bormotograf"
+requires-python = ">=3.13,<3.14"
+dependencies = ["bormotograf==0.7.0"]

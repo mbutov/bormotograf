@@ -290,5 +290,24 @@ class McpTest(unittest.TestCase):
         self.assertFalse(self.tool("listen", timeout=0.3)[1])
 
 
+
+class BundleTest(unittest.TestCase):
+    """Расширение Claude Desktop (mcpb/): инструменты и версии те же, что у пакета (#102)."""
+
+    def test_manifest_matches_package(self):
+        import json
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parent.parent
+        manifest = json.loads((root / "mcpb" / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual([t["name"] for t in manifest["tools"]], [t["name"] for t in mcp.TOOLS])
+        version = re.search(r'^version = "(.+)"', (root / "pyproject.toml").read_text(encoding="utf-8"), re.M)[1]
+        self.assertEqual(manifest["version"], version)
+        self.assertIn(f'"bormotograf=={version}"', (root / "mcpb" / "pyproject.toml").read_text(encoding="utf-8"))
+        for name in (".claude-plugin/plugin.json", "gemini-extension.json"):
+            self.assertEqual(json.loads((root / name).read_text(encoding="utf-8"))["version"], version, name)
+
+
 if __name__ == "__main__":
     unittest.main()

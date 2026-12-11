@@ -70,6 +70,8 @@ MCP-сервер в один щелчок (ставить bormo заранее �
 [![Install in Goose](https://block.github.io/goose/img/extension-install-dark.svg)](https://block.github.io/goose/extension?cmd=uvx&arg=--python&arg=3.13&arg=bormotograf%40latest&arg=mcp&id=bormo&name=bormo&description=%D0%A0%D1%83%D1%81%D1%81%D0%BA%D0%B0%D1%8F%20%D1%80%D0%B5%D1%87%D1%8C%20%D0%BD%D0%B0%20%D1%81%D0%B2%D0%BE%D1%91%D0%BC%20%D0%BA%D0%BE%D0%BC%D0%BF%D1%8C%D1%8E%D1%82%D0%B5%D1%80%D0%B5&timeout=300)
 [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
 
+Claude Desktop - [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb): скачать, открыть двойным
+щелчком, Install.
 Или вручную - для Claude Desktop, Cursor и других агентов с MCP:
 
 ```json

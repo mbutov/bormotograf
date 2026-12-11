@@ -35,6 +35,9 @@ description: "Что нового в каждой версии Бормотог�
   командой - `/plugin install bormo --marketplace mbutov/bormotograf` и
   `gemini extensions install https://github.com/mbutov/bormotograf`.
   Утилиту ставить заранее не нужно, MCP-сервер запускается через uvx.
+* Расширение Claude Desktop: [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb)
+  в каждом выпуске - скачать, открыть двойным щелчком, Install.
+  Claude Desktop сам ставит uv, Python и bormo, сам файл - 21 КБ.
 * Вариант без установки в документации (`uvx ... bormotograf mcp`) запускал
   первую скачанную версию и не обновлялся.
   Теперь `bormotograf@latest`: uv проверяет новую версию при каждом запуске

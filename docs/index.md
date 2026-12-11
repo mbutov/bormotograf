@@ -286,7 +286,12 @@ npx skills add mbutov/bormotograf -g
 
 === "Claude Desktop"
 
-    В `claude_desktop_config.json`:
+    Скачайте [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb) и откройте его двойным щелчком
+    (или перетащите в окно Claude Desktop), затем Install.
+    Claude Desktop сам поставит uv, Python и bormo, первая установка - пара
+    минут, нужен интернет.
+
+    Вручную - в `claude_desktop_config.json`:
     macOS - `~/Library/Application Support/Claude/`,
     Windows - `%APPDATA%\Claude\`.
 
@@ -1111,7 +1116,10 @@ uv sync
   процесс захвата звука и журнал, в который он пишет.
 * [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mute.py),
   [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/sysmute.py) -
-  `say --mute-mic`: микрофон выключен на время фразы.
+  `say --mute-mic`: микрофон выключен на время фразы;
+  sysmute.py - ещё и громкость входа в Windows и macOS.
+* [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/micvolume.py) -
+  `--mic-gain system`: подстройка громкости входа в системе.
 * [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py) -
   `chat` и `say`, очередь ответов, отсев эха.
 * [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py) -
@@ -1130,6 +1138,11 @@ uv sync
   где лежат модели и откуда скачиваются.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.
+* [.claude-plugin](https://github.com/mbutov/bormotograf/tree/main/.claude-plugin),
+  [gemini-extension.json](https://github.com/mbutov/bormotograf/blob/main/gemini-extension.json) -
+  плагин Claude Code и расширение Gemini CLI: скилл и MCP-сервер.
+* [mcpb](https://github.com/mbutov/bormotograf/tree/main/mcpb) - расширение Claude Desktop (`bormotograf.mcpb` в
+  выпуске): сервер типа uv, Claude Desktop ставит bormotograf с PyPI сам.
 * [tests](https://github.com/mbutov/bormotograf/tree/main/tests) - тесты:
   `.venv/bin/python -m unittest discover -s tests`,
   линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`).
