@@ -205,5 +205,41 @@ class SshPlayTest(unittest.TestCase):
         self.assertIn("laptop", str(e.exception.code))
 
 
+
+class RuntimeDirTest(unittest.TestCase):
+    """Окружение без XDG_RUNTIME_DIR (расширение Claude Desktop, #103)."""
+
+    def test_default_runtime_dir(self):
+        import bormotograf
+
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch("sys.platform", "linux"), \
+                mock.patch("os.path.isdir", return_value=True), mock.patch("os.access", return_value=True), \
+                mock.patch("os.getuid", return_value=1234, create=True):
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+            bormotograf._runtime_dir()
+            self.assertEqual(os.environ["XDG_RUNTIME_DIR"], "/run/user/1234")
+            os.environ["XDG_RUNTIME_DIR"] = "/свой"
+            bormotograf._runtime_dir()
+            self.assertEqual(os.environ["XDG_RUNTIME_DIR"], "/свой")  # заданную не трогаем
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch("sys.platform", "darwin"):
+            os.environ.pop("XDG_RUNTIME_DIR", None)
+            bormotograf._runtime_dir()
+            self.assertNotIn("XDG_RUNTIME_DIR", os.environ)  # не Linux - не нужна
+
+    def test_sound_server_unreachable_explained(self):
+        import builtins
+
+        real_import = builtins.__import__
+
+        def failing(name, *args, **kwargs):
+            if name == "soundcard":
+                raise AssertionError
+            return real_import(name, *args, **kwargs)
+
+        with mock.patch.object(builtins, "__import__", failing), self.assertRaises(SystemExit) as caught:
+            audio._sc()
+        self.assertIn("нет связи со звуковым сервером", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

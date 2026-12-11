@@ -38,6 +38,11 @@ description: "Что нового в каждой версии Бормотог�
 * Расширение Claude Desktop: [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb)
   в каждом выпуске - скачать, открыть двойным щелчком, Install.
   Claude Desktop сам ставит uv, Python и bormo, сам файл - 21 КБ.
+* Linux: в окружении без `XDG_RUNTIME_DIR` звук был недоступен - любой
+  инструмент со звуком падал с `AssertionError`.
+  Так запускает расширения Claude Desktop: только с `HOME`, `USER`, `PATH`.
+  Теперь bormo берёт стандартный `/run/user/<uid>`, а если звуковой сервер
+  всё же не найден, пишет об этом понятно.
 * Вариант без установки в документации (`uvx ... bormotograf mcp`) запускал
   первую скачанную версию и не обновлялся.
   Теперь `bormotograf@latest`: uv проверяет новую версию при каждом запуске

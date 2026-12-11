@@ -6,3 +6,24 @@ try:  # версия - одна, из pyproject.toml через метаданн
     __version__ = version("bormotograf")
 except PackageNotFoundError:  # исходники без установки
     __version__ = "неизвестна"
+
+
+def _runtime_dir():
+    """Linux: без XDG_RUNTIME_DIR - стандартный /run/user/<uid>, если он есть.
+
+    Приложение с урезанным окружением не передаёт эту переменную: Claude Desktop
+    запускает расширения (.mcpb) только с HOME, USER, PATH. Без неё libpulse не
+    находит сокет PulseAudio и PipeWire - звук недоступен (soundcard падает), а
+    журналы захвата уходят из памяти в /tmp. Здесь, при импорте пакета: до звука,
+    в каждом процессе bormo (команды, MCP-сервер, сторож, захват)."""
+    import os
+    import sys
+
+    if not sys.platform.startswith("linux") or os.environ.get("XDG_RUNTIME_DIR"):
+        return
+    path = f"/run/user/{os.getuid()}"
+    if os.path.isdir(path) and os.access(path, os.W_OK | os.X_OK):
+        os.environ["XDG_RUNTIME_DIR"] = path
+
+
+_runtime_dir()

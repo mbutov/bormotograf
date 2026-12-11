@@ -24,7 +24,11 @@ from .stt import FRAME, RATE
 def _sc():
     import warnings
 
-    import soundcard
+    try:
+        import soundcard
+    except AssertionError as e:  # PulseAudio: контекст не подключился - сервера нет или его сокет не найден
+        raise SystemExit("нет связи со звуковым сервером (PulseAudio или PipeWire): он не запущен "
+                         "или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER)") from e
 
     # macOS: soundcard предупреждает при каждом include_loopback - звук выхода там с BlackHole
     warnings.filterwarnings("ignore", message="macOS does not support loopback")
