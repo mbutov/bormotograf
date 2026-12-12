@@ -1,14 +1,17 @@
 """Помощник bormo-native (пакет bormotograf-native, Rust, каталог native/): то, что требует API системы (#104).
 
 Ставится с bormotograf в любой системе, лежит в каталоге скриптов окружения.
-Каждая возможность - своя команда помощника. Сейчас она одна: звук выхода в macOS 14.2+ без BlackHole (Core Audio process
-tap). Помощник пишет в stdout float32 моно с запрошенной частотой, непрерывно:
-в тишине - нули. Работает, пока открыт его stdin.
+Каждая возможность - своя команда помощника, работает он, пока открыт его stdin:
+
+* `tap` - звук выхода в macOS 14.2+ без BlackHole (Core Audio process tap): в
+  stdout float32 моно с запрошенной частотой, непрерывно, в тишине - нули;
+* `screen` - экран в macOS 12.3+ (ScreenCaptureKit): кадры NV12 с отметкой
+  времени, их кодирует и пишет в файл bormo record (avrecord.py, #113).
 
 Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
 приложение Бормотограф.app (#110): bormo собирает его из помощника в
 ~/Library/Application Support/bormotograf и запускает через него фоновый
-процесс и ffmpeg записи экрана (`bormo-native host`). Подпись приложения -
+процесс и запись экрана (`bormo-native host`). Подпись приложения -
 ad-hoc, своя у каждой сборки помощника: после его обновления macOS спросит
 заново. У помощника своя версия (#112), и выходит он, только когда менялся.
 Пока пользователь не ответил на запрос, звука нет.
@@ -52,16 +55,31 @@ def path():
 
 
 @functools.cache
-def tap_supported():
-    """Есть помощник, и он умеет звук выхода в этой системе (macOS 14.2+)."""
+def supports(feature):
+    """Есть помощник, и он умеет feature в этой системе (`bormo-native supports FEATURE`)."""
     helper = path()
     if helper is None:
         return False
     try:
-        return subprocess.run([str(helper), "supports", "tap"], capture_output=True, timeout=10,
+        return subprocess.run([str(helper), "supports", feature], capture_output=True, timeout=10,
                               check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def tap_supported():
+    """Звук выхода помощником (macOS 14.2+)."""
+    return supports("tap")
+
+
+def screen_supported():
+    """Экран помощником (macOS 12.3+, ScreenCaptureKit)."""
+    return sys.platform == "darwin" and supports("screen")
+
+
+def screen_command(display, fps):
+    """Команда помощника: кадры экрана display (номер, как в bormo record) в stdout, от имени приложения."""
+    return hosted([str(path()), "screen", "--display", str(display), "--fps", str(fps)])
 
 
 def app_root():

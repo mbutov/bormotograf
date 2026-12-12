@@ -2,7 +2,7 @@
 //! пишет через soundcard (monitor-источник PulseAudio, WASAPI loopback). В Windows
 //! у exe есть иконка и сведения о версии (build.rs).
 
-use crate::TapOptions;
+use crate::{ScreenOptions, TapOptions};
 
 /// Разрешения "ответственному" приложению выдаёт только macOS: здесь `host` не нужен.
 pub fn host(_command: &[String]) -> Result<i32, String> {
@@ -18,4 +18,12 @@ pub fn tap(_options: &TapOptions) -> Result<(), String> {
         "захват звука выхода помощником есть только в macOS 14.2+, здесь его пишет bormo сам"
             .into(),
     )
+}
+
+pub fn screen_supported() -> bool {
+    false
+}
+
+pub fn screen(_options: &ScreenOptions) -> Result<(), String> {
+    Err("запись экрана помощником есть только в macOS 12.3+, здесь экран пишет ffmpeg".into())
 }

@@ -8,9 +8,13 @@
 //! Команды:
 //!
 //! * `bormo-native --version`
-//! * `bormo-native supports tap` - код 0, если в этой системе есть захват звука выхода
+//! * `bormo-native supports tap|screen` - код 0, если в этой системе есть
+//!   захват звука выхода или экрана
 //! * `bormo-native tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
+//! * `bormo-native screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
+//!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
+//!   macos/screen.rs)
 //! * `bormo-native host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
@@ -38,7 +42,44 @@ pub struct TapOptions {
     pub exclude: Vec<i32>,
 }
 
-const USAGE: &str = "использование: bormo-native --version | supports tap | tap [--rate N] [--exclude-pid PID]... | host -- КОМАНДА...";
+/// Параметры записи экрана.
+pub struct ScreenOptions {
+    /// Номер экрана в списке активных (0 - основной).
+    pub display: usize,
+    /// Не больше стольких кадров в секунду.
+    pub fps: u32,
+    pub cursor: bool,
+}
+
+const USAGE: &str = "использование: bormo-native --version | supports tap|screen | tap [--rate N] [--exclude-pid PID]... | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+
+fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
+    let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
+    value
+        .parse()
+        .map_err(|_| format!("{name}: не число {value:?}"))
+}
+
+fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
+    let mut options = ScreenOptions {
+        display: 0,
+        fps: 15,
+        cursor: true,
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--display" => options.display = number("--display", rest.next())?,
+            "--fps" => options.fps = number("--fps", rest.next())?,
+            "--no-cursor" => options.cursor = false,
+            other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
+        }
+    }
+    if !(1..=120).contains(&options.fps) {
+        return Err("--fps: нужно от 1 до 120".into());
+    }
+    Ok(options)
+}
 
 fn parse_tap(args: &[String]) -> Result<TapOptions, String> {
     let mut options = TapOptions {
@@ -80,10 +121,12 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("supports") => match args.get(1).map(String::as_str) {
             Some("tap") if system::tap_supported() => Ok(()),
-            Some("tap") => Err(String::new()),
+            Some("screen") if system::screen_supported() => Ok(()),
+            Some("tap" | "screen") => Err(String::new()),
             _ => Err(USAGE.into()),
         },
         Some("tap") => system::tap(&parse_tap(&args[1..])?),
+        Some("screen") => system::screen(&parse_screen(&args[1..])?),
         _ => Err(USAGE.into()),
     }
 }
@@ -142,6 +185,24 @@ mod tests {
         assert!(parse_tap(&args(&["--rate"])).is_err());
         assert!(parse_tap(&args(&["--rate", "0"])).is_err());
         assert!(parse_tap(&args(&["--loud"])).is_err());
+    }
+
+    #[test]
+    fn screen_options() {
+        let options =
+            parse_screen(&args(&["--display", "1", "--fps", "30", "--no-cursor"])).unwrap();
+        assert_eq!(
+            (options.display, options.fps, options.cursor),
+            (1, 30, false)
+        );
+        let options = parse_screen(&args(&[])).unwrap();
+        assert_eq!(
+            (options.display, options.fps, options.cursor),
+            (0, 15, true)
+        );
+        assert!(parse_screen(&args(&["--fps", "0"])).is_err());
+        assert!(parse_screen(&args(&["--display"])).is_err());
+        assert!(parse_screen(&args(&["--display", "x"])).is_err());
     }
 
     #[test]

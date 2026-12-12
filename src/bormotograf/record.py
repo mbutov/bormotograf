@@ -4,15 +4,18 @@
 ~/.config/bormotograf/record.json: дальше запись начинается без вопросов.
 `--setup` - спросить заново.
 
-Пишет системный ffmpeg в один файл Matroska, каждое устройство отдельной
-дорожкой: микрофон, звук выхода (собеседники), по желанию их смесь, видео
-всего рабочего стола или каждого экрана отдельно. Экран пишется в его
-настоящем разрешении: уменьшенный не читается.
+Один файл Matroska, каждое устройство отдельной дорожкой: микрофон, звук
+выхода (собеседники), по желанию их смесь, видео всего рабочего стола или
+каждого экрана отдельно. Экран пишется в его настоящем разрешении:
+уменьшенный не читается.
 
-Экран пишет ffmpeg: в Linux - x11grab, в Windows - gdigrab, в macOS -
-avfoundation (каждый экран отдельно: склеить рабочий стол из нескольких
-экранов он не умеет). Звук ffmpeg получает от bormo сырым потоком по
-локальному TCP:
+Пишет системный ffmpeg: экран в Linux - x11grab, в Windows - gdigrab. В
+macOS 12.3+ ffmpeg не нужен (#113): экран пишет нативный помощник
+(ScreenCaptureKit), файл - сам bormo через PyAV (avrecord.py); в более старой
+macOS - ffmpeg с avfoundation. Экраны в macOS пишутся по одному: склеить
+рабочий стол из нескольких экранов ни тот, ни другой не умеет. Звук ffmpeg
+получает от bormo сырым потоком по локальному TCP (в macOS без ffmpeg -
+напрямую):
 
 * обычно - из журналов фонового процесса (hub.py): тот же захват, что у
   `bormo live`, одни часы для микрофона и собеседника; захват переживает
@@ -366,7 +369,7 @@ def input_queue():
 
 
 class Feeder:
-    """Windows: звук устройства из soundcard в ffmpeg по локальному TCP.
+    """Windows и macOS: звук устройства из soundcard в ffmpeg по локальному TCP (или в sink - avrecord).
 
     ffmpeg подключается к порту как к входу f32le. Отсчёт звука в ffmpeg
     начинается с первого байта, а устройство открывается позже начала видео,
@@ -378,10 +381,10 @@ class Feeder:
     started = None  # время первого подключения ffmpeg - около начала видео
     lock = threading.Lock()
 
-    def __init__(self, device):
-        self.device = device
-        self.server = socket.create_server(("127.0.0.1", 0))
-        self.port = self.server.getsockname()[1]
+    def __init__(self, device, sink=None):
+        self.device, self.sink = device, sink
+        self.server = None if sink else socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1] if self.server else None
         self.stop = threading.Event()
         self.error = None
         self.thread = threading.Thread(target=self.run, daemon=True)
@@ -395,18 +398,23 @@ class Feeder:
 
         warnings.filterwarnings("ignore", message="data discontinuity")
         try:
-            conn, _ = self.server.accept()
+            conn = self.sink or self.server.accept()[0]
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
             with conn, self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
-                lag = time.monotonic() - Feeder.started
-                conn.sendall(bytes(4 * int(lag * RATE)))
+                # задержка - по первому куску, а не по открытию: процесс захвата от имени приложения (macOS)
+                # начинает писать через полсекунды после запуска, и звук ушёл бы на столько раньше видео
+                first = rec.record(numframes=RATE // 10)[:, 0]
+                lag = time.monotonic() - Feeder.started - len(first) / RATE
+                conn.sendall(bytes(4 * max(int(lag * RATE), 0)))
+                conn.sendall(first.astype("<f4").tobytes())
                 while not self.stop.is_set():
                     conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
         except OSError as e:  # ffmpeg закрыл вход
             self.error = e
         finally:
-            self.server.close()
+            if self.server:
+                self.server.close()
 
     def close(self):
         self.stop.set()
@@ -422,10 +430,10 @@ class JournalFeeder:
     заполняет тишиной, чтобы звук не отстал от видео.
     """
 
-    def __init__(self, path, device):
-        self.path, self.device = path, device
-        self.server = socket.create_server(("127.0.0.1", 0))
-        self.port = self.server.getsockname()[1]
+    def __init__(self, path, device, sink=None):
+        self.path, self.device, self.sink = path, device, sink
+        self.server = None if sink else socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1] if self.server else None
         self.stop = threading.Event()
         self.error = None
         self.switched = False
@@ -439,7 +447,7 @@ class JournalFeeder:
         from . import journal
 
         try:
-            conn, _ = self.server.accept()
+            conn = self.sink or self.server.accept()[0]
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
                 JournalFeeder.wall = getattr(JournalFeeder, "wall", None) or time.time()
@@ -472,7 +480,8 @@ class JournalFeeder:
         except OSError as e:  # ffmpeg закрыл вход
             self.error = e
         finally:
-            self.server.close()
+            if self.server:
+                self.server.close()
 
     def _fallback(self, conn, t0, sent):
         """Журнала больше нет: своё устройство, разрыв - тишиной."""
@@ -482,9 +491,11 @@ class JournalFeeder:
         self.switched = True
         print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
         with self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
-            gap = int((time.time() - t0) * RATE) - sent
+            first = rec.record(numframes=RATE // 10)[:, 0]  # разрыв - по первому куску, как у Feeder
+            gap = int((time.time() - t0) * RATE) - len(first) - sent
             if gap > 0:
                 conn.sendall(bytes(4 * gap))
+            conn.sendall(first.astype("<f4").tobytes())
             while not self.stop.is_set():
                 conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
 
@@ -612,6 +623,14 @@ def key_pressed():
     return False
 
 
+def stop_asked():
+    """Пришла просьба bormo record --stop (и снята)."""
+    if stop_path().exists():
+        stop_path().unlink(missing_ok=True)
+        return True
+    return False
+
+
 def wait(proc, feeders):
     """Ждать конца записи; q, Ctrl+C, TERM и --stop закрывают файл правильно."""
     asked = threading.Event()
@@ -625,8 +644,7 @@ def wait(proc, feeders):
                 return proc.wait(timeout=0.3)
             except subprocess.TimeoutExpired:
                 pass
-            if stop_path().exists():
-                stop_path().unlink(missing_ok=True)
+            if stop_asked():
                 asked.set()
             if WINDOWS and sys.stdin.isatty() and key_pressed():
                 asked.set()
@@ -657,15 +675,42 @@ def wait(proc, feeders):
                 proc.send_signal(signal.SIGINT)  # ffmpeg дописывает и закрывает файл
 
 
+def need_ffmpeg():
+    if shutil.which("ffmpeg"):
+        return
+    if WINDOWS:
+        raise SystemExit("нет ffmpeg: winget install Gyan.FFmpeg, затем новое окно терминала")
+    if MACOS:
+        raise SystemExit("нет ffmpeg: brew install ffmpeg (или macOS 12.3+ - там он не нужен)")
+    raise SystemExit("нет ffmpeg: поставьте пакет ffmpeg (pacman, apt, dnf)")
+
+
+def without_ffmpeg(settings):
+    """macOS: писать без ffmpeg (#113) - экран помощником (12.3+) или только звук."""
+    return MACOS and (settings["video"] == "none" or native.screen_supported())
+
+
+def record_av(writer, videos, feeders, settings):
+    """macOS без ffmpeg: экраны помощником, звук - feeders прямо в writer; остановка - по порядку."""
+    from . import avrecord
+
+    screens = []
+    try:
+        screens = [avrecord.Screen(writer, i, name, settings["fps"]) for i, (name, *_) in enumerate(videos)]
+        return avrecord.wait(screens, stop_asked)
+    finally:
+        for screen in screens:
+            screen.stop()
+        for feeder in feeders:  # звук - до конца, потом файл закрывается
+            feeder.close()
+        writer.close()
+
+
 def record(reconfigure=False, out=None):
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
-    if not shutil.which("ffmpeg"):
-        if WINDOWS:
-            raise SystemExit("нет ffmpeg: winget install Gyan.FFmpeg, затем новое окно терминала")
-        if MACOS:
-            raise SystemExit("нет ffmpeg: brew install ffmpeg")
-        raise SystemExit("нет ffmpeg: поставьте пакет ffmpeg (pacman, apt, dnf)")
+    if not MACOS:
+        need_ffmpeg()
     path = config_path()
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
     if reconfigure or saved is None:
@@ -674,6 +719,9 @@ def record(reconfigure=False, out=None):
         settings = setup({**DEFAULTS, **(saved or {})})
     else:
         settings = {**DEFAULTS, **saved}
+    use_av = without_ffmpeg(settings)
+    if not use_av:
+        need_ffmpeg()
 
     if out:
         target = Path(out)
@@ -686,9 +734,22 @@ def record(reconfigure=False, out=None):
         raise SystemExit(f"файл {target} уже есть: укажите другой в -o")
     held = hold_sources(settings)
     keeper = threading.Event()
+    sounds = audio_inputs(settings)
+    writer = None
+    if use_av:  # файл пишет сам bormo: звук - сразу в него, время дорожек - от начала записи
+        from . import avrecord
+
+        videos = video_inputs(settings)
+        writer = avrecord.Writer(target, videos, sounds, settings, RATE)
+        Feeder.started = writer.start()
+        JournalFeeder.wall = time.time()
+        sinks = [writer.sink(i) for i in range(len(sounds))]
+    else:
+        sinks = [None] * len(sounds)
     if held:  # звук из журналов фонового процесса: тот же захват, что у live
         hold_conn, journals = held
-        feeders = [JournalFeeder(journals[label], device) for label, device, _ in audio_inputs(settings)]
+        feeders = [JournalFeeder(journals[label], device, sink)
+                   for (label, device, _), sink in zip(sounds, sinks)]
 
         def keep():
             """Рабочий процесс перезапустился - снова взять источники: сторож отдаст те же журналы."""
@@ -716,8 +777,9 @@ def record(reconfigure=False, out=None):
     else:
         hold_conn = None
         # Windows и macOS: ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
-        feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS or MACOS else []
-    cmd, videos, sounds = command(settings, target, feeders)
+        feeders = [Feeder(device, sink) for (_, device, _), sink in zip(sounds, sinks)] if WINDOWS or MACOS else []
+    if not use_av:
+        cmd, videos, sounds = command(settings, target, feeders)
 
     print(f"\nЗапись в {target}", file=sys.stderr)
     for label, w, h, *_ in videos:
@@ -731,7 +793,9 @@ def record(reconfigure=False, out=None):
     stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
     write_pid(target)
     try:
-        if WINDOWS:
+        if use_av:
+            code = record_av(writer, videos, feeders, settings)
+        elif WINDOWS:
             # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
@@ -746,7 +810,8 @@ def record(reconfigure=False, out=None):
                 os.close(fd)
         else:
             proc = subprocess.Popen(cmd)
-        code = wait(proc, feeders)
+        if not use_av:
+            code = wait(proc, feeders)
     finally:
         clear_pid()
     for feeder in feeders:
@@ -756,6 +821,8 @@ def record(reconfigure=False, out=None):
         hold_conn.close()  # источники больше не нужны записи
     if MACOS and target.exists() and not target.stat().st_size:  # ffmpeg не начал писать: файл открывали мы
         target.unlink()
+    if use_av and code and videos and not writer.frames_written():  # экран не дал ни кадра (нет разрешения?)
+        target.unlink(missing_ok=True)
     if not target.exists():
         return code or 1
     print(

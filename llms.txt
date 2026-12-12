@@ -83,8 +83,8 @@ sherpa-onnx.
 - `bormo live -o файл` - расшифровка звонка: `[ЧЧ:ММ:СС я|собеседник] текст`.
 - `bormo record` - запись звонка в файл
   (Linux - нужны ffmpeg и xrandr, Windows - ffmpeg,
-  `winget install Gyan.FFmpeg`, macOS - `brew install ffmpeg` и разрешение
-  на запись экрана для приложения "Бормотограф"):
+  `winget install Gyan.FFmpeg`, macOS 12.3+ - ffmpeg не нужен, нужно
+  разрешение на запись экрана для приложения "Бормотограф"):
   дорожки "микрофон", "собеседники", по желанию "вместе".
   Видео на выбор: нет (только звук), весь рабочий стол,
   каждый экран отдельной дорожкой или один экран, всегда в настоящем разрешении.
@@ -259,7 +259,9 @@ sherpa-onnx.
 - [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py):
   расшифровка звонка.
 - [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py):
-  запись звонка через ffmpeg, вопросы и настройки.
+  запись звонка через ffmpeg, вопросы и настройки;
+  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/avrecord.py) -
+  в macOS без ffmpeg.
 - [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py):
   распознавание файлов.
 - [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py):

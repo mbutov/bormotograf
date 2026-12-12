@@ -117,7 +117,7 @@ def main():
     p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
     mic_options(p)
 
-    p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows)")
+    p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows, macOS)")
     p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
     p.add_argument("--stop", action="store_true", help="остановить идущую запись (файл закроется правильно)")
     p.add_argument("-o", "--out", help="файл записи (по умолчанию call-<дата>.mkv в каталоге из настроек)")

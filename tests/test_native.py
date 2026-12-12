@@ -54,8 +54,8 @@ class HelperTest(unittest.TestCase):
                         mock.patch.object(native, "app", return_value=None)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        native.tap_supported.cache_clear()
-        self.addCleanup(native.tap_supported.cache_clear)
+        native.supports.cache_clear()
+        self.addCleanup(native.supports.cache_clear)
         return path
 
     def test_stream_read_and_helper_stopped(self):
@@ -92,10 +92,10 @@ class HelperTest(unittest.TestCase):
 
     def test_off_and_missing(self):
         with mock.patch.dict(os.environ, {"BORMO_NATIVE": "off"}):
-            native.tap_supported.cache_clear()
+            native.supports.cache_clear()
             self.assertIsNone(native.path())
             self.assertFalse(native.tap_supported())
-        native.tap_supported.cache_clear()
+        native.supports.cache_clear()
 
 
 class LoopbackTest(unittest.TestCase):

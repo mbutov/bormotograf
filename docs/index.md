@@ -500,7 +500,7 @@ bormo serve --stop       # остановить
 приложение "Бормотограф", а не терминал и не агент.
 bormo собирает его сам из помощника `bormo-native`
 (`~/Library/Application Support/bormotograf/Бормотограф.app`)
-и запускает через него фоновый процесс и ffmpeg записи экрана.
+и запускает через него фоновый процесс и запись экрана.
 
 * Окна запросов - от "Бормотографа", macOS показывает их при первом обращении
   к микрофону, звуку или экрану.
@@ -579,8 +579,8 @@ bormo record --stop     # остановить идущую запись из д
 * Плеер показывает первую видеодорожку.
   Переключить: в mpv - клавиша `_`, в VLC - меню "Видео - Видеодорожка".
 
-Экран пишет ffmpeg, а звук ему отдаёт bormo: из того же захвата,
-что у `bormo live` ([Фоновый процесс](#say-server)).
+Экран пишет ffmpeg (в macOS - помощник bormo), а звук отдаёт bormo:
+из того же захвата, что у `bormo live` ([Фоновый процесс](#say-server)).
 Поэтому запись и расшифровка звонка слышат одно и то же, по одним часам.
 Если рабочий фоновый процесс упадёт, захват продолжится и запись не прервётся,
 а если пропадёт и захват,
@@ -620,28 +620,24 @@ winget install Gyan.FFmpeg
 
 ### macOS
 
-Нужен ffmpeg:
+ffmpeg в macOS 12.3 и новее не нужен.
+Экран пишет помощник `bormo-native` через ScreenCaptureKit,
+а видео и звук в файл кодирует сам bormo (PyAV, H.264 и Opus).
+В более старой macOS нужен ffmpeg (`brew install ffmpeg`),
+экран тогда пишет он, через AVFoundation.
 
-```bash
-brew install ffmpeg
-```
-
-* Экран пишет ffmpeg (AVFoundation), звук - bormo, как в Windows.
-  Звук собеседников в macOS 14.2 и новее bormo берёт сам,
+* Звук собеседников в macOS 14.2 и новее bormo берёт сам,
   в более старой - через BlackHole
   ([Расшифровка звонка в macOS](#live-macos)).
-* Каждый экран пишется отдельно: в один кадр AVFoundation экраны не склеивает.
+* Каждый экран пишется отдельно.
   Поэтому вариант "весь рабочий стол" есть только при одном экране,
   а при нескольких он пишет основной экран.
+* Кадр пишется, только когда экран изменился:
+  неподвижный экран почти не занимает места и не грузит процессор.
 * Нужно разрешение на запись экрана для приложения "Бормотограф"
   ([Разрешения macOS](#macos-permissions)).
   Выдать его macOS даёт только в настройках, с паролем администратора.
-  Запись, начатая до этого, остаётся без картинки: её надо остановить
-  и начать заново.
-* Пока запрос разрешения висит на экране, ffmpeg ждёт и не отвечает на `q`
-  и Ctrl+C.
-  Через 20 секунд после просьбы остановиться bormo снимает его сам
-  и подсказывает про разрешение.
+  Без разрешения запись не начинается, bormo подсказывает про него.
 * macOS 15 раз в месяц переспрашивает
   ("is requesting to bypass the system private window picker").
   Запись при этом идёт, но окно запроса попадает на видео.
@@ -649,8 +645,11 @@ brew install ffmpeg
   но ответ относится к приложению "Бормотограф".
 * Если дисплей спит, macOS не отдаёт ни одного экрана,
   и bormo предлагает записать только звук.
+  Если дисплей уснул посреди записи, звук пишется дальше,
+  а видео продолжится, когда экран вернётся.
 * Проверено в macOS 15 на Mac mini (Apple Silicon): один экран,
-  остановка `q`, Ctrl+C, TERM и `--stop`, с фоновым процессом и без него.
+  остановка `q`, Ctrl+C, TERM и `--stop`, с фоновым процессом и без него,
+  уснувший посреди записи дисплей.
 
 <a id="record-transcribe"></a>
 
@@ -1116,7 +1115,9 @@ uv sync
 * [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py) -
   распознавание файлов, запись по дорожкам, отсев эха.
 * [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py) -
-  запись звонка через ffmpeg.
+  запись звонка через ffmpeg,
+  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/avrecord.py) -
+  в macOS без него.
 * [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py) -
   разметка по говорящим, справочник голосов.
 * [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
@@ -1128,7 +1129,8 @@ uv sync
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormo-native` на Rust (пакет `bormotograf-native`): то, что требует API
-  системы, сейчас - звук выхода в macOS 14.2+.
+  системы: звук выхода в macOS 14.2+, экран в macOS 12.3+,
+  запуск от имени приложения "Бормотограф".
   Тесты - `cargo test` в `native/`.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.
