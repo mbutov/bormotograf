@@ -147,3 +147,63 @@ class StuckFfmpegTest(unittest.TestCase):
             record.wait(proc, [])
         self.assertLess(time.time() - started, 5)
         self.assertIsNotNone(proc.poll())
+
+
+class RecordDirTest(unittest.TestCase):
+    """Каталог для записей (#108): в macOS ~/Movies, при настройке введённый каталог должен быть."""
+
+    def setUp(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.home)
+        patcher = mock.patch.object(record.Path, "home", return_value=self.home)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def answer(self, *answers, current=None, macos=False):
+        from unittest import mock
+
+        printed = []
+        with mock.patch.object(record, "MACOS", macos), \
+                mock.patch("builtins.input", side_effect=answers), \
+                mock.patch("builtins.print", side_effect=lambda *a, **k: printed.append(" ".join(map(str, a)))):
+            return record.ask_dir(current), printed
+
+    def test_macos_movies(self):
+        from unittest import mock
+
+        with mock.patch.object(record, "MACOS", True):
+            self.assertEqual(record.videos_dir(), self.home / "Movies")
+
+    def test_enter_takes_default_even_if_missing(self):
+        folder, printed = self.answer("", macos=True)
+        self.assertEqual(folder, str(self.home / "Movies"))
+        self.assertEqual(printed, [])
+
+    def test_missing_other_dir_asked_again(self):
+        other = self.home / "calls"
+        folder, printed = self.answer(str(self.home / "nope"), str(other), "", macos=True)
+        self.assertEqual(folder, str(self.home / "Movies"))
+        self.assertTrue(any("nope" in line for line in printed))
+        other.mkdir()
+        folder, _ = self.answer(str(other))
+        self.assertEqual(folder, str(other))
+
+    def test_saved_missing_dir_falls_back_to_default(self):
+        folder, printed = self.answer("", "", current=str(self.home / "gone"), macos=True)
+        self.assertEqual(folder, str(self.home / "Movies"))
+        self.assertEqual(len(printed), 1)
+
+    def test_relative_saved_absolute(self):
+        import os
+
+        (self.home / "rec").mkdir()
+        cwd = os.getcwd()
+        os.chdir(self.home)
+        self.addCleanup(os.chdir, cwd)
+        folder, _ = self.answer("rec")
+        self.assertTrue(record.Path(folder).is_absolute())
+        self.assertEqual(record.Path(folder).resolve(), (self.home / "rec").resolve())  # macOS: /var - ссылка

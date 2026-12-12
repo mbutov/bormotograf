@@ -83,7 +83,9 @@ def running():
 
 
 def videos_dir():
-    """Каталог видео пользователя (XDG), иначе ~/Videos."""
+    """Каталог видео пользователя: в macOS ~/Movies, в Linux - из XDG, иначе ~/Videos."""
+    if MACOS:
+        return Path.home() / "Movies"
     dirs = Path.home() / ".config" / "user-dirs.dirs"
     if dirs.exists():
         m = re.search(r'^XDG_VIDEOS_DIR="(.+)"', dirs.read_text(encoding="utf-8"), re.M)
@@ -224,6 +226,17 @@ def choose(title, options, current=None):
         print(f"  нужно число от 1 до {len(options)}")
 
 
+def ask_dir(current):
+    """Каталог для записей: Enter - сохранённый или по умолчанию; другой должен уже быть."""
+    default = videos_dir()
+    while True:
+        folder = Path(ask("\nКаталог для записей", current or default)).expanduser().absolute()
+        if folder == default or folder.is_dir():  # каталог по умолчанию bormo создаст сам
+            return str(folder)
+        print(f"  нет каталога {folder}: создайте его или введите другой")
+        current = None
+
+
 YES = {"y", "yes", "д", "да"}
 NO = {"n", "no", "т", "нет"}  # т - n в русской раскладке
 
@@ -295,7 +308,7 @@ def setup(previous):
                     break
                 print("  нужно число от 1 до 120")
 
-    settings["dir"] = os.path.expanduser(ask("\nКаталог для записей", settings.get("dir") or videos_dir()))
+    settings["dir"] = ask_dir(settings.get("dir"))
     if not (settings["mic"] or settings["speaker"] or settings["video"] != "none"):
         raise SystemExit("нечего записывать: не выбраны ни звук, ни экран")
     if yes("\nСохранить настройки, чтобы дальше писать без вопросов?", True):
