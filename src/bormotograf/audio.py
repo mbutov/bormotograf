@@ -297,11 +297,34 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
     step = int(PLAY_CHUNK_S * rate)
     # macOS: не больше 512 кадров, иначе say с chat --interrupt падал сразу (#90)
     with speaker(spec).player(samplerate=rate, blocksize=device_block(int(PLAY_BUFFER_S * rate))) as player:
+        if sys.platform == "darwin":
+            return _play_paced(player, audio, rate, stop)
         for i in range(0, len(audio), step):
             if stop.is_set():
                 return True
             player.play(audio[i:i + step])
     return False
+
+
+def _play_paced(player, audio, rate, stop):
+    """macOS: прерываемое воспроизведение без пауз между кусками (#92).
+
+    play() soundcard в macOS ждёт, пока кусок прозвучит целиком, и следующий
+    попадает в очередь, когда устройство уже играет тишину: ответ 12 с звучал
+    13 с, эхо к концу отставало от образца на 0.7 с, и подавитель срезал 2 дБ
+    вместо 22. Куски - в очередь без ожидания (wait=False), запас вперёд по
+    часам - не больше PLAY_BUFFER_S, как по ssh. Перебили - выход из with
+    закрывает устройство, и очередь смолкает сразу.
+    """
+    step = int(PLAY_CHUNK_S * rate)
+    started = time.monotonic()
+    for i in range(0, len(audio), step):
+        ahead = i / rate - (time.monotonic() - started)  # в очереди вперёд, с
+        if stop.wait(max(ahead - PLAY_BUFFER_S, 0)):
+            return True
+        player.play(audio[i:i + step], wait=False)
+    # доигрывает очередь: перебить можно и сейчас
+    return stop.wait(max(len(audio) / rate - (time.monotonic() - started), 0))
 
 
 def list_devices():

@@ -7,10 +7,13 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+import numpy as np
 
 from bormotograf import audio, mute, native
 
@@ -104,7 +107,7 @@ class InterruptiblePlayTest(unittest.TestCase):
             def __exit__(self, *exc):
                 return False
 
-            def play(self, chunk):
+            def play(self, chunk, wait=True):
                 pass
 
         spk = SimpleNamespace(name="Mac mini Speakers", player=Player)
@@ -114,6 +117,47 @@ class InterruptiblePlayTest(unittest.TestCase):
                     mock.patch.object(audio.sys, "platform", platform):
                 self.assertFalse(audio.play([0.0] * 22050, 22050, stop=threading.Event()))
             self.assertEqual(opened, [limit or int(audio.PLAY_BUFFER_S * 22050)])
+
+    def test_mac_queue_fed_ahead_without_gaps(self):
+        """macOS: куски - в очередь без ожидания, с запасом вперёд по часам (#92); перебили - сразу."""
+        calls = []
+
+        class Player:
+            def __init__(self, samplerate, blocksize):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                calls.append("closed")
+                return False
+
+            def play(self, chunk, wait=True):
+                calls.append((len(chunk), wait, time.monotonic()))
+
+        spk = SimpleNamespace(name="Mac mini Speakers", player=Player)
+        rate = 8000
+        with mock.patch.object(audio, "speaker", return_value=spk), mock.patch.object(audio.sys, "platform", "darwin"):
+            t0 = time.monotonic()
+            self.assertFalse(audio.play(np.zeros(rate, np.float32), rate, stop=threading.Event()))
+            took = time.monotonic() - t0
+        plays = [c for c in calls if c != "closed"]
+        self.assertEqual(sum(n for n, _, _ in plays), rate)
+        self.assertTrue(all(w is False for _, w, _ in plays))  # play() не ждёт, пока кусок прозвучит
+        # первые куски - сразу (запас PLAY_BUFFER_S), остальные - в темпе звука
+        self.assertLess(plays[2][2] - t0, 0.05)
+        self.assertGreater(plays[-1][2] - t0, 1.0 - audio.PLAY_CHUNK_S - audio.PLAY_BUFFER_S - 0.05)
+        self.assertGreater(took, 0.95)  # вернулся, когда очередь доиграла
+        self.assertEqual(calls[-1], "closed")
+
+        calls.clear()
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        with mock.patch.object(audio, "speaker", return_value=spk), mock.patch.object(audio.sys, "platform", "darwin"):
+            t0 = time.monotonic()
+            self.assertTrue(audio.play(np.zeros(rate * 5, np.float32), rate, stop=stop))
+            self.assertLess(time.monotonic() - t0, 0.5)  # перебили - не доигрывает очередь
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
