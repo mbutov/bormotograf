@@ -63,7 +63,7 @@ npx skills add mbutov/bormotograf -g
 Или одной фразой агенту, он подключит bormo сам:
 
 ```text
-Подключи Бормотограф по https://mbutov.github.io/bormotograf/llms.txt
+Подключи Бормотограф как скилл по https://mbutov.github.io/bormotograf/llms.txt
 ```
 
 ### MCP
@@ -71,6 +71,14 @@ npx skills add mbutov/bormotograf -g
 MCP-сервер даёт агенту инструменты `say`, `listen`, `transcribe` и другие.
 Утилиту ставить не нужно, хватит [uv](https://docs.astral.sh/uv/):
 сервер запускается через `uvx` и скачивает bormo сам.
+
+Агенту, который сам запускает команды, - одной фразой:
+
+```text
+Подключи Бормотограф как MCP-сервер по https://mbutov.github.io/bormotograf/llms.txt
+```
+
+Или готовым способом для своего агента:
 
 * Claude Desktop: скачать
   [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb),
