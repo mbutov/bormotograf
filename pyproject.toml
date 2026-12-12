@@ -37,6 +37,8 @@ dependencies = [
     # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)
     "truststore>=0.10",
     "livekit>=1.0",
+    # нативный помощник на Rust (native/): звук выхода в macOS без BlackHole и другое; версия - та же (#104)
+    "bormotograf-native==0.8.0",
 ]
 
 [project.urls]
@@ -73,3 +75,11 @@ ignore = [
 ]
 # в тестах подмена (mock.patch) и проверяемый блок - отдельные with
 per-file-ignores = {"tests/*" = ["SIM117"]}
+
+# Помощник bormo-native (native/) - участник рабочей области uv: uv sync собирает
+# его из исходников (нужен Rust).
+[tool.uv.workspace]
+members = ["native"]
+
+[tool.uv.sources]
+bormotograf-native = { workspace = true }

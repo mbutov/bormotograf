@@ -476,15 +476,26 @@ bormo serve --stop       # остановить
 
 ### macOS
 
-macOS не умеет записывать звук выхода без виртуального устройства.
+В macOS 14.2 и новее звук звонка bormo берёт сам, без виртуального устройства:
+весь звук, который играет на выходе.
+Его пишет помощник `bormo-native`
+(Core Audio process tap), он ставится вместе с bormo.
+При первом запуске macOS спросит разрешение на запись системного звука
+("Record Your System Audio")
+для программы, из которой запущен bormo, - Terminal, iTerm, приложения агента,
+как и разрешение на микрофон.
+
+В более старой macOS нужно виртуальное устройство:
 
 * Поставить [BlackHole](https://github.com/ExistentialAudio/BlackHole).
 * В "Audio MIDI Setup" создать устройство с несколькими выходами:
   наушники и BlackHole.
 * Вывести на него звук звонка и запускать `bormo live --speaker BlackHole`.
-* Дать терминалу разрешение на микрофон: при первом запуске macOS спросит сама,
-  потом - "Системные настройки" > "Конфиденциальность и безопасность" >
-  "Микрофон".
+  Так можно и в новой macOS.
+
+Микрофону нужно разрешение: при первом запуске macOS спросит сама,
+потом - "Системные настройки" > "Конфиденциальность и безопасность" >
+"Микрофон".
 
 Разрешение получает программа, из которой запущен bormo, - Terminal, iTerm,
 приложение агента.
@@ -989,6 +1000,8 @@ bormo say --voice xenia "текст"
 * 3D-Speaker CAM++ - Apache 2.0.
 * soundcard, PyAV - BSD.
 * livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
+* Помощник `bormo-native`: objc2 и его привязки к Core Audio и Foundation, rtrb,
+  libc - MIT или Apache 2.0.
 * num2words - LGPL 2.1.
 * espeak-ng (словарь произношения для голосов Piper) - GPL 3.0.
 * Голоса Piper и Silero TTS - см.
@@ -1006,6 +1019,9 @@ bormo say --voice xenia "текст"
 uv sync
 .venv/bin/bormo transcribe <файл>
 ```
+
+`uv sync` собирает и нативного помощника (`native/`),
+нужен [Rust](https://rustup.rs/).
 
 * [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
   команды и параметры.
@@ -1048,6 +1064,11 @@ uv sync
   проверка новой версии и `bormo update`.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py) -
   где лежат модели и откуда скачиваются.
+* [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
+  [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
+  `bormo-native` на Rust (пакет `bormotograf-native`): то, что требует API
+  системы, сейчас - звук выхода в macOS 14.2+.
+  Тесты - `cargo test` в `native/`.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.
 * [.claude-plugin](https://github.com/mbutov/bormotograf/tree/main/.claude-plugin),

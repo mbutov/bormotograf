@@ -224,7 +224,7 @@ sherpa-onnx.
 ## Документация
 
 - [Документация](https://mbutov.github.io/bormotograf/): установка, команды,
-  устройства по ОС (macOS - BlackHole для записи звонка), модели,
+  устройства по ОС (macOS до 14.2 - BlackHole для записи звонка), модели,
   лицензии голосов.
 - [Журнал изменений](https://mbutov.github.io/bormotograf/changes/):
   что нового в каждой версии, установленная - `bormo --version`.

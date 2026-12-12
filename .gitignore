@@ -7,3 +7,7 @@ transcript*.txt
 .idea/
 local/
 .cache/
+.rumdl_cache/
+
+# сборка помощника на Rust
+native/target/

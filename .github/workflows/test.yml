@@ -24,7 +24,16 @@ jobs:
         run: uvx ruff@0.17.6 check .
       # Python - как у установщиков: для самого нового у sherpa-onnx может не быть готового пакета,
       # и тесты шли бы на самосборной библиотеке (в macOS - Python 3.15 из Homebrew)
+      # помощник на Rust (native/, #104): формат, предупреждения, тесты - во всех системах
+      - run: cargo fmt --check
+        working-directory: native
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: native
+      - run: cargo test
+        working-directory: native
+      # uv sync собирает и нативного помощника (участник рабочей области uv)
       - run: uv sync --quiet --python 3.13
+      - run: uv run --no-sync bormo-native --version
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests

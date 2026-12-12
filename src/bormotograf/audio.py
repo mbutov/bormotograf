@@ -2,8 +2,9 @@
 
 Работает через soundcard: PulseAudio/PipeWire на Linux, WASAPI на Windows,
 CoreAudio на macOS. Звук звонка (то, что слышно в наушниках) пишется с
-loopback-устройства выхода; на macOS его нет - нужен BlackHole (см. документацию,
-раздел "Расшифровка звонка" - macOS).
+loopback-устройства выхода; на macOS его нет - там звук выхода пишет помощник
+bormo-native (native.py, macOS 14.2+), а в более старой системе нужен BlackHole
+(см. документацию, раздел "Расшифровка звонка" - macOS).
 
 Устройства задаются частью имени или id: --mic/BORMO_MIC, --speaker/BORMO_SPEAKER.
 На Linux по умолчанию берётся вход, парный выходу по умолчанию (гарнитура),
@@ -80,16 +81,20 @@ def loopback(spec=None):
     sc = _sc()
     out = speaker(spec)
     if sys.platform == "darwin":
-        # macOS не пишет звук выхода; у виртуального устройства (BlackHole) вход - то же устройство
+        # у виртуального устройства (BlackHole) вход - то же устройство: если звук выведен на него - с него
         for mic in sc.all_microphones():
             if _id(mic) == _id(out):
                 return mic
+        from . import native
+
+        if native.tap_supported():  # macOS 14.2+: весь звук выхода, без BlackHole
+            return native.TapDevice()
     for mic in sc.all_microphones(include_loopback=True):
         # Linux: <выход>.monitor; Windows: тот же id, что у выхода
         if mic.isloopback and _id(mic) in (_id(out), _id(out) + ".monitor"):
             return mic
     raise SystemExit(
-        f"у выхода '{out.name}' нет loopback-записи; на macOS поставьте BlackHole "
+        f"у выхода '{out.name}' нет loopback-записи; на macOS старше 14.2 поставьте BlackHole "
         f"и выведите звук звонка через него: {MACOS_DOC}"
     )
 
@@ -312,4 +317,9 @@ def list_devices():
         print("  нет")
     print(f"По умолчанию: выход '{speaker().name}', вход " + (f"'{microphone().name}'" if mics else "- нет"))
     if sys.platform == "darwin":
-        print(f"macOS: для расшифровки звонка нужен BlackHole: {MACOS_DOC}")
+        from . import native
+
+        if native.tap_supported():
+            print("macOS: звук звонка - весь звук выхода, без BlackHole (bormo-native, process tap)")
+        else:
+            print(f"macOS: для расшифровки звонка нужен BlackHole: {MACOS_DOC}")

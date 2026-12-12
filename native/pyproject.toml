@@ -1,0 +1,32 @@
+# Пакет помощника bormo-native под платформу (.whl для Linux, macOS и Windows):
+# исполняемый файл в каталоге скриптов окружения, bormotograf находит его там.
+# Версия - та же, что у bormotograf: протокол между ними всегда совпадает.
+
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "bormotograf-native"
+version = "0.8.0"
+description = "Нативный помощник bormotograf: то, что требует API операционной системы (звук выхода в macOS без BlackHole и другое)"
+readme = "README.md"
+license = "Apache-2.0"
+authors = [{name = "Maxim Butov"}]
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Rust",
+    "Topic :: Multimedia :: Sound/Audio :: Capture/Recording",
+]
+
+[project.urls]
+Homepage = "https://mbutov.github.io/bormotograf/"
+Source = "https://github.com/mbutov/bormotograf/tree/main/native"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "bormo-native/Cargo.toml"

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bormotograf import audio, mute
+from bormotograf import audio, mute, native
 
 
 def device(id, name, loopback=False):
@@ -46,6 +46,8 @@ class DeviceTest(unittest.TestCase):
         stack = contextlib.ExitStack()
         stack.enter_context(mock.patch.object(audio, "_sc", return_value=fake))
         stack.enter_context(mock.patch.object(audio.sys, "platform", platform))
+        # macOS без помощника bormo-native (старше 14.2): звук выхода - только BlackHole; с ним - test_native
+        stack.enter_context(mock.patch.object(native, "tap_supported", return_value=False))
         stack.enter_context(mock.patch.dict(audio.os.environ, {}, clear=False))
         audio.os.environ.pop("BORMO_MIC", None)
         audio.os.environ.pop("BORMO_SPEAKER", None)
