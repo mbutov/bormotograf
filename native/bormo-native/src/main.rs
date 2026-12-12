@@ -11,6 +11,9 @@
 //! * `bormo-native supports tap` - код 0, если в этой системе есть захват звука выхода
 //! * `bormo-native tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
+//! * `bormo-native host -- КОМАНДА...` - macOS: запустить команду от имени
+//!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
+//!   код выхода - команды
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // захват в stdout пока есть только в macOS
 mod stream;
@@ -35,8 +38,7 @@ pub struct TapOptions {
     pub exclude: Vec<i32>,
 }
 
-const USAGE: &str =
-    "использование: bormo-native --version | supports tap | tap [--rate N] [--exclude-pid PID]...";
+const USAGE: &str = "использование: bormo-native --version | supports tap | tap [--rate N] [--exclude-pid PID]... | host -- КОМАНДА...";
 
 fn parse_tap(args: &[String]) -> Result<TapOptions, String> {
     let mut options = TapOptions {
@@ -86,8 +88,25 @@ fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Команда после `host --`.
+fn host_command(args: &[String]) -> Result<&[String], String> {
+    match args.first().map(String::as_str) {
+        Some("--") => Ok(&args[1..]),
+        _ => Err(format!("host: нужно -- перед командой\n{USAGE}")),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("host") {
+        return match host_command(&args[1..]).and_then(system::host) {
+            Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+            Err(message) => {
+                eprintln!("bormo-native: {message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
@@ -123,5 +142,15 @@ mod tests {
         assert!(parse_tap(&args(&["--rate"])).is_err());
         assert!(parse_tap(&args(&["--rate", "0"])).is_err());
         assert!(parse_tap(&args(&["--loud"])).is_err());
+    }
+
+    #[test]
+    fn host_needs_separator() {
+        assert_eq!(
+            host_command(&args(&["--", "ffmpeg", "-i", "x"])).unwrap(),
+            &args(&["ffmpeg", "-i", "x"])[..]
+        );
+        assert!(host_command(&args(&["ffmpeg"])).is_err());
+        assert!(host_command(&args(&[])).is_err());
     }
 }

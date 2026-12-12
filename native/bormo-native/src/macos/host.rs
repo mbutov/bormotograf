@@ -1,0 +1,147 @@
+//! `host` - запустить команду от имени приложения Бормотограф.app (#110).
+//!
+//! Разрешения (микрофон, системный звук, запись экрана) macOS выдаёт
+//! "ответственному" процессу: обычно это программа, из которой запущена команда
+//! (Terminal, приложение агента). Помощник внутри Бормотограф.app перезапускает
+//! себя с отказом от ответственности родителя (`responsibility_spawnattrs_setdisclaim`,
+//! так делают Terminal, VS Code, Chromium) и сам становится ответственным,
+//! а с ним и все его потомки. Затем запускает команду и ждёт её, передавая ей
+//! сигналы. Код выхода - её, после сигнала - 128 + номер.
+
+use std::ffi::{CStr, CString, OsStr, OsString, c_int};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ptr;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+/// Метка перезапущенного помощника: второй раз не перезапускаться, даже если
+/// macOS не сделала его ответственным.
+const GUARD: &str = "BORMO_NATIVE_HOSTED";
+const FORWARDED: [c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+type GetResponsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
+type SetDisclaim = unsafe extern "C" fn(*mut libc::posix_spawnattr_t, c_int) -> c_int;
+
+static CHILD: AtomicI32 = AtomicI32::new(0);
+
+/// Функция libSystem по имени: обе - не из публичных заголовков, в старых macOS их может не быть.
+fn symbol(name: &CStr) -> Option<*mut libc::c_void> {
+    let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    (!found.is_null()).then_some(found)
+}
+
+/// Отвечает ли этот процесс сам за себя (None - macOS не говорит).
+fn own_responsible() -> Option<bool> {
+    let get = symbol(c"responsibility_get_pid_responsible_for_pid")?;
+    let get: GetResponsible = unsafe { std::mem::transmute(get) };
+    let me = unsafe { libc::getpid() };
+    Some(unsafe { get(me) } == me)
+}
+
+pub fn run(command: &[String]) -> Result<i32, String> {
+    if command.is_empty() {
+        return Err("host: нужна команда, bormo-native host -- КОМАНДА...".into());
+    }
+    let hosted = std::env::var_os(GUARD).is_some();
+    if own_responsible() == Some(false) && !hosted {
+        if let Some(disclaim) = symbol(c"responsibility_spawnattrs_setdisclaim") {
+            let disclaim: SetDisclaim = unsafe { std::mem::transmute(disclaim) };
+            let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
+            let mut args = vec![me.into_os_string(), "host".into(), "--".into()];
+            args.extend(command.iter().map(OsString::from));
+            return spawn_wait(&args, &environment(true), Some(disclaim));
+        }
+    }
+    if own_responsible() == Some(false) {
+        eprintln!(
+            "# bormo-native host: macOS не сделала приложение ответственным, разрешения спросят у запустившей программы"
+        );
+    }
+    let args: Vec<OsString> = command.iter().map(OsString::from).collect();
+    spawn_wait(&args, &environment(false), None)
+}
+
+/// Окружение для потомка: с меткой перезапуска или без неё.
+fn environment(hosted: bool) -> Vec<CString> {
+    let mut env: Vec<CString> = std::env::vars_os()
+        .filter(|(name, _)| name != GUARD)
+        .filter_map(|(name, value)| {
+            let mut pair = name.into_vec();
+            pair.push(b'=');
+            pair.extend(value.into_vec());
+            CString::new(pair).ok()
+        })
+        .collect();
+    if hosted {
+        env.push(CString::new(format!("{GUARD}=1")).expect("без нулей"));
+    }
+    env
+}
+
+extern "C" fn forward(signal: c_int) {
+    let child = CHILD.load(Ordering::SeqCst);
+    if child > 0 {
+        unsafe { libc::kill(child, signal) };
+    }
+}
+
+/// Запустить (с отказом от ответственности родителя - disclaim), передавать сигналы, дождаться.
+fn spawn_wait(
+    args: &[OsString],
+    env: &[CString],
+    disclaim: Option<SetDisclaim>,
+) -> Result<i32, String> {
+    let program = args[0].to_string_lossy().into_owned();
+    let cstr = |s: &OsStr| CString::new(s.as_bytes()).map_err(|_| format!("host: ноль в {s:?}"));
+    let args = args
+        .iter()
+        .map(|a| cstr(a))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut argv: Vec<*mut libc::c_char> = args.iter().map(|a| a.as_ptr().cast_mut()).collect();
+    argv.push(ptr::null_mut());
+    let mut envp: Vec<*mut libc::c_char> = env.iter().map(|e| e.as_ptr().cast_mut()).collect();
+    envp.push(ptr::null_mut());
+
+    for signal in FORWARDED {
+        unsafe { libc::signal(signal, forward as *const () as libc::sighandler_t) };
+    }
+    let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
+    let mut pid: libc::pid_t = 0;
+    let code = unsafe {
+        libc::posix_spawnattr_init(&mut attr);
+        if let Some(disclaim) = disclaim {
+            disclaim(&mut attr, 1);
+        }
+        let code = libc::posix_spawnp(
+            &mut pid,
+            args[0].as_ptr(),
+            ptr::null(),
+            &attr,
+            argv.as_ptr(),
+            envp.as_ptr(),
+        );
+        libc::posix_spawnattr_destroy(&mut attr);
+        code
+    };
+    if code != 0 {
+        return Err(format!(
+            "host: {program}: {}",
+            std::io::Error::from_raw_os_error(code)
+        ));
+    }
+    CHILD.store(pid, Ordering::SeqCst);
+    let mut status: c_int = 0;
+    loop {
+        if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EINTR) {
+            return Err(format!("host: ожидание {program}: {error}"));
+        }
+    }
+    Ok(if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        128 + libc::WTERMSIG(status)
+    })
+}

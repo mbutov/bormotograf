@@ -39,7 +39,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import audio, models
+from . import audio, models, native
 from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
 
 AUTO = "auto"
@@ -638,9 +638,9 @@ def wait(proc, feeders):
                 grace = time.monotonic() + 1
         if kill_at and time.monotonic() >= kill_at:
             # macOS: пока не дан ответ на запрос разрешения записи экрана, ffmpeg не отвечает на сигналы
-            print("# ffmpeg не остановился сам - снимаю (macOS: дано ли разрешение на запись экрана?)",
+            print("# ffmpeg не остановился сам - снимаю (macOS: дано ли приложению Бормотограф разрешение на запись экрана?)",
                   file=sys.stderr, flush=True)
-            proc.kill()
+            native.kill_hosted(proc)
             kill_at = None
         if asked.is_set() and not stopped and time.monotonic() >= grace:
             stopped = True
@@ -735,6 +735,8 @@ def record(reconfigure=False, out=None):
             # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        elif MACOS:  # запись экрана - с разрешения Бормотограф.app, а не терминала (#110)
+            proc = subprocess.Popen(native.hosted(cmd))
         else:
             proc = subprocess.Popen(cmd)
         code = wait(proc, feeders)

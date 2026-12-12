@@ -5,16 +5,22 @@
 tap). Помощник пишет в stdout float32 моно с запрошенной частотой, непрерывно:
 в тишине - нули. Работает, пока открыт его stdin.
 
-Разрешение "Запись системного звука" macOS спрашивает при первом запуске у
-программы, из которой запущен bormo (Terminal, приложение агента). Пока
-пользователь не ответил, помощник молчит.
+Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
+приложение Бормотограф.app (#110): bormo собирает его из помощника в
+~/Library/Application Support/bormotograf и запускает через него фоновый
+процесс и ffmpeg записи экрана (`bormo-native host`). Подпись приложения -
+ad-hoc, своя у каждой сборки помощника: после обновления macOS спросит заново.
+Пока пользователь не ответил на запрос, звука нет.
 
 BORMO_NATIVE - путь к помощнику (разработка), BORMO_NATIVE=off - не брать его.
 """
 
 import functools
+import hashlib
 import os
+import plistlib
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -25,6 +31,9 @@ import numpy as np
 
 NAME = "bormo-native"
 TAP_NAME = "звук выхода (process tap)"
+APP = "Бормотограф.app"
+APP_ID = "io.github.mbutov.bormotograf"
+ICON = Path(__file__).parent / "assets" / "Bormotograf.icns"
 
 
 def path():
@@ -52,6 +61,119 @@ def tap_supported():
                               check=False).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+def app_root():
+    return Path.home() / "Library" / "Application Support" / "bormotograf"
+
+
+def info_plist():
+    from . import __version__
+
+    return {
+        "CFBundleIdentifier": APP_ID,
+        "CFBundleName": "Бормотограф",
+        "CFBundleDisplayName": "Бормотограф",
+        "CFBundleExecutable": NAME,
+        "CFBundleIconFile": ICON.stem,
+        "CFBundlePackageType": "APPL",
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleShortVersionString": __version__,
+        "CFBundleVersion": __version__,
+        "LSMinimumSystemVersion": "11.0",
+        "LSUIElement": True,  # без значка в Dock: фоновый помощник
+        # тексты запросов разрешений; без описания микрофона macOS не даст его вовсе
+        "NSMicrophoneUsageDescription": "Бормотограф распознаёт вашу речь на этом компьютере, без облака.",
+        "NSAudioCaptureUsageDescription": "Бормотограф слышит собеседников в звонке, чтобы расшифровать или записать его.",
+    }
+
+
+@functools.cache
+def app():
+    """macOS: исполняемый файл Бормотограф.app или None (не macOS, нет помощника, не собралось)."""
+    if sys.platform != "darwin":
+        return None
+    helper = path()
+    if helper is None:
+        return None
+    try:
+        return _build_app(helper)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"# приложение {APP} не собралось, разрешения спросят у терминала: {e}", file=sys.stderr, flush=True)
+        return None
+
+
+def _build_app(helper):
+    """Собрать приложение из помощника, если его нет или помощник, Info.plist, иконка с тех пор сменились."""
+    import fcntl
+
+    root = app_root()
+    bundle = root / APP
+    exe = bundle / "Contents" / "MacOS" / NAME
+    plist = plistlib.dumps(info_plist())
+    digest = hashlib.sha256(helper.read_bytes() + plist + ICON.read_bytes()).hexdigest()
+    stamp = root / f"{APP}.sha256"  # не внутри приложения: лишний файл ломает подпись
+
+    def fresh():
+        return exe.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == digest
+
+    if fresh():
+        return exe
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # два процесса bormo разом собирают одно приложение по очереди
+        if fresh():
+            return exe
+        tmp = root / f".{APP}.{os.getpid()}"
+        shutil.rmtree(tmp, ignore_errors=True)
+        (tmp / "Contents" / "MacOS").mkdir(parents=True)
+        (tmp / "Contents" / "Resources").mkdir()
+        shutil.copy2(helper, tmp / "Contents" / "MacOS" / NAME)
+        (tmp / "Contents" / "Info.plist").write_bytes(plist)
+        shutil.copy2(ICON, tmp / "Contents" / "Resources" / ICON.name)
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(tmp)], check=True,
+                       capture_output=True, timeout=60)
+        old = root / f".{APP}.old.{os.getpid()}"
+        if bundle.exists():
+            bundle.rename(old)  # запущенное из старого приложения работает дальше
+        tmp.rename(bundle)
+        stamp.write_text(digest + "\n", encoding="utf-8")
+        shutil.rmtree(old, ignore_errors=True)
+    return exe
+
+
+def hosted(cmd):
+    """macOS: команда от имени Бормотограф.app - разрешения спросят у него, а не у терминала; иначе как есть."""
+    exe = app()
+    return [str(exe), "host", "--", *cmd] if exe else list(cmd)
+
+
+def kill_hosted(proc):
+    """Снять запущенное через hosted() вместе с командой: kill достаётся только посреднику host,
+    а под ним ещё host, перезапущенный от имени приложения, и сама команда."""
+    if sys.platform == "darwin":
+        for pid in descendants(proc.pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:  # уже вышел
+                pass
+    proc.kill()
+
+
+def descendants(pid):
+    """Все потомки процесса (по ps), дети раньше внуков."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid="], capture_output=True, text=True, check=False).stdout
+    children = {}
+    for line in out.splitlines():
+        child, _, parent = line.strip().partition(" ")
+        if child.isdigit() and parent.strip().isdigit():
+            children.setdefault(int(parent), []).append(int(child))
+    found, queue = [], [pid]
+    while queue:
+        for child in children.get(queue.pop(0), []):
+            found.append(child)
+            queue.append(child)
+    return found
 
 
 class TapRecorder:

@@ -135,6 +135,10 @@ def _spawn(idle_min=None):
     cmd = [sys.executable, "-m", "bormotograf.supervisor"]  # сторож запустит рабочий процесс
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
+    if sys.platform == "darwin":  # микрофон и звук выхода - с разрешения Бормотограф.app, а не терминала (#110)
+        from . import native
+
+        cmd = native.hosted(cmd)
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
     # устройства и модель распознавания каждая команда называет сама: иначе `chat --asr ru`,
     # запустивший фоновый процесс, сменил бы модель по умолчанию всем следующим клиентам

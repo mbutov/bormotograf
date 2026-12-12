@@ -1,7 +1,13 @@
 //! Linux и Windows: своих возможностей у помощника пока нет, звук выхода bormo
-//! пишет через soundcard (monitor-источник PulseAudio, WASAPI loopback).
+//! пишет через soundcard (monitor-источник PulseAudio, WASAPI loopback). В Windows
+//! у exe есть иконка и сведения о версии (build.rs).
 
 use crate::TapOptions;
+
+/// Разрешения "ответственному" приложению выдаёт только macOS: здесь `host` не нужен.
+pub fn host(_command: &[String]) -> Result<i32, String> {
+    Err("host - только в macOS".into())
+}
 
 pub fn tap_supported() -> bool {
     false

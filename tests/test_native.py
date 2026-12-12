@@ -129,3 +129,90 @@ class LoopbackTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(sys.platform == "win32", "приложение - только macOS, блокировка через fcntl")
+class AppTest(unittest.TestCase):
+    """Бормотограф.app (#110): собирается из помощника, разрешения macOS получает оно."""
+
+    def setUp(self):
+        import plistlib
+        import shutil
+
+        self.plistlib = plistlib
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.helper = self.root / "bin" / "bormo-native"
+        self.helper.parent.mkdir()
+        self.helper.write_bytes(b"helper v1")
+        self.signed = []
+        real_run = native.subprocess.run
+
+        def run(cmd, *args, **kwargs):
+            if cmd[0] == "/usr/bin/codesign":
+                self.signed.append(Path(cmd[-1]).name)
+                return None
+            return real_run(cmd, *args, **kwargs)
+
+        for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
+                        mock.patch.object(native, "path", return_value=self.helper),
+                        mock.patch.object(native, "app_root", return_value=self.root / "support"),
+                        mock.patch.object(native.subprocess, "run", side_effect=run)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        native.app.cache_clear()
+        self.addCleanup(native.app.cache_clear)
+
+    def test_bundle(self):
+        exe = native.app()
+        bundle = self.root / "support" / "Бормотограф.app"
+        self.assertEqual(exe, bundle / "Contents" / "MacOS" / "bormo-native")
+        self.assertEqual(exe.read_bytes(), b"helper v1")
+        info = self.plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleIdentifier"], "io.github.mbutov.bormotograf")
+        self.assertEqual(info["CFBundleExecutable"], "bormo-native")
+        self.assertTrue(info["LSUIElement"])
+        self.assertIn("NSMicrophoneUsageDescription", info)
+        self.assertIn("NSAudioCaptureUsageDescription", info)
+        self.assertTrue((bundle / "Contents" / "Resources" / f"{info['CFBundleIconFile']}.icns").is_file())
+        self.assertEqual(len(self.signed), 1)  # подписано до того, как встало на место
+        self.assertEqual(sorted(p.name for p in (self.root / "support").iterdir()),
+                         [".lock", "Бормотограф.app", "Бормотограф.app.sha256"])
+
+    def test_rebuilt_only_after_helper_changed(self):
+        native.app()
+        native.app.cache_clear()
+        native.app()
+        self.assertEqual(len(self.signed), 1)
+        self.helper.write_bytes(b"helper v2")  # обновление bormo
+        native.app.cache_clear()
+        exe = native.app()
+        self.assertEqual(len(self.signed), 2)
+        self.assertEqual(exe.read_bytes(), b"helper v2")
+
+    def test_hosted(self):
+        exe = native.app()
+        self.assertEqual(native.hosted(["ffmpeg", "-i", "x"]), [str(exe), "host", "--", "ffmpeg", "-i", "x"])
+
+    def test_not_macos_or_no_helper(self):
+        with mock.patch.object(native.sys, "platform", "linux"):
+            native.app.cache_clear()
+            self.assertIsNone(native.app())
+            self.assertEqual(native.hosted(["ffmpeg"]), ["ffmpeg"])
+        native.path.return_value = None
+        native.app.cache_clear()
+        self.assertIsNone(native.app())
+
+
+class KillHostedTest(unittest.TestCase):
+    """Зависший ffmpeg под host -> host: снимаются все потомки, не только дети (#110)."""
+
+    def test_whole_tree_killed(self):
+        ps = "  10     1\n  11    10\n  12    11\n  13    12\n  20     1\n  21    20\n"
+        proc = mock.Mock(pid=11)
+        with mock.patch.object(native.sys, "platform", "darwin"), \
+                mock.patch.object(native.subprocess, "run", return_value=mock.Mock(stdout=ps)), \
+                mock.patch.object(native.os, "kill") as kill:
+            native.kill_hosted(proc)
+        self.assertEqual([c.args[0] for c in kill.call_args_list], [12, 13])
+        proc.kill.assert_called_once()
