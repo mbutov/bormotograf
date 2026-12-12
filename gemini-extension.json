@@ -1,6 +1,6 @@
 {
   "name": "bormo",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Russian speech on your machine: voice chat with the agent, call and file transcription, text to speech (skill bormo and MCP server bormo)",
   "mcpServers": {
     "bormo": {

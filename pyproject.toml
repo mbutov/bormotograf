@@ -1,6 +1,6 @@
 [project]
 name = "bormotograf"
-version = "0.9.1"
+version = "0.10.0"
 description = "Распознавание и синтез русской речи на своём компьютере: голосовой разговор с агентом, расшифровка и запись звонков. Offline Russian speech recognition and TTS for AI agents"
 readme = {file = "README.md", content-type = "text/markdown"}
 license = "Apache-2.0"
@@ -38,7 +38,7 @@ dependencies = [
     "truststore>=0.10",
     "livekit>=1.0",
     # нативный помощник на Rust (native/): звук выхода в macOS без BlackHole и другое; версия - та же (#104)
-    "bormotograf-native==0.9.1",
+    "bormotograf-native==0.10.0",
 ]
 
 [project.urls]
