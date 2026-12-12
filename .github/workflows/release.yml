@@ -4,9 +4,10 @@
 # GitHub Actions, без логина владельца) и GitHub Release с теми же пакетами,
 # расширением Claude Desktop (bormotograf.mcpb, сборка из mcpb/) и описанием
 # версии из docs/changes.md.
-# На PyPI один раз заводится доверенный издатель: проекты bormotograf и
-# bormotograf-native, репозиторий mbutov/bormotograf, workflow release.yml,
-# окружение pypi.
+# На PyPI доверенные издатели: репозиторий mbutov/bormotograf, workflow
+# release.yml; у проекта bormotograf окружение pypi, у bormotograf-native -
+# pypi-native. Окружения разные нарочно: при одинаковых PyPI выдаёт токен по
+# издателю bormotograf, и пакеты помощника он не принимает (0.9.0).
 
 name: release
 
@@ -95,8 +96,24 @@ jobs:
           name: native-${{ matrix.target }}
           path: dist/
 
-  pypi:
+  # Сначала помощник: bormotograf зависит от bormotograf-native той же версии,
+  # и без него на PyPI его установка не пройдёт.
+  pypi-native:
     needs: [build, native]
+    runs-on: ubuntu-latest
+    environment: pypi-native
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: dist/
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  pypi:
+    needs: pypi-native
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -105,11 +122,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: native-*
-          path: dist/
-          merge-multiple: true
+      # только dist/: bundle/ (расширение Claude Desktop) и notes.md - не для PyPI
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   # Реестр проверяет, что пакет этой версии есть на PyPI и в его описании
