@@ -242,7 +242,7 @@ class AppDeviceTest(unittest.TestCase):
         self.assertEqual((device.name, device.id, device.isloopback), ("HECATE", 73, False))
         recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
         self.assertIsInstance(recorder, native.StreamRecorder)
-        self.assertEqual(recorder.cmd, ["/x/Бормотограф.app/Contents/MacOS/bn", "host", "--", sys.executable, "-m",
+        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", sys.executable, "-m",
                                         "bormotograf.capture", "stream", "73", "16000"])
         self.mic.recorder.assert_not_called()
 
