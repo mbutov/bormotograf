@@ -8,7 +8,7 @@ build-backend = "maturin"
 
 [project]
 name = "bormotograf-native"
-version = "0.10.0"
+version = "0.11.0"
 description = "Нативный помощник bormotograf: то, что требует API операционной системы (звук выхода в macOS без BlackHole и другое)"
 readme = "README.md"
 license = "Apache-2.0"

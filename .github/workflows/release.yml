@@ -8,6 +8,9 @@
 # release.yml; у проекта bormotograf окружение pypi, у bormotograf-native -
 # pypi-native. Окружения разные нарочно: при одинаковых PyPI выдаёт токен по
 # издателю bormotograf, и пакеты помощника он не принимает (0.9.0).
+# У помощника своя версия (#112): его собирают и публикуют, только если этой
+# версии ещё нет на PyPI. Иначе двоичный файл менялся бы с каждым выпуском, и
+# macOS заново спрашивала бы разрешения у приложения "Бормотограф".
 
 name: release
 
@@ -25,8 +28,12 @@ jobs:
   build:
     needs: test
     runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.native.outputs.new }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # история native/: изменился ли он после подъёма версии помощника
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json
         run: |
@@ -40,9 +47,24 @@ jobs:
             grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
           done
           grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
-          grep -qx "version = \"$V\"" native/pyproject.toml || { echo "в native/pyproject.toml другая версия, нужна $V"; exit 1; }
-          grep -qx "version = \"$V\"" native/bormo-native/Cargo.toml || { echo "в native/bormo-native/Cargo.toml другая версия, нужна $V"; exit 1; }
-          grep -q "\"bormotograf-native==$V\"" pyproject.toml || { echo "в pyproject.toml другая версия bormotograf-native, нужна $V"; exit 1; }
+      - name: Версия помощника - своя, поднята после изменений в native/, закреплена в pyproject.toml; новая ли
+        id: native
+        run: |
+          N=$(sed -n 's/^version = "\(.*\)"/\1/p' native/pyproject.toml)
+          grep -qx "version = \"$N\"" native/bormo-native/Cargo.toml || { echo "в native/bormo-native/Cargo.toml другая версия, нужна $N, как в native/pyproject.toml"; exit 1; }
+          grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
+          BUMP=$(git log -1 --format=%H -G '^version = ' -- native/pyproject.toml)
+          if ! git diff --quiet "$BUMP" HEAD -- native ':(exclude)native/README.md'; then
+            echo "native/ изменился после подъёма версии помощника до $N ($BUMP) - поднимите её:"
+            git diff --stat "$BUMP" HEAD -- native ':(exclude)native/README.md'
+            exit 1
+          fi
+          if curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json"; then
+            echo "bormotograf-native $N уже на PyPI - помощник не собирается"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
       - run: uv build
       # Расширение Claude Desktop: не в dist/ - оттуда всё уходит на PyPI
       - name: Расширение Claude Desktop (.mcpb)
@@ -61,7 +83,8 @@ jobs:
   # aarch64 (manylinux2014 через zig: glibc 2.17 и новее), macOS - один на arm64
   # и x86_64 (universal2), Windows - x64 и arm64.
   native:
-    needs: test
+    needs: [test, build]
+    if: needs.build.outputs.native == 'true'
     strategy:
       matrix:
         include:
@@ -96,10 +119,11 @@ jobs:
           name: native-${{ matrix.target }}
           path: dist/
 
-  # Сначала помощник: bormotograf зависит от bormotograf-native той же версии,
+  # Сначала помощник: bormotograf закрепляет его версию,
   # и без него на PyPI его установка не пройдёт.
   pypi-native:
     needs: [build, native]
+    if: needs.build.outputs.native == 'true'
     runs-on: ubuntu-latest
     environment: pypi-native
     permissions:
@@ -112,8 +136,10 @@ jobs:
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
+  # помощник без новой версии пропущен (skipped) - это не сбой
   pypi:
-    needs: pypi-native
+    needs: [build, pypi-native]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -129,6 +155,7 @@ jobs:
   # есть строка mcp-name: io.github.mbutov/bormotograf (README.md).
   mcp:
     needs: pypi
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -155,7 +182,8 @@ jobs:
           exit 1
 
   github:
-    needs: pypi
+    needs: [build, pypi]
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -163,7 +191,8 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.build.outputs.native == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: native-*
           path: dist/

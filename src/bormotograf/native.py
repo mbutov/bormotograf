@@ -9,7 +9,8 @@ tap). Помощник пишет в stdout float32 моно с запрошен
 приложение Бормотограф.app (#110): bormo собирает его из помощника в
 ~/Library/Application Support/bormotograf и запускает через него фоновый
 процесс и ffmpeg записи экрана (`bormo-native host`). Подпись приложения -
-ad-hoc, своя у каждой сборки помощника: после обновления macOS спросит заново.
+ad-hoc, своя у каждой сборки помощника: после его обновления macOS спросит
+заново. У помощника своя версия (#112), и выходит он, только когда менялся.
 Пока пользователь не ответил на запрос, звука нет.
 
 BORMO_NATIVE - путь к помощнику (разработка), BORMO_NATIVE=off - не брать его.
@@ -67,9 +68,19 @@ def app_root():
     return Path.home() / "Library" / "Application Support" / "bormotograf"
 
 
-def info_plist():
-    from . import __version__
+def helper_version():
+    """Версия помощника, а не bormo: у неё свой счёт (#112). Подпись приложения ad-hoc зависит от
+    Info.plist, и с версией bormo она менялась бы с каждым выпуском - macOS спрашивала бы заново."""
+    from importlib.metadata import PackageNotFoundError, version
 
+    try:
+        return version("bormotograf-native")
+    except PackageNotFoundError:  # помощник из BORMO_NATIVE, при разработке
+        return "0"
+
+
+def info_plist():
+    version = helper_version()
     return {
         "CFBundleIdentifier": APP_ID,
         "CFBundleName": "Бормотограф",
@@ -78,8 +89,8 @@ def info_plist():
         "CFBundleIconFile": ICON.stem,
         "CFBundlePackageType": "APPL",
         "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": __version__,
-        "CFBundleVersion": __version__,
+        "CFBundleShortVersionString": version,
+        "CFBundleVersion": version,
         "LSMinimumSystemVersion": "11.0",
         "LSUIElement": True,  # без значка в Dock: фоновый помощник
         # тексты запросов разрешений; без описания микрофона macOS не даст его вовсе

@@ -11,5 +11,6 @@
 * Windows: иконка и сведения о версии в `bormo-native.exe`.
 
 Отдельно не ставится: его ставит `bormotograf` сам.
+Версия у помощника своя: новая выходит, только когда он менялся.
 Исходники - каталог `native/` репозитория
 [mbutov/bormotograf](https://github.com/mbutov/bormotograf).

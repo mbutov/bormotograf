@@ -38,7 +38,7 @@ dependencies = [
     "truststore>=0.10",
     "livekit>=1.0",
     # нативный помощник на Rust (native/): звук выхода в macOS без BlackHole и другое; версия - та же (#104)
-    "bormotograf-native==0.10.0",
+    "bormotograf-native==0.11.0",
 ]
 
 [project.urls]
