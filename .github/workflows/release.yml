@@ -41,7 +41,7 @@ jobs:
           grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
           grep -qx "version = \"$V\"" native/pyproject.toml || { echo "в native/pyproject.toml другая версия, нужна $V"; exit 1; }
           grep -qx "version = \"$V\"" native/bormo-native/Cargo.toml || { echo "в native/bormo-native/Cargo.toml другая версия, нужна $V"; exit 1; }
-          grep -q "\"bormotograf-native==$V;" pyproject.toml || { echo "в pyproject.toml другая версия bormotograf-native, нужна $V"; exit 1; }
+          grep -q "\"bormotograf-native==$V\"" pyproject.toml || { echo "в pyproject.toml другая версия bormotograf-native, нужна $V"; exit 1; }
       - run: uv build
       # Расширение Claude Desktop: не в dist/ - оттуда всё уходит на PyPI
       - name: Расширение Claude Desktop (.mcpb)
