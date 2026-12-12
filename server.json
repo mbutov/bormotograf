@@ -5,12 +5,12 @@
   "description": "Offline Russian speech for agents: speak, listen, transcribe files and calls (GigaAM, Piper)",
   "websiteUrl": "https://mbutov.github.io/bormotograf/",
   "repository": {"url": "https://github.com/mbutov/bormotograf", "source": "github"},
-  "version": "0.8.0",
+  "version": "0.9.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "bormotograf",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "runtimeHint": "uvx",
       "runtimeArguments": [{"type": "named", "name": "--python", "value": "3.13"}],
       "packageArguments": [{"type": "positional", "value": "mcp"}],

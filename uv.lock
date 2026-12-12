@@ -136,7 +136,7 @@ wheels = [
 
 [[package]]
 name = "bormotograf"
-version = "0.8.0"
+version = "0.9.0"
 source = { editable = "." }
 dependencies = [
     { name = "av", version = "17.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -179,7 +179,7 @@ provides-extras = ["silero"]
 
 [[package]]
 name = "bormotograf-native"
-version = "0.8.0"
+version = "0.9.0"
 source = { editable = "native" }
 
 [[package]]
