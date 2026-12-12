@@ -8,9 +8,12 @@
 # release.yml; у проекта bormotograf окружение pypi, у bormotograf-native -
 # pypi-native. Окружения разные нарочно: при одинаковых PyPI выдаёт токен по
 # издателю bormotograf, и пакеты помощника он не принимает (0.9.0).
-# У помощника своя версия (#112): его собирают и публикуют, только если этой
-# версии ещё нет на PyPI. Иначе двоичный файл менялся бы с каждым выпуском, и
-# macOS заново спрашивала бы разрешения у приложения "Бормотограф".
+# Помощник выходит, только когда менялся (#112): иначе двоичный файл менялся бы
+# с каждым выпуском, и macOS заново спрашивала бы разрешения у приложения
+# "Бормотограф". Версия у него - по счётчику bormo (#114): изменился native/ -
+# выходят оба с версией метки (0.21.0 и 0.21.0), не менялся - только bormo
+# (0.22.0), он закрепляет прежний помощник (0.21.0). Собирают и публикуют
+# помощника, только если его версии ещё нет на PyPI, и тогда она - версия метки.
 
 name: release
 
@@ -47,7 +50,7 @@ jobs:
             grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
           done
           grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
-      - name: Версия помощника - своя, поднята после изменений в native/, закреплена в pyproject.toml; новая ли
+      - name: Версия помощника поднята после изменений в native/, закреплена в pyproject.toml; новый помощник - с версией метки
         id: native
         run: |
           N=$(sed -n 's/^version = "\(.*\)"/\1/p' native/pyproject.toml)
@@ -55,7 +58,7 @@ jobs:
           grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
           BUMP=$(git log -1 --format=%H -G '^version = ' -- native/pyproject.toml)
           if ! git diff --quiet "$BUMP" HEAD -- native ':(exclude)native/README.md'; then
-            echo "native/ изменился после подъёма версии помощника до $N ($BUMP) - поднимите её:"
+            echo "native/ изменился после подъёма версии помощника до $N ($BUMP) - поднимите её до версии выпуска:"
             git diff --stat "$BUMP" HEAD -- native ':(exclude)native/README.md'
             exit 1
           fi
@@ -63,6 +66,7 @@ jobs:
             echo "bormotograf-native $N уже на PyPI - помощник не собирается"
             echo "new=false" >> "$GITHUB_OUTPUT"
           else
+            [ "$N" = "$GITHUB_REF_NAME" ] || { echo "новый помощник $N, а метка $GITHUB_REF_NAME: версия помощника - версия этого выпуска"; exit 1; }
             echo "new=true" >> "$GITHUB_OUTPUT"
           fi
       - run: uv build

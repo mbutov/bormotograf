@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "bormo-native"
-version = "0.12.0"
+version = "0.11.0"
 dependencies = [
  "block2",
  "dispatch2",
