@@ -261,6 +261,41 @@ def _request(message):
     return answer
 
 
+class OutputFile:
+    """Файл, который пишет фоновый процесс (`say -o`). В macOS он работает от имени Бормотограф.app,
+    и запись в "Документы" или на "Рабочий стол" потребовала бы у приложения ещё одно разрешение (#111):
+    там он пишет во временный каталог, а на место файл переносит эта команда. cancel() - не переносить
+    (делали сами, без фонового процесса)."""
+
+    def __init__(self, target):
+        self.target = self.path = target
+        self.folder = None
+        self.cancelled = False
+        if target and sys.platform == "darwin":
+            import tempfile
+
+            self.folder = tempfile.mkdtemp(prefix="bormo-")
+            self.path = os.path.join(self.folder, "out" + os.path.splitext(target)[1])
+
+    def cancel(self):
+        self.cancelled = True
+        self.path = self.target
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, *_):
+        import shutil
+
+        try:
+            if self.folder and exc_type is None and not self.cancelled and os.path.exists(self.path):
+                shutil.move(self.path, self.target)
+        finally:
+            if self.folder:
+                shutil.rmtree(self.folder, ignore_errors=True)
+        return False
+
+
 def request(**message):
     """Выполнить запрос в фоновом процессе. False - процесса нет, делать самому."""
     return _request(message) is not None

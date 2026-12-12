@@ -142,10 +142,23 @@ def _build_app(helper):
     return exe
 
 
+def in_app():
+    """macOS: процесс уже работает от имени приложения (запущен через host, BORMO_NATIVE_APP - от него)."""
+    return bool(os.environ.get("BORMO_NATIVE_APP"))
+
+
 def hosted(cmd):
     """macOS: команда от имени Бормотограф.app - разрешения спросят у него, а не у терминала; иначе как есть."""
-    exe = app()
+    exe = None if in_app() else app()
     return [str(exe), "host", "--", *cmd] if exe else list(cmd)
+
+
+def app_device(device):
+    """macOS: устройство soundcard, которое пишет процесс захвата от имени приложения: разрешение на
+    микрофон спросят у "Бормотографа", а не у терминала (#111). В фоновом процессе и не в macOS - как есть."""
+    if sys.platform != "darwin" or in_app() or isinstance(device, (TapDevice, AppDevice)):
+        return device
+    return AppDevice(device)
 
 
 def kill_hosted(proc):
@@ -176,17 +189,19 @@ def descendants(pid):
     return found
 
 
-class TapRecorder:
-    """Запись звука выхода помощником: как recorder() устройства soundcard (record(numframes))."""
+class StreamRecorder:
+    """Звук из процесса: float32 моно в его stdout, пока открыт его stdin. Как recorder() устройства
+    soundcard (record(numframes) - массив (кадры, 1))."""
 
-    def __init__(self, rate):
-        self.rate = rate
+    what = "звука"
+
+    def __init__(self, cmd):
+        self.cmd = cmd
         self.proc = None
         self.errors = []
 
     def __enter__(self):
-        self.proc = subprocess.Popen([str(path()), "tap", "--rate", str(self.rate)], stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.drain = threading.Thread(target=self._drain, daemon=True)
         self.drain.start()
         return self
@@ -204,7 +219,7 @@ class TapRecorder:
         if len(data) < size:
             code = self.proc.wait()
             reason = "; ".join(self.errors) or f"код выхода {code}"
-            raise SystemExit(f"захват звука выхода прервался: {reason}")
+            raise SystemExit(f"захват {self.what} прервался: {reason}")
         return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы), как у soundcard
 
     def __exit__(self, *exc):
@@ -221,6 +236,33 @@ class TapRecorder:
         self.proc.stdout.close()
         self.proc.stderr.close()
         return False
+
+
+class TapRecorder(StreamRecorder):
+    """Звук выхода помощником (process tap), от имени приложения."""
+
+    what = "звука выхода"
+
+    def __init__(self, rate):
+        super().__init__(hosted([str(path()), "tap", "--rate", str(rate)]))
+
+
+class AppDevice:
+    """Устройство soundcard, которое пишет процесс захвата от имени Бормотограф.app (capture.py stream)."""
+
+    def __init__(self, device):
+        self.device = device
+
+    def __getattr__(self, name):  # name, id, isloopback, channels - как у устройства
+        return getattr(self.device, name)
+
+    def recorder(self, samplerate, channels=1, blocksize=None):
+        if channels != 1 or app() is None:  # приложение не собралось - пишем сами, разрешение у терминала
+            return self.device.recorder(samplerate=samplerate, channels=channels, blocksize=blocksize)
+        recorder = StreamRecorder(hosted([sys.executable, "-m", "bormotograf.capture", "stream",
+                                          str(self.device.id), str(samplerate)]))
+        recorder.what = f"звука {self.device.name}"
+        return recorder
 
 
 class TapDevice:

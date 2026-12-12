@@ -6,7 +6,9 @@
 //! себя с отказом от ответственности родителя (`responsibility_spawnattrs_setdisclaim`,
 //! так делают Terminal, VS Code, Chromium) и сам становится ответственным,
 //! а с ним и все его потомки. Затем запускает команду и ждёт её, передавая ей
-//! сигналы. Код выхода - её, после сигнала - 128 + номер.
+//! сигналы. Код выхода - её, после сигнала - 128 + номер. Команде - переменная
+//! BORMO_NATIVE_APP (путь к приложению): bormo видит, что уже работает от его
+//! имени, и не запускает свои процессы через host ещё раз.
 
 use std::ffi::{CStr, CString, OsStr, OsString, c_int};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -16,6 +18,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 /// Метка перезапущенного помощника: второй раз не перезапускаться, даже если
 /// macOS не сделала его ответственным.
 const GUARD: &str = "BORMO_NATIVE_HOSTED";
+const APP: &str = "BORMO_NATIVE_APP";
 const FORWARDED: [c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
 
 type GetResponsible = unsafe extern "C" fn(libc::pid_t) -> libc::pid_t;
@@ -48,7 +51,7 @@ pub fn run(command: &[String]) -> Result<i32, String> {
             let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
             let mut args = vec![me.into_os_string(), "host".into(), "--".into()];
             args.extend(command.iter().map(OsString::from));
-            return spawn_wait(&args, &environment(true), Some(disclaim));
+            return spawn_wait(&args, &environment(None), Some(disclaim));
         }
     }
     if own_responsible() == Some(false) {
@@ -57,13 +60,15 @@ pub fn run(command: &[String]) -> Result<i32, String> {
         );
     }
     let args: Vec<OsString> = command.iter().map(OsString::from).collect();
-    spawn_wait(&args, &environment(false), None)
+    let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
+    spawn_wait(&args, &environment(Some(me.as_os_str())), None)
 }
 
-/// Окружение для потомка: с меткой перезапуска или без неё.
-fn environment(hosted: bool) -> Vec<CString> {
+/// Окружение для потомка: перезапущенному помощнику - метка перезапуска (app = None),
+/// команде - путь к приложению.
+fn environment(app: Option<&OsStr>) -> Vec<CString> {
     let mut env: Vec<CString> = std::env::vars_os()
-        .filter(|(name, _)| name != GUARD)
+        .filter(|(name, _)| name != GUARD && name != APP)
         .filter_map(|(name, value)| {
             let mut pair = name.into_vec();
             pair.push(b'=');
@@ -71,9 +76,11 @@ fn environment(hosted: bool) -> Vec<CString> {
             CString::new(pair).ok()
         })
         .collect();
-    if hosted {
-        env.push(CString::new(format!("{GUARD}=1")).expect("без нулей"));
-    }
+    let mark = match app {
+        None => format!("{GUARD}=1").into_bytes(),
+        Some(path) => [format!("{APP}=").as_bytes(), path.as_bytes()].concat(),
+    };
+    env.extend(CString::new(mark).ok());
     env
 }
 

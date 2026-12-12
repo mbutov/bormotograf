@@ -207,8 +207,12 @@ def main():
             silero_model()
         if not text.strip():
             return
-        answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
-                               speaker=args.speaker, ssh=args.ssh, out=out, mute_mic=args.mute_mic, mic=args.mic)
+        with server.OutputFile(out) as written:
+            answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
+                                   speaker=args.speaker, ssh=args.ssh, out=written.path, mute_mic=args.mute_mic,
+                                   mic=args.mic)
+            if answer is None:
+                written.cancel()
         if answer is None:
             from .talk import say
 

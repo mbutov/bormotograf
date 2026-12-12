@@ -54,6 +54,8 @@ class DeviceTest(unittest.TestCase):
         stack.enter_context(mock.patch.dict(audio.os.environ, {}, clear=False))
         audio.os.environ.pop("BORMO_MIC", None)
         audio.os.environ.pop("BORMO_SPEAKER", None)
+        # выбор устройства - как в фоновом процессе под Бормотограф.app: без обёртки app_device (test_native)
+        audio.os.environ["BORMO_NATIVE_APP"] = "/Applications/Бормотограф.app/Contents/MacOS/bormo-native"
         self.addCleanup(stack.close)
 
     def test_mac_numeric_ids(self):

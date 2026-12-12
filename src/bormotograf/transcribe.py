@@ -206,6 +206,33 @@ def duration(path):
         return (container.duration or 0) / 1_000_000
 
 
+def in_server(path, me, them):
+    """Короткий файл - в фоновом процессе: фразы или None (делать самому).
+
+    macOS: фоновый процесс работает от имени Бормотограф.app, и чтение файла из "Документов",
+    "Рабочего стола", "Загрузок" потребовало бы у приложения ещё одно разрешение (#111). Файл читает
+    эта команда: копия во временном каталоге, а длинные файлы фоновый процесс и так не берёт.
+    """
+    from . import server
+
+    asr = os.environ.get("BORMO_ASR")
+    if sys.platform != "darwin":
+        return server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them, asr=asr)
+    try:
+        seconds = duration(path)
+    except Exception:  # noqa: BLE001 - не звук: ошибку скажет распознавание здесь
+        return None
+    if not seconds or seconds > server.MAX_FILE_S:
+        return None
+    import shutil
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="bormo-") as folder:
+        copy = Path(folder) / f"audio{path.suffix}"
+        shutil.copyfile(path, copy)
+        return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr)
+
+
 def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник"):
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
@@ -235,8 +262,6 @@ def free_path(path):
 def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None, me="я", them="собеседник"):
     if out and len(paths) > 1:
         raise SystemExit("-o - только для одного файла")
-    from . import server
-
     recognizer = None
     for path in paths:
         path = Path(path)
@@ -249,8 +274,7 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
 
             key = record_key(target)
         # короткие файлы - в фоновом процессе: модель там уже загружена
-        labeled = None if speakers else server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them,
-                                                     asr=os.environ.get("BORMO_ASR"))
+        labeled = None if speakers else in_server(path, me, them)
         if labeled is None:
             if recognizer is None:
                 lower_priority()

@@ -57,6 +57,13 @@ def speaker(spec=None):
 
 
 def microphone(spec=None):
+    """Микрофон по части имени или по умолчанию; в macOS его пишет процесс от имени Бормотограф.app."""
+    from . import native
+
+    return native.app_device(_microphone(spec))
+
+
+def _microphone(spec=None):
     sc = _sc()
     spec = spec or os.environ.get("BORMO_MIC")
     mics = sc.all_microphones()
@@ -82,10 +89,11 @@ def loopback(spec=None):
     out = speaker(spec)
     if sys.platform == "darwin":
         # у виртуального устройства (BlackHole) вход - то же устройство: если звук выведен на него - с него
+        from . import native
+
         for mic in sc.all_microphones():
             if _id(mic) == _id(out):
-                return mic
-        from . import native
+                return native.app_device(mic)
 
         if native.tap_supported():  # macOS 14.2+: весь звук выхода, без BlackHole
             return native.TapDevice()

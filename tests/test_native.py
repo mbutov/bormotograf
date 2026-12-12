@@ -49,9 +49,11 @@ class HelperTest(unittest.TestCase):
         path = Path(tmp.name) / "bormo-native"
         path.write_text(HELPER.replace("{python}", sys.executable).replace("{mode}", mode), encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
-        patcher = mock.patch.dict(os.environ, {"BORMO_NATIVE": str(path)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # приложение из подменного помощника не собирать: в macOS оно заменило бы настоящее в ~/Library
+        for patcher in (mock.patch.dict(os.environ, {"BORMO_NATIVE": str(path)}),
+                        mock.patch.object(native, "app", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         native.tap_supported.cache_clear()
         self.addCleanup(native.tap_supported.cache_clear)
         return path
@@ -112,6 +114,7 @@ class LoopbackTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop("BORMO_SPEAKER", None)
+        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bormo-native"  # как в фоновом процессе
 
     def test_tap_when_supported(self):
         with mock.patch.object(native, "tap_supported", return_value=True):
@@ -217,3 +220,41 @@ class KillHostedTest(unittest.TestCase):
             native.kill_hosted(proc)
         self.assertEqual([c.args[0] for c in kill.call_args_list], [12, 13])
         proc.kill.assert_called_once()
+
+
+class AppDeviceTest(unittest.TestCase):
+    """macOS не под приложением (команда без фонового процесса, запасной захват record): устройство пишет
+    процесс захвата от имени Бормотограф.app, разрешение на микрофон - у него (#111)."""
+
+    def setUp(self):
+        self.mic = mock.Mock(id=73, isloopback=False)
+        self.mic.name = "HECATE"
+        for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
+                        mock.patch.dict(os.environ, {}, clear=False),
+                        mock.patch.object(native, "app", return_value=Path("/x/Бормотограф.app/Contents/MacOS/bn"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        os.environ.pop("BORMO_NATIVE_APP", None)
+
+    def test_wrapped_outside_app(self):
+        device = native.app_device(self.mic)
+        self.assertIsInstance(device, native.AppDevice)
+        self.assertEqual((device.name, device.id, device.isloopback), ("HECATE", 73, False))
+        recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
+        self.assertIsInstance(recorder, native.StreamRecorder)
+        self.assertEqual(recorder.cmd, ["/x/Бормотограф.app/Contents/MacOS/bn", "host", "--", sys.executable, "-m",
+                                        "bormotograf.capture", "stream", "73", "16000"])
+        self.mic.recorder.assert_not_called()
+
+    def test_as_is_in_app_or_elsewhere(self):
+        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bn"
+        self.assertIs(native.app_device(self.mic), self.mic)
+        self.assertEqual(native.hosted(["ffmpeg"]), ["ffmpeg"])  # уже под приложением - без второго host
+        del os.environ["BORMO_NATIVE_APP"]
+        with mock.patch.object(native.sys, "platform", "linux"):
+            self.assertIs(native.app_device(self.mic), self.mic)
+
+    def test_no_app_records_itself(self):
+        native.app.return_value = None
+        native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
+        self.mic.recorder.assert_called_once()

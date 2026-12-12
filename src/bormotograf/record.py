@@ -735,8 +735,15 @@ def record(reconfigure=False, out=None):
             # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        elif MACOS:  # запись экрана - с разрешения Бормотограф.app, а не терминала (#110)
-            proc = subprocess.Popen(native.hosted(cmd))
+        elif MACOS:
+            # запись экрана - с разрешения Бормотограф.app, а не терминала (#110); файл открыт здесь и отдан
+            # ffmpeg открытым: иначе каталог в "Документах" потребовал бы у приложения доступ к ним (#111)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            try:
+                proc = subprocess.Popen(native.hosted([*cmd[:-1], "-f", "matroska", "-fd", str(fd), "fd:"]),
+                                        pass_fds=(fd,))
+            finally:
+                os.close(fd)
         else:
             proc = subprocess.Popen(cmd)
         code = wait(proc, feeders)
@@ -747,6 +754,8 @@ def record(reconfigure=False, out=None):
     keeper.set()
     if hold_conn:
         hold_conn.close()  # источники больше не нужны записи
+    if MACOS and target.exists() and not target.stat().st_size:  # ffmpeg не начал писать: файл открывали мы
+        target.unlink()
     if not target.exists():
         return code or 1
     print(
