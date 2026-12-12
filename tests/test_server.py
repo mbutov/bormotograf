@@ -259,7 +259,9 @@ class SlowSubscriberTest(unittest.TestCase):
                 for send in sends:
                     send({"t": float(i), "who": "mic", "text": text})
                 time.sleep(0.002)  # фразы идут не разом
-            self.assertLess(time.time() - started, 3)  # поток рассылки не ждал стоящего клиента
+            # поток рассылки не ждал стоящего клиента: ждал бы - висел бы без конца (соединение без
+            # таймаута); 3 с на медленной машине CI с macOS не хватало
+            self.assertLess(time.time() - started, 10)
             listener.join(5)
             self.assertEqual(got, [float(i) for i in range(200)])
             # очередь стоящего переполнилась - его подписка снята, живой остался. Буферы сокетов
