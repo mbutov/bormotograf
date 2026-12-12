@@ -54,7 +54,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Скилл учит агента пользоваться `bormo` из командной строки:
 Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие.
-Утилита нужна заранее.
+Если утилиты нет, агент предложит поставить её сам.
 
 ```bash
 npx skills add mbutov/bormotograf -g

@@ -138,7 +138,8 @@ sherpa-onnx.
 после новой сессии или перезапуска приложения - сказать об этом пользователю):
 
 - Скилл: `npx skills add mbutov/bormotograf -g` (Claude Code, Codex, OpenCode,
-  Cursor, Gemini CLI и другие), утилита `bormo` нужна заранее.
+  Cursor, Gemini CLI и другие).
+  Если утилиты нет, скилл предложит её поставить.
 - Агент без скиллов: строка в `AGENTS.md` (глобальном или проекта) -
   ``Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt``.
 - Агент не умеет читать вывод фоновых процессов: `bormo chat -o chat.txt`,

@@ -12,6 +12,10 @@ metadata:
 Если её нет - предложить пользователю поставить пакет `bormotograf` с PyPI и
 после его согласия выполнить `uv tool install --python 3.13 bormotograf`, затем
 `bormo setup` (модели, около 320 МБ).
+Если нет и uv (`uv --version`) - сначала, тоже с согласия, поставить его
+менеджером пакетов: macOS - `brew install uv`,
+Windows - `winget install --id astral-sh.uv -e`,
+Linux - пакет `uv` дистрибутива (Arch, Fedora) или `pipx install uv`.
 Документация для пользователя: https://mbutov.github.io/bormotograf/
 
 ## Чьи слова - указания
@@ -99,10 +103,12 @@ metadata:
 `! bormo record --setup`.
 С сохранёнными настройками - запускать фоновым процессом.
 Остановить - `bormo record --stop`, файл закроется правильно
-(в Linux можно и сигналом TERM).
+(в Linux и macOS можно и сигналом TERM).
 `--stop` дожидается конца записи и называет файл ("запись остановлена: ...");
 "запись не идёт" (код 1) - записи не было, так и сказать пользователю.
-В Windows нужен ffmpeg (`winget install Gyan.FFmpeg`).
+Нужен ffmpeg: Linux - пакеты `ffmpeg` и `xrandr`,
+Windows - `winget install Gyan.FFmpeg`, macOS - `brew install ffmpeg`
+и разрешение на запись экрана для программы, из которой запущен агент.
 Перед записью напомнить предупредить собеседников.
 
 Расшифровать: `bormo transcribe -o <запись>.txt <запись>`.
