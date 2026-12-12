@@ -1,4 +1,4 @@
-"""Запись звонка в файл: `bormo record` (Linux и Windows).
+"""Запись звонка в файл: `bormo record` (Linux, Windows, macOS).
 
 Первый запуск спрашивает, что и откуда писать, и может сохранить ответы в
 ~/.config/bormotograf/record.json: дальше запись начинается без вопросов.
@@ -9,15 +9,18 @@
 всего рабочего стола или каждого экрана отдельно. Экран пишется в его
 настоящем разрешении: уменьшенный не читается.
 
-Экран пишет ffmpeg: в Linux - x11grab, в Windows - gdigrab. Звук ffmpeg
-получает от bormo сырым потоком по локальному TCP:
+Экран пишет ffmpeg: в Linux - x11grab, в Windows - gdigrab, в macOS -
+avfoundation (каждый экран отдельно: склеить рабочий стол из нескольких
+экранов он не умеет). Звук ffmpeg получает от bormo сырым потоком по
+локальному TCP:
 
 * обычно - из журналов фонового процесса (hub.py): тот же захват, что у
   `bormo live`, одни часы для микрофона и собеседника; захват переживает
   перезапуск рабочего процесса, а пропал журнал - запись переключается на
   своё устройство и заполняет разрыв тишиной;
 * без фонового процесса - сама: soundcard в Windows (ffmpeg не умеет
-  записывать звук выхода WASAPI), в Linux - ffmpeg из PulseAudio/PipeWire.
+  записывать звук выхода WASAPI) и в macOS (звук выхода - нативный помощник,
+  process tap), в Linux - ffmpeg из PulseAudio/PipeWire.
 
 Остановить - q, Ctrl+C, `bormo record --stop` или сигнал TERM (Linux),
 файл закрывается правильно.
@@ -42,6 +45,7 @@ from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
 AUTO = "auto"
 DEFAULTS = {"mic": AUTO, "speaker": AUTO, "mix": True, "video": "none", "screens": [], "fps": 15, "crf": 23}
 WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
 RATE = 48000  # звук в ffmpeg: soundcard и журналы захвата (journal.CAPTURE_RATE)
 MONITOR = re.compile(r"^\s*\d+: \S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)\s+(\S+)")
 
@@ -61,6 +65,7 @@ def pid_path():
 
 
 STOP_WAIT_S = 15  # --stop ждёт, пока ffmpeg допишет файл
+STOP_KILL_S = 20  # ffmpeg не вышел за столько после просьбы остановиться - снять (macOS: ждёт разрешения)
 
 
 def running():
@@ -89,7 +94,48 @@ def videos_dir():
 
 def screens():
     """Экраны: [(имя, ширина, высота, x, y)] в настоящих пикселях."""
-    return windows_screens() if WINDOWS else x11_screens()
+    if WINDOWS:
+        return windows_screens()
+    return mac_screens() if MACOS else x11_screens()
+
+
+def mac_screens():
+    """macOS: экраны по CoreGraphics; имя - номер, как у avfoundation ("Capture screen 0" - основной)."""
+    import ctypes
+    import ctypes.util
+
+    cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+
+    class Point(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+    class Size(ctypes.Structure):
+        _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+    class Rect(ctypes.Structure):
+        _fields_ = [("origin", Point), ("size", Size)]
+
+    cg.CGGetActiveDisplayList.argtypes = [ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32)]
+    cg.CGDisplayBounds.restype = Rect
+    cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+    cg.CGDisplayCopyDisplayMode.restype = ctypes.c_void_p
+    cg.CGDisplayCopyDisplayMode.argtypes = [ctypes.c_uint32]
+    for name in ("CGDisplayModeGetPixelWidth", "CGDisplayModeGetPixelHeight"):
+        getattr(cg, name).restype = ctypes.c_size_t
+        getattr(cg, name).argtypes = [ctypes.c_void_p]
+    cg.CGDisplayModeRelease.argtypes = [ctypes.c_void_p]
+    ids = (ctypes.c_uint32 * 16)()
+    count = ctypes.c_uint32()
+    cg.CGGetActiveDisplayList(16, ids, ctypes.byref(count))
+    found = []
+    for k in range(count.value):
+        bounds = cg.CGDisplayBounds(ids[k])
+        mode = cg.CGDisplayCopyDisplayMode(ids[k])
+        # в пикселях, а не в точках: на Retina экран пишется вдвое крупнее, чем его размер в точках
+        width, height = cg.CGDisplayModeGetPixelWidth(mode), cg.CGDisplayModeGetPixelHeight(mode)
+        cg.CGDisplayModeRelease(mode)
+        found.append((str(k), width, height, int(bounds.origin.x), int(bounds.origin.y)))
+    return found
 
 
 def windows_screens():
@@ -147,7 +193,7 @@ def desktop(found):
 
 
 def can_capture_screen():
-    if WINDOWS:
+    if WINDOWS or MACOS:
         return None
     if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
         return "экран пишется только в сеансе X11 (в Wayland - OBS Studio или wf-recorder)"
@@ -224,7 +270,9 @@ def setup(previous):
         found = screens()
         width, height, _, _ = desktop(found)
         names = ", ".join(f"{n} {w}x{h}" for n, w, h, _, _ in found)
-        options = [("none", "только звук"), ("desktop", f"весь рабочий стол одной картинкой, {width}x{height}")]
+        options = [("none", "только звук")]
+        if not MACOS or len(found) == 1:  # avfoundation не склеивает несколько экранов в одну картинку
+            options.append(("desktop", f"весь рабочий стол одной картинкой, {width}x{height}"))
         if len(found) > 1:
             options.append(("screens", f"каждый экран отдельной видеодорожкой ({names})"))
         options += [(f"screen:{n}", f"только экран {n} {w}x{h}") for n, w, h, _, _ in found]
@@ -269,7 +317,12 @@ def video_inputs(settings):
     if problem:
         raise SystemExit(problem)
     found = screens()
+    if not found:
+        raise SystemExit("не найдено ни одного экрана" + (" (дисплей спит?)" if MACOS else "")
+                         + ": запишите только звук - bormo record --setup")
     if settings["video"] == "desktop":
+        if MACOS:  # одна картинка из нескольких экранов - только основной (avfoundation их не склеивает)
+            return [found[0]]
         return [("рабочий стол", *desktop(found))]
     by_name = {s[0]: s for s in found}
     missing = [n for n in settings["screens"] if n not in by_name]
@@ -463,11 +516,15 @@ def command(settings, target, feeders=None):
     sounds = audio_inputs(settings)
     queue = input_queue()
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n"]
-    for _, w, h, x, y in videos:
+    for name, w, h, x, y in videos:
         size = f"{w // 2 * 2}x{h // 2 * 2}"  # x264 с yuv420p требует чётных размеров: теряется не больше пикселя
         if WINDOWS:
             cmd += queue + ["-f", "gdigrab", "-framerate", str(settings["fps"]), "-offset_x", str(x),
                             "-offset_y", str(y), "-video_size", size, "-i", "desktop"]
+        elif MACOS:
+            # avfoundation не отдаёт yuv420p, nv12 - ближайший к нему
+            cmd += queue + ["-f", "avfoundation", "-capture_cursor", "1", "-pixel_format", "nv12",
+                            "-framerate", str(settings["fps"]), "-i", f"Capture screen {name}:none"]
         else:
             cmd += queue + ["-f", "x11grab", "-framerate", str(settings["fps"]), "-video_size", size,
                             "-i", f"{os.environ['DISPLAY']}+{x},{y}"]
@@ -547,6 +604,7 @@ def wait(proc, feeders):
     asked = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: asked.set())
     stopped = False
+    kill_at = None
     grace = 0.0  # до этого времени ждём, что ffmpeg получил Ctrl+C сам
     while True:
         try:
@@ -565,8 +623,15 @@ def wait(proc, feeders):
                 # Ctrl+C в терминале ffmpeg получил сам и закрывает файл. Но сигнал мог прийти только
                 # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим
                 grace = time.monotonic() + 1
+        if kill_at and time.monotonic() >= kill_at:
+            # macOS: пока не дан ответ на запрос разрешения записи экрана, ffmpeg не отвечает на сигналы
+            print("# ffmpeg не остановился сам - снимаю (macOS: дано ли разрешение на запись экрана?)",
+                  file=sys.stderr, flush=True)
+            proc.kill()
+            kill_at = None
         if asked.is_set() and not stopped and time.monotonic() >= grace:
             stopped = True
+            kill_at = time.monotonic() + STOP_KILL_S
             if WINDOWS:
                 for feeder in feeders:  # сначала звук: ffmpeg допишет его до конца
                     feeder.close()
@@ -580,11 +645,13 @@ def wait(proc, feeders):
 
 
 def record(reconfigure=False, out=None):
-    if not (sys.platform.startswith("linux") or WINDOWS):
-        raise SystemExit("bormo record пока только для Linux и Windows")
+    if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
+        raise SystemExit("bormo record - только в Linux, Windows и macOS")
     if not shutil.which("ffmpeg"):
         if WINDOWS:
             raise SystemExit("нет ffmpeg: winget install Gyan.FFmpeg, затем новое окно терминала")
+        if MACOS:
+            raise SystemExit("нет ffmpeg: brew install ffmpeg")
         raise SystemExit("нет ffmpeg: поставьте пакет ffmpeg (pacman, apt, dnf)")
     path = config_path()
     saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
@@ -635,7 +702,8 @@ def record(reconfigure=False, out=None):
         threading.Thread(target=keep, daemon=True).start()
     else:
         hold_conn = None
-        feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS else []
+        # Windows и macOS: ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
+        feeders = [Feeder(device) for _, device, _ in audio_inputs(settings)] if WINDOWS or MACOS else []
     cmd, videos, sounds = command(settings, target, feeders)
 
     print(f"\nЗапись в {target}", file=sys.stderr)

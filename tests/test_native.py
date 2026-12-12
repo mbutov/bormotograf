@@ -64,9 +64,9 @@ class HelperTest(unittest.TestCase):
             first = rec.record(numframes=1440)
             second = rec.record(numframes=1440)
         self.assertEqual(path.with_suffix(".rate").read_text(), "48000")
-        self.assertEqual((first.dtype, first.shape), (np.float32, (1440,)))
-        self.assertAlmostEqual(float(first[1]), 0.01, places=6)
-        self.assertAlmostEqual(float(second[0]), (1440 % 100) / 100, places=6)  # поток без пропусков
+        self.assertEqual((first.dtype, first.shape), (np.float32, (1440, 1)))  # как у soundcard
+        self.assertAlmostEqual(float(first[1, 0]), 0.01, places=6)
+        self.assertAlmostEqual(float(second[0, 0]), (1440 % 100) / 100, places=6)  # поток без пропусков
         self.assertTrue(path.with_suffix(".closed").exists())  # закрытый stdin - помощник закончил сам
 
     def test_frames_from_tap(self):

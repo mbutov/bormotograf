@@ -83,7 +83,7 @@ class TapRecorder:
             code = self.proc.wait()
             reason = "; ".join(self.errors) or f"код выхода {code}"
             raise SystemExit(f"захват звука выхода прервался: {reason}")
-        return np.frombuffer(data, dtype="<f4").astype(np.float32)
+        return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы), как у soundcard
 
     def __exit__(self, *exc):
         try:

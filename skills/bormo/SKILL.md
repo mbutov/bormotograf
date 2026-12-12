@@ -88,7 +88,7 @@ metadata:
 
 После звонка спросить, удалить ли расшифровку.
 
-## Запись звонка в файл (Linux, Windows)
+## Запись звонка в файл (Linux, Windows, macOS)
 
     bormo record
 

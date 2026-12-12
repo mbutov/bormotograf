@@ -92,3 +92,58 @@ class RecordStopRequestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MacCommandTest(unittest.TestCase):
+    """macOS (#106): экраны - avfoundation по одному, звук - от bormo по TCP, как в Windows."""
+
+    SCREENS = (("0", 2880, 1800, 0, 0), ("1", 1920, 1080, 1440, 0))
+
+    def run_command(self, settings, screens=SCREENS):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        mic, tap = SimpleNamespace(name="HECATE"), SimpleNamespace(name="звук выхода (process tap)")
+        feeders = [SimpleNamespace(url=lambda: "tcp://127.0.0.1:1001"), SimpleNamespace(url=lambda: "tcp://127.0.0.1:1002")]
+        with mock.patch.object(record, "MACOS", True), mock.patch.object(record, "WINDOWS", False), \
+                mock.patch.object(record, "screens", return_value=list(screens)), \
+                mock.patch.object(record, "input_queue", return_value=[]), \
+                mock.patch.object(record, "audio_inputs", return_value=[("микрофон", mic, mic.name),
+                                                                        ("собеседники", tap, tap.name)]):
+            return record.command({**record.DEFAULTS, **settings}, "call.mkv", feeders)
+
+    def test_each_screen_by_avfoundation(self):
+        cmd, videos, _ = self.run_command({"video": "screens", "screens": ["0", "1"], "fps": 15})
+        self.assertEqual([v[0] for v in videos], ["0", "1"])
+        inputs = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-i"]
+        self.assertEqual(inputs, ["Capture screen 0:none", "Capture screen 1:none",
+                                  "tcp://127.0.0.1:1001", "tcp://127.0.0.1:1002"])
+        self.assertEqual(cmd.count("avfoundation"), 2)
+        self.assertEqual(cmd[cmd.index("avfoundation") + 3:cmd.index("avfoundation") + 5], ["-pixel_format", "nv12"])
+        self.assertNotIn("pulse", cmd)
+        self.assertIn("amix=inputs=2:normalize=0", " ".join(cmd))
+
+    def test_desktop_is_main_screen(self):
+        """Весь рабочий стол avfoundation не склеивает: сохранённый "desktop" - основной экран."""
+        cmd, videos, _ = self.run_command({"video": "desktop"})
+        self.assertEqual(videos, [self.SCREENS[0]])
+        self.assertIn("Capture screen 0:none", cmd)
+
+
+@unittest.skipIf(sys.platform == "win32", "в Windows запись останавливается через stdin ffmpeg")
+class StuckFfmpegTest(unittest.TestCase):
+    def test_killed_when_ignoring_stop(self):
+        """ffmpeg не отвечает на SIGINT (macOS ждёт разрешения на запись экрана): через STOP_KILL_S - снять."""
+        from unittest import mock
+
+        proc = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(30)"],
+                                start_new_session=True)
+        self.addCleanup(proc.kill)
+        previous = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        threading.Timer(0.3, signal.raise_signal, [signal.SIGTERM]).start()
+        started = time.time()
+        with mock.patch.object(record, "STOP_KILL_S", 1.0):
+            record.wait(proc, [])
+        self.assertLess(time.time() - started, 5)
+        self.assertIsNotNone(proc.poll())
