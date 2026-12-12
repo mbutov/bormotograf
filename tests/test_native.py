@@ -204,6 +204,7 @@ class AppTest(unittest.TestCase):
         self.assertIsNone(native.app())
 
 
+@unittest.skipIf(sys.platform == "win32", "только macOS: в Windows нет SIGKILL")
 class KillHostedTest(unittest.TestCase):
     """Зависший ffmpeg под host -> host: снимаются все потомки, не только дети (#110)."""
 
