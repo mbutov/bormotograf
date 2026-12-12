@@ -1,7 +1,9 @@
 # Выпуск по метке версии X.Y.Z: пакеты на PyPI (Trusted Publishing, без
-# токенов: bormotograf и колёса помощника bormotograf-native из native/), server.json в реестре MCP (вход по токену GitHub Actions, без
-# логина владельца) и GitHub Release с пакетами, расширением Claude Desktop
-# (bormotograf.mcpb, сборка из mcpb/) и описанием версии из docs/changes.md.
+# токенов: bormotograf и пакеты нативного помощника bormotograf-native из
+# native/ под каждую платформу), server.json в реестре MCP (вход по токену
+# GitHub Actions, без логина владельца) и GitHub Release с теми же пакетами,
+# расширением Claude Desktop (bormotograf.mcpb, сборка из mcpb/) и описанием
+# версии из docs/changes.md.
 # На PyPI один раз заводится доверенный издатель: проекты bormotograf и
 # bormotograf-native, репозиторий mbutov/bormotograf, workflow release.yml,
 # окружение pypi.
@@ -148,6 +150,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: native-*
+          path: dist/
+          merge-multiple: true
       - run: gh release create "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
