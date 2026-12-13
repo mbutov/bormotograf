@@ -89,5 +89,15 @@ class ProcessesTest(unittest.TestCase):
             proc.wait(5)
 
 
+    @unittest.skipUnless(Path("/proc/self/stat").exists(), "только Linux")
+    def test_linux_without_ps(self):
+        """Linux: процессы из /proc - в минимальной системе ps нет (#123)."""
+        with mock.patch.object(stopall.subprocess, "run", side_effect=FileNotFoundError("ps")):
+            table = stopall.processes()
+        me = next(row for row in table if row[0] == os.getpid())
+        self.assertEqual(me[1], os.getppid())
+        self.assertIn("unittest", me[3])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from . import models
 
@@ -51,6 +52,8 @@ def processes():
         if isinstance(rows, dict):
             rows = [rows]
         return [(r["ProcessId"], r["ParentProcessId"], r["Name"] or "", r["CommandLine"] or "") for r in rows]
+    if Path("/proc/self/stat").exists():
+        return _proc()
     uid = str(os.getuid())
 
     def ps(field):
@@ -66,6 +69,26 @@ def processes():
     # comm - сама программа (в macOS полный путь, с пробелами), args - вся командная строка
     names, lines = ps("comm"), ps("args")
     return [(pid, ppid, exe, lines.get(pid, (0, ""))[1]) for pid, (ppid, exe) in names.items()]
+
+
+def _proc():
+    """Linux: процессы из /proc, без ps - в минимальных системах и образах его нет (#123)."""
+    uid, rows = os.getuid(), []
+    for entry in os.scandir("/proc"):
+        if not entry.name.isdigit():
+            continue
+        folder = Path("/proc", entry.name)
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+            stat = (folder / "stat").read_text(errors="replace")
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])  # "pid (имя) состояние ppid ..."
+            comm = (folder / "comm").read_text(errors="replace").strip()
+            line = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+        except (OSError, ValueError, IndexError):  # процесс вышел, пока читали
+            continue
+        rows.append((int(entry.name), ppid, comm, line))
+    return rows
 
 
 def targets(table, me, spare=()):
