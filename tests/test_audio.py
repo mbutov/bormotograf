@@ -49,13 +49,13 @@ class DeviceTest(unittest.TestCase):
         stack = contextlib.ExitStack()
         stack.enter_context(mock.patch.object(audio, "_sc", return_value=fake))
         stack.enter_context(mock.patch.object(audio.sys, "platform", platform))
-        # macOS без помощника bormo-native (старше 14.2): звук выхода - только BlackHole; с ним - test_native
+        # macOS без помощника bormotograf (старше 14.2): звук выхода - только BlackHole; с ним - test_native
         stack.enter_context(mock.patch.object(native, "tap_supported", return_value=False))
         stack.enter_context(mock.patch.dict(audio.os.environ, {}, clear=False))
         audio.os.environ.pop("BORMO_MIC", None)
         audio.os.environ.pop("BORMO_SPEAKER", None)
         # выбор устройства - как в фоновом процессе под Бормотограф.app: без обёртки app_device (test_native)
-        audio.os.environ["BORMO_NATIVE_APP"] = "/Applications/Бормотограф.app/Contents/MacOS/bormo-native"
+        audio.os.environ["BORMO_NATIVE_APP"] = "/Applications/Бормотограф.app/Contents/MacOS/bormotograf"
         self.addCleanup(stack.close)
 
     def test_mac_numeric_ids(self):

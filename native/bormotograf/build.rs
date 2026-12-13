@@ -1,10 +1,10 @@
-//! Windows: иконка и сведения о версии в bormo-native.exe - их показывают
+//! Windows: иконка и сведения о версии в bormotograf.exe - их показывают
 //! диспетчер задач, брандмауэр и список программ, бравших микрофон (#110).
 //! macOS: ScreenCaptureKit связан слабо - помощник запускается и в macOS до 12.3,
 //! где этого фреймворка нет (#113).
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/bormo-native.ico");
+    println!("cargo:rerun-if-changed=assets/bormotograf.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
         return;
@@ -14,7 +14,7 @@ fn main() {
     }
     let mut resource = winresource::WindowsResource::new();
     resource
-        .set_icon("assets/bormo-native.ico")
+        .set_icon("assets/bormotograf.ico")
         .set("ProductName", "Бормотограф")
         .set("FileDescription", "Бормотограф - нативный помощник")
         .set("CompanyName", "Maxim Butov")

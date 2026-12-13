@@ -76,7 +76,7 @@ ignore = [
 # в тестах подмена (mock.patch) и проверяемый блок - отдельные with
 per-file-ignores = {"tests/*" = ["SIM117"]}
 
-# Помощник bormo-native (native/) - участник рабочей области uv: uv sync собирает
+# Помощник bormotograf (native/) - участник рабочей области uv: uv sync собирает
 # его из исходников (нужен Rust).
 [tool.uv.workspace]
 members = ["native"]

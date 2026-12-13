@@ -185,7 +185,7 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
     let rate = format.mSampleRate;
     let out_rate = options.rate.map_or(rate, f64::from);
     eprintln!(
-        "# bormo-native: звук выхода через process tap, {rate} Гц{}",
+        "# помощник: звук выхода через process tap, {rate} Гц{}",
         if out_rate == rate {
             String::new()
         } else {

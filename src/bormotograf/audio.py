@@ -3,7 +3,7 @@
 Работает через soundcard: PulseAudio/PipeWire на Linux, WASAPI на Windows,
 CoreAudio на macOS. Звук звонка (то, что слышно в наушниках) пишется с
 loopback-устройства выхода; на macOS его нет - там звук выхода пишет помощник
-bormo-native (native.py, macOS 14.2+), а в более старой системе нужен BlackHole
+bormotograf (native.py, macOS 14.2+), а в более старой системе нужен BlackHole
 (см. документацию, раздел "Расшифровка звонка" - macOS).
 
 Устройства задаются частью имени или id: --mic/BORMO_MIC, --speaker/BORMO_SPEAKER.
@@ -351,6 +351,6 @@ def list_devices():
         from . import native
 
         if native.tap_supported():
-            print("macOS: звук звонка - весь звук выхода, без BlackHole (bormo-native, process tap)")
+            print("macOS: звук звонка - весь звук выхода, без BlackHole (помощник bormotograf, process tap)")
         else:
             print(f"macOS: для расшифровки звонка нужен BlackHole: {MACOS_DOC}")

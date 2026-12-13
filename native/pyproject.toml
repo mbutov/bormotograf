@@ -1,12 +1,14 @@
-# Пакет помощника bormo-native под платформу (.whl для Linux, macOS и Windows):
-# исполняемый файл в каталоге скриптов окружения, bormotograf находит его там.
+# Пакет помощника bormotograf под платформу (.whl для Linux, macOS и Windows):
+# исполняемый файл - в пакете bormotograf_native, а не в каталоге команд окружения,
+# где bormo и bormotograf - команды самого bormotograf (#119, build_native.py).
 # Версия - по счётчику bormotograf (#114): помощник выходит вместе с bormo той же
 # версии, когда менялся, а следующие выпуски bormo закрепляют его, пока он не
 # изменится снова.
 
 [build-system]
 requires = ["maturin>=1.9,<2"]
-build-backend = "maturin"
+build-backend = "build_native"
+backend-path = ["."]
 
 [project]
 name = "bormotograf-native"
@@ -31,4 +33,20 @@ Source = "https://github.com/mbutov/bormotograf/tree/main/native"
 
 [tool.maturin]
 bindings = "bin"
-manifest-path = "bormo-native/Cargo.toml"
+manifest-path = "bormotograf/Cargo.toml"
+python-source = "python"
+module-name = "bormotograf_native"
+
+# uv sync пересобирает помощник, когда меняются его исходники
+[tool.uv]
+cache-keys = [
+    {file = "pyproject.toml"},
+    {file = "build_native.py"},
+    {file = "Cargo.toml"},
+    {file = "Cargo.lock"},
+    {file = "python/**/*.py"},
+    {file = "bormotograf/Cargo.toml"},
+    {file = "bormotograf/build.rs"},
+    {file = "bormotograf/assets/*"},
+    {file = "bormotograf/src/**/*.rs"},
+]

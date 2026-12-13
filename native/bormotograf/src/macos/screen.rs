@@ -285,7 +285,7 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
         format!("{e} - дано ли приложению Бормотограф разрешение на запись экрана?")
     })?;
     eprintln!(
-        "# bormo-native: экран {} через ScreenCaptureKit, {width}x{height}, до {} кадров/с",
+        "# помощник: экран {} через ScreenCaptureKit, {width}x{height}, до {} кадров/с",
         options.display, options.fps
     );
 
@@ -298,7 +298,7 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
     let _ = stop_answer.recv_timeout(Duration::from_secs(2));
     let dropped = output.ivars().dropped.load(Ordering::Relaxed);
     if dropped > 0 {
-        eprintln!("# bormo-native: отброшено {dropped} кадров экрана - stdout не успевал");
+        eprintln!("# помощник: отброшено {dropped} кадров экрана - stdout не успевал");
     }
     result
 }

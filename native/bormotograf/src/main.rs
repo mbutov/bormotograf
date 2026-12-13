@@ -1,25 +1,25 @@
-//! bormo-native - нативный помощник bormotograf: то, что требует API системы (#104).
+//! bormotograf - нативный помощник Бормотографа (пакет bormotograf-native): то, что требует API системы (#104).
 //!
-//! Каждая возможность - своя команда. Python bormotograf запускает помощника и
+//! Каждая возможность - своя команда. bormo (Python) запускает помощника и
 //! читает результат из stdout; у `tap` это звук: float32 little-endian,
 //! моно, с частотой --rate. Сообщения - в stderr. Помощник работает, пока открыт
 //! stdin: запустивший процесс пропал или закрыл его - помощник заканчивает работу.
 //!
 //! Команды:
 //!
-//! * `bormo-native --version`
-//! * `bormo-native supports tap|screen|mic|aec` - код 0, если в этой системе есть
+//! * `bormotograf --version`
+//! * `bormotograf supports tap|screen|mic|aec` - код 0, если в этой системе есть
 //!   захват звука выхода, экрана, микрофона или микрофона с подавителем эха
-//! * `bormo-native tap [--rate N] [--exclude-pid PID]...` - звук выхода
+//! * `bormotograf tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
-//! * `bormo-native mic [--device ID] [--rate N] [--aec [--speaker ID]]` -
+//! * `bormotograf mic [--device ID] [--rate N] [--aec [--speaker ID]]` -
 //!   микрофон, как `tap` (macOS: вход Core Audio, id - AudioObjectID, как у
 //!   soundcard); `--aec` - Windows: с системным подавителем эха, образец - всё,
 //!   что играет на выходе --speaker (id конечных точек, как у soundcard)
-//! * `bormo-native screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
+//! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
-//! * `bormo-native host -- КОМАНДА...` - macOS: запустить команду от имени
+//! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
 
@@ -72,7 +72,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormo-native --version | supports tap|screen|mic | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -168,7 +168,7 @@ fn parse_tap(args: &[String]) -> Result<TapOptions, String> {
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--version" | "version") => {
-            println!("bormo-native {}", env!("CARGO_PKG_VERSION"));
+            println!("bormotograf-native {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some("supports") => match args.get(1).map(String::as_str) {
@@ -200,7 +200,7 @@ fn main() -> ExitCode {
         return match host_command(&args[1..]).and_then(system::host) {
             Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
             Err(message) => {
-                eprintln!("bormo-native: {message}");
+                eprintln!("помощник: {message}");
                 ExitCode::FAILURE
             }
         };
@@ -209,7 +209,7 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             if !message.is_empty() {
-                eprintln!("bormo-native: {message}");
+                eprintln!("помощник: {message}");
             }
             ExitCode::FAILURE
         }

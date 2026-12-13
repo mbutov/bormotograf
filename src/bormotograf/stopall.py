@@ -3,9 +3,9 @@
 По порядку: идущую запись - как `record --stop` (файл закрывается правильно),
 фоновый процесс со сторожем - как `serve --stop`, потом оставшиеся процессы bormo
 этого пользователя и их потомков (ffmpeg записи и т.п.): TERM, через GRACE_S - KILL.
-Процесс bormo узнаётся по программе: `bormo` (скрипт в Linux, лаунчер `bormo.exe`
-в Windows), `bormo-native` (и в Бормотограф.app), Python со скриптом bormo или
-с `-m bormotograf.*`. Не трогает себя, своих предков (оболочку, лаунчер) и
+Процесс bormo узнаётся по программе: `bormo` и `bormotograf` (скрипт в Linux,
+лаунчер `.exe` в Windows; `bormotograf` - и помощник, и в Бормотограф.app), Python
+со скриптом bormo или bormotograf или с `-m bormotograf.*`. Не трогает себя, своих предков (оболочку, лаунчер) и
 `bormo mcp`: его запускает и держит клиент, без него у агента пропадут инструменты.
 """
 
@@ -20,8 +20,8 @@ import time
 from . import models
 
 GRACE_S = 5
-NAMES = ("bormo", "bormo-native")
-PYTHON_BORMO = re.compile(r"-m\s+bormotograf\b|[/\\]bormo(\.exe)?(\s|$)", re.IGNORECASE)
+NAMES = ("bormo", "bormotograf")
+PYTHON_BORMO = re.compile(r"-m\s+bormotograf\b|[/\\]bormo(tograf)?(\.exe)?(\s|$)", re.IGNORECASE)
 MCP = re.compile(r"\smcp(\s|$)")
 
 

@@ -1,4 +1,4 @@
-"""Помощник bormo-native (#104): подменный помощник, звук выхода в macOS без BlackHole."""
+"""Помощник bormotograf (#104): подменный помощник, звук выхода в macOS без BlackHole."""
 
 import os
 import stat
@@ -13,20 +13,20 @@ import numpy as np
 from bormotograf import audio, native
 
 HELPER = """#!{python}
-# подменный bormo-native: тот же протокол - float32 моно в stdout, пока открыт stdin
+# подменный помощник: тот же протокол - float32 моно в stdout, пока открыт stdin
 import struct, sys, threading
 args = sys.argv[1:]
 if args[:2] == ["supports", "tap"]:
     sys.exit(0 if "{mode}" != "old" else 1)
 if args[:1] == ["tap"]:
     if "{mode}" == "fail":
-        print("bormo-native: создание tap: ошибка Core Audio '!obj'", file=sys.stderr, flush=True)
+        print("помощник: создание tap: ошибка Core Audio '!obj'", file=sys.stderr, flush=True)
         sys.exit(1)
     rate = int(args[args.index("--rate") + 1])
     open(sys.argv[0] + ".rate", "w").write(str(rate))
     closed = threading.Event()
     threading.Thread(target=lambda: (sys.stdin.read(), closed.set()), daemon=True).start()
-    print("# bormo-native: звук выхода через process tap", file=sys.stderr, flush=True)
+    print("# помощник: звук выхода через process tap", file=sys.stderr, flush=True)
     n = 0
     while not closed.is_set():
         block = [((n + i) % 100) / 100 for i in range(rate // 100)]
@@ -46,7 +46,7 @@ class HelperTest(unittest.TestCase):
     def helper(self, mode="ok"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "bormo-native"
+        path = Path(tmp.name) / "bormotograf"
         path.write_text(HELPER.replace("{python}", sys.executable).replace("{mode}", mode), encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
         # приложение из подменного помощника не собирать: в macOS оно заменило бы настоящее в ~/Library
@@ -114,7 +114,7 @@ class LoopbackTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop("BORMO_SPEAKER", None)
-        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bormo-native"  # как в фоновом процессе
+        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bormotograf"  # как в фоновом процессе
 
     def test_tap_when_supported(self):
         with mock.patch.object(native, "tap_supported", return_value=True):
@@ -145,7 +145,7 @@ class AppTest(unittest.TestCase):
         self.plistlib = plistlib
         self.root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.root, True)
-        self.helper = self.root / "bin" / "bormo-native"
+        self.helper = self.root / "bormotograf_native" / "bormotograf"
         self.helper.parent.mkdir()
         self.helper.write_bytes(b"helper v1")
         self.signed = []
@@ -169,11 +169,11 @@ class AppTest(unittest.TestCase):
     def test_bundle(self):
         exe = native.app()
         bundle = self.root / "support" / "Бормотограф.app"
-        self.assertEqual(exe, bundle / "Contents" / "MacOS" / "bormo-native")
+        self.assertEqual(exe, bundle / "Contents" / "MacOS" / "bormotograf")
         self.assertEqual(exe.read_bytes(), b"helper v1")
         info = self.plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
         self.assertEqual(info["CFBundleIdentifier"], "io.github.mbutov.bormotograf")
-        self.assertEqual(info["CFBundleExecutable"], "bormo-native")
+        self.assertEqual(info["CFBundleExecutable"], "bormotograf")
         self.assertTrue(info["LSUIElement"])
         self.assertIn("NSMicrophoneUsageDescription", info)
         self.assertIn("NSAudioCaptureUsageDescription", info)
@@ -250,9 +250,9 @@ class AppDeviceTest(unittest.TestCase):
     def test_helper_mic(self):
         """Помощник умеет mic (#115): микрофон пишет он сам, от имени приложения."""
         with mock.patch.object(native, "supports", side_effect=lambda f: f == "mic"), \
-                mock.patch.object(native, "path", return_value=Path("/env/bin/bormo-native")):
+                mock.patch.object(native, "path", return_value=Path("/env/bormotograf_native/bormotograf")):
             recorder = native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
-        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", str(Path("/env/bin/bormo-native")),
+        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", str(Path("/env/bormotograf_native/bormotograf")),
                                         "mic", "--device", "73", "--rate", "16000"])
 
     def test_as_is_in_app_or_elsewhere(self):
@@ -267,3 +267,37 @@ class AppDeviceTest(unittest.TestCase):
         native.app.return_value = None
         native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
         self.mic.recorder.assert_called_once()
+
+
+class PathTest(unittest.TestCase):
+    """Помощник лежит в пакете bormotograf_native, а не в каталоге команд (#119)."""
+
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("BORMO_NATIVE", None)
+
+    def package(self, executable):
+        return mock.patch.dict(sys.modules, {"bormotograf_native": mock.Mock(EXECUTABLE=executable)})
+
+    def test_in_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "bormotograf"
+            exe.write_bytes(b"")
+            with self.package(exe):
+                self.assertEqual(native.path(), exe)
+
+    def test_package_without_executable(self):
+        with tempfile.TemporaryDirectory() as tmp, self.package(Path(tmp) / "bormotograf"):
+            self.assertIsNone(native.path())
+
+    def test_no_package(self):
+        with mock.patch.dict(sys.modules, {"bormotograf_native": None}):  # import даст ImportError
+            self.assertIsNone(native.path())
+
+    def test_override(self):
+        os.environ["BORMO_NATIVE"] = "/dev/helper"
+        self.assertEqual(native.path(), Path("/dev/helper"))
+        os.environ["BORMO_NATIVE"] = "off"
+        self.assertIsNone(native.path())

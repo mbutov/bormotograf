@@ -1,9 +1,9 @@
-# Нативный помощник bormo-native: то, что требует API системы и до чего Python
+# Нативный помощник bormotograf: то, что требует API системы и до чего Python
 # не достаёт (#104). maturin собирает его в пакет bormotograf-native (.whl под
 # платформу, pyproject.toml рядом).
 
 [workspace]
-members = ["bormo-native"]
+members = ["bormotograf"]
 resolver = "3"
 
 [profile.release]

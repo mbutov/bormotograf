@@ -1,6 +1,6 @@
 """Запись звонка в macOS без ffmpeg (#113): экран - помощник, файл - PyAV.
 
-Экран пишет помощник (`bormo-native screen`, ScreenCaptureKit) от имени
+Экран пишет помощник (`bormotograf screen`, ScreenCaptureKit) от имени
 Бормотограф.app: кадры NV12 с отметкой времени часов хоста
 (mach_absolute_time, в Python - CLOCK_UPTIME_RAW). Звук дают те же источники, что ffmpeg на других системах
 (Feeder и JournalFeeder из record.py), только не по TCP, а сразу сюда.

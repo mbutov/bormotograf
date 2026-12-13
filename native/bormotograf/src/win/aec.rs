@@ -193,7 +193,7 @@ fn keep_render_alive(id: Option<String>, stop: Arc<AtomicBool>) -> std::thread::
     let thread = std::thread::spawn(move || {
         if let Err(e) = render_silence(id.as_deref(), &stop, &ready) {
             eprintln!(
-                "# bormo-native: тишина на выход: {e} - без звука на выходе подавитель не отдаёт микрофон"
+                "# помощник: тишина на выход: {e} - без звука на выходе подавитель не отдаёт микрофон"
             );
             let _ = ready.send(());
         }
@@ -274,7 +274,7 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
     }
     let out_rate = options.rate.map_or(AEC_RATE as f64, f64::from);
     eprintln!(
-        "# bormo-native: микрофон с подавителем эха Windows (микрофон {mic}, выход {speaker}), {AEC_RATE} Гц -> {out_rate} Гц"
+        "# помощник: микрофон с подавителем эха Windows (микрофон {mic}, выход {speaker}), {AEC_RATE} Гц -> {out_rate} Гц"
     );
     let mut media = DMO_MEDIA_TYPE::default();
     unsafe {

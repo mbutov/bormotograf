@@ -129,7 +129,7 @@ pub fn capture(
     let state = unsafe { Box::from_raw(state) };
     let dropped = state.dropped.load(Ordering::Relaxed);
     if dropped > 0 {
-        eprintln!("# bormo-native: потеряно {dropped} отсчётов - stdout не успевал");
+        eprintln!("# помощник: потеряно {dropped} отсчётов - stdout не успевал");
     }
     result
 }

@@ -42,7 +42,7 @@ fn own_responsible() -> Option<bool> {
 
 pub fn run(command: &[String]) -> Result<i32, String> {
     if command.is_empty() {
-        return Err("host: нужна команда, bormo-native host -- КОМАНДА...".into());
+        return Err("host: нужна команда, bormotograf host -- КОМАНДА...".into());
     }
     let hosted = std::env::var_os(GUARD).is_some();
     if own_responsible() == Some(false) && !hosted {
@@ -56,7 +56,7 @@ pub fn run(command: &[String]) -> Result<i32, String> {
     }
     if own_responsible() == Some(false) {
         eprintln!(
-            "# bormo-native host: macOS не сделала приложение ответственным, разрешения спросят у запустившей программы"
+            "# помощник host: macOS не сделала приложение ответственным, разрешения спросят у запустившей программы"
         );
     }
     let args: Vec<OsString> = command.iter().map(OsString::from).collect();

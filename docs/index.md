@@ -381,7 +381,7 @@ bormo serve --stop       # остановить
 * идущую запись - как `bormo record --stop`, файл закрывается правильно;
 * фоновый процесс - как `bormo serve --stop`;
 * остальные процессы bormo этого пользователя (`chat` в другом окне,
-  зависшую команду, оставшийся помощник `bormo-native`) - сигналом TERM,
+  зависшую команду, оставшийся помощник `bormotograf`) - сигналом TERM,
   а через 5 с - KILL.
 
 `bormo mcp` она не трогает: его запускает и держит клиент,
@@ -490,7 +490,7 @@ bormo serve --stop       # остановить
 
 В macOS 14.2 и новее звук звонка bormo берёт сам, без виртуального устройства:
 весь звук, который играет на выходе.
-Его пишет помощник `bormo-native`
+Его пишет помощник `bormotograf`
 (Core Audio process tap), он ставится вместе с bormo.
 При первом запуске macOS спросит разрешение на запись системного звука
 ("Record Your System Audio"),
@@ -510,7 +510,7 @@ bormo serve --stop       # остановить
 
 Разрешения на микрофон, запись системного звука и запись экрана получает
 приложение "Бормотограф", а не терминал и не агент.
-bormo собирает его сам из помощника `bormo-native`
+bormo собирает его сам из помощника `bormotograf`
 (`~/Library/Application Support/bormotograf/Бормотограф.app`)
 и запускает через него фоновый процесс и запись экрана.
 
@@ -633,7 +633,7 @@ winget install Gyan.FFmpeg
 ### macOS
 
 ffmpeg в macOS 12.3 и новее не нужен.
-Экран пишет помощник `bormo-native` через ScreenCaptureKit,
+Экран пишет помощник `bormotograf` через ScreenCaptureKit,
 а видео и звук в файл кодирует сам bormo (PyAV, H.264 и Opus).
 В более старой macOS нужен ffmpeg (`brew install ffmpeg`),
 экран тогда пишет он, через AVFoundation.
@@ -1069,7 +1069,7 @@ bormo say --voice xenia "текст"
 * 3D-Speaker CAM++ - Apache 2.0.
 * soundcard, PyAV - BSD.
 * livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
-* Помощник `bormo-native`: objc2 и его привязки к Core Audio и Foundation, rtrb,
+* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
   libc - MIT или Apache 2.0.
 * num2words - LGPL 2.1.
 * espeak-ng (словарь произношения для голосов Piper) - GPL 3.0.
@@ -1092,7 +1092,7 @@ uv sync
 `uv sync` собирает и нативного помощника (`native/`),
 нужен [Rust](https://rustup.rs/).
 Версия помощника - в `native/pyproject.toml` и
-`native/bormo-native/Cargo.toml`, в `pyproject.toml` она закреплена.
+`native/bormotograf/Cargo.toml`, в `pyproject.toml` она закреплена.
 Изменили что-то в `native/` - у помощника должна быть версия ближайшего
 выпуска bormo (если там версия уже вышедшего помощника - поднимите),
 иначе выпуск остановится.
@@ -1146,9 +1146,11 @@ uv sync
   где лежат модели и откуда скачиваются.
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
-  `bormo-native` на Rust (пакет `bormotograf-native`): то, что требует API
+  `bormotograf` на Rust (пакет `bormotograf-native`): то, что требует API
   системы: звук выхода в macOS 14.2+, экран в macOS 12.3+, микрофон,
   запуск от имени приложения "Бормотограф".
+  Исполняемый файл лежит в пакете `bormotograf_native`, а не среди команд
+  окружения: туда его переносит `native/build_native.py`.
   Тесты - `cargo test` в `native/`.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.

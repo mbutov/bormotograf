@@ -33,7 +33,8 @@ jobs:
         working-directory: native
       # uv sync собирает и нативного помощника (участник рабочей области uv)
       - run: uv sync --quiet --python 3.13
-      - run: uv run --no-sync bormo-native --version
+      # помощник - в пакете bormotograf_native, а не в каталоге команд (#119)
+      - run: uv run --no-sync python -c "import subprocess, bormotograf.native as n; subprocess.run([n.path(), '--version'], check=True)"
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests

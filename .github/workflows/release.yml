@@ -55,7 +55,7 @@ jobs:
         id: native
         run: |
           N=$(sed -n 's/^version = "\(.*\)"/\1/p' native/pyproject.toml)
-          grep -qx "version = \"$N\"" native/bormo-native/Cargo.toml || { echo "в native/bormo-native/Cargo.toml другая версия, нужна $N, как в native/pyproject.toml"; exit 1; }
+          grep -qx "version = \"$N\"" native/bormotograf/Cargo.toml || { echo "в native/bormotograf/Cargo.toml другая версия, нужна $N, как в native/pyproject.toml"; exit 1; }
           grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
           if [ "$N" = "$GITHUB_REF_NAME" ]; then
             if curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json"; then
@@ -88,7 +88,7 @@ jobs:
             bundle/
             notes.md
 
-  # Пакеты .whl нативного помощника bormo-native под платформу: Linux - x86_64 и
+  # Пакеты .whl нативного помощника bormotograf под платформу: Linux - x86_64 и
   # aarch64 (manylinux2014 через zig: glibc 2.17 и новее), macOS - один на arm64
   # и x86_64 (universal2), Windows - x64 и arm64.
   native:
@@ -123,6 +123,9 @@ jobs:
       - run: rustup target add ${{ matrix.rustup }}
       - run: uvx ${{ matrix.tools }} maturin@1.16.0 build --release --target ${{ matrix.target }} ${{ matrix.zig }} --out ../dist
         working-directory: native
+      # помощник - из каталога команд в пакет bormotograf_native (#119)
+      - run: uv run --no-project python native/build_native.py dist/*.whl
+        shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-${{ matrix.target }}

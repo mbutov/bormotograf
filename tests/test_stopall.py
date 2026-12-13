@@ -11,7 +11,7 @@ from unittest import mock
 
 from bormotograf import stopall
 
-APP = "/Users/u/Library/Application Support/bormotograf/Бормотограф.app/Contents/MacOS/bormo-native"
+APP = "/Users/u/Library/Application Support/bormotograf/Бормотограф.app/Contents/MacOS/bormotograf"
 
 
 class IsBormoTest(unittest.TestCase):
@@ -24,7 +24,8 @@ class IsBormoTest(unittest.TestCase):
             ("python.exe", '"C:\\Users\\u\\venv\\Scripts\\python.exe" "C:\\Users\\u\\venv\\Scripts\\bormo.exe" chat'),
             ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" record'),
             (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.capture stream"),
-            ("bormo-native.exe", "bormo-native.exe mic --aec"),
+            ("bormotograf.exe", '"C:\\venv\\Lib\\site-packages\\bormotograf_native\\bormotograf.exe" mic --aec'),
+            ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf serve"),  # uvx bormotograf
         ]:
             self.assertTrue(stopall.is_bormo(exe, line), line)
 
@@ -35,7 +36,8 @@ class IsBormoTest(unittest.TestCase):
             ("python3", "python3 /tmp/aec_bench.py"),
             ("python3", "python3 -m pytest tests/test_bormotograf.py"),
             ("bash", "bash -c bormo say привет"),
-            ("cargo", "cargo build -p bormo-native"),
+            ("cargo", "cargo build -p bormotograf"),
+            ("vim", "vim native/bormotograf/src/main.rs"),
         ]:
             self.assertFalse(stopall.is_bormo(exe, line), line)
 
@@ -51,7 +53,7 @@ class TargetsTest(unittest.TestCase):
         (30, 1, "bormo", "python3 /bin/bormo mcp"),  # клиент держит
         (31, 30, "python3", "python3 -m bormotograf.supervisor"),
         (40, 1, "bormo", "python3 /bin/bormo chat"),
-        (41, 40, "bormo-native", "bormo-native mic --rate 16000"),
+        (41, 40, "bormotograf", "/venv/lib/bormotograf_native/bormotograf mic --rate 16000"),
         (50, 1, "firefox", "firefox"),
     )
 

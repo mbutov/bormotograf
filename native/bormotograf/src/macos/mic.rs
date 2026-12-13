@@ -68,6 +68,6 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
         )?
     };
     let out_rate = options.rate.map_or(rate, f64::from);
-    eprintln!("# bormo-native: микрофон {device}, {rate} Гц -> {out_rate} Гц");
+    eprintln!("# помощник: микрофон {device}, {rate} Гц -> {out_rate} Гц");
     capture(device, rate, out_rate, &closed)
 }

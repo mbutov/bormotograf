@@ -1,6 +1,7 @@
-"""Помощник bormo-native (пакет bormotograf-native, Rust, каталог native/): то, что требует API системы (#104).
+"""Помощник bormotograf (пакет bormotograf-native, Rust, каталог native/): то, что требует API системы (#104).
 
-Ставится с bormotograf в любой системе, лежит в каталоге скриптов окружения.
+Ставится с bormotograf в любой системе, лежит в пакете bormotograf_native, а не в каталоге
+команд окружения: там bormo и bormotograf - команды самого bormotograf (#119).
 Каждая возможность - своя команда помощника, работает он, пока открыт его stdin:
 
 * `tap` - звук выхода в macOS 14.2+ без BlackHole (Core Audio process tap): в
@@ -13,7 +14,7 @@
 Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
 приложение Бормотограф.app (#110): bormo собирает его из помощника в
 ~/Library/Application Support/bormotograf и запускает через него фоновый
-процесс и запись экрана (`bormo-native host`). Подпись приложения -
+процесс и запись экрана (`bormotograf host`). Подпись приложения -
 ad-hoc, своя у каждой сборки помощника: после его обновления macOS спросит
 заново. Помощник выходит, только когда менялся (#112), с версией bormo этого
 выпуска (#114), а следующие выпуски bormo ставят его же.
@@ -30,13 +31,12 @@ import shutil
 import signal
 import subprocess
 import sys
-import sysconfig
 import threading
 from pathlib import Path
 
 import numpy as np
 
-NAME = "bormo-native"
+NAME = "bormotograf"
 TAP_NAME = "звук выхода (process tap)"
 APP = "Бормотограф.app"
 APP_ID = "io.github.mbutov.bormotograf"
@@ -48,18 +48,16 @@ def path():
     override = os.environ.get("BORMO_NATIVE")
     if override:
         return None if override == "off" else Path(override)
-    exe = NAME + (".exe" if sys.platform == "win32" else "")
-    for folder in (sysconfig.get_path("scripts"), Path(sys.executable).parent):
-        candidate = Path(folder) / exe
-        if candidate.is_file():
-            return candidate
-    found = shutil.which(NAME)
-    return Path(found) if found else None
+    try:
+        from bormotograf_native import EXECUTABLE
+    except ImportError:  # помощника нет в этой системе
+        return None
+    return EXECUTABLE if EXECUTABLE.is_file() else None
 
 
 @functools.cache
 def supports(feature):
-    """Есть помощник, и он умеет feature в этой системе (`bormo-native supports FEATURE`)."""
+    """Есть помощник, и он умеет feature в этой системе (`bormotograf supports FEATURE`)."""
     helper = path()
     if helper is None:
         return False
