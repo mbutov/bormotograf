@@ -3,6 +3,9 @@
 import base64
 import hashlib
 import importlib.util
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -56,6 +59,16 @@ class RelocateTest(unittest.TestCase):
 
     def test_windows(self):
         self.check("bormotograf.exe")
+
+    def test_command_in_windows_console(self):
+        """Как в выпуске (release.yml): команда в консоли cp1252 раннера Windows."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = wheel(tmp)
+            result = subprocess.run([sys.executable, SPEC.origin, str(path)], capture_output=True, check=False,
+                                    env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            with zipfile.ZipFile(path) as z:
+                self.assertIn("bormotograf_native/bormotograf", z.namelist())
 
     def test_no_helper(self):
         with tempfile.TemporaryDirectory() as tmp:

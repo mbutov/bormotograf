@@ -80,5 +80,6 @@ def build_editable(wheel_directory, config_settings=None, metadata_directory=Non
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")  # консоль раннера Windows - cp1252
     for path in sys.argv[1:]:
         print(f"{path}: помощник {'перенесён в пакет' if relocate(path) else 'уже в пакете'}")
