@@ -8,6 +8,8 @@
 * macOS 14.2+: звук выхода без BlackHole (Core Audio process tap).
 * macOS 12.3+: экран через ScreenCaptureKit - `bormo record` пишет звонок
   без ffmpeg.
+* macOS: микрофон (вход Core Audio) - от имени приложения, без процесса
+  Python.
 * macOS: приложение "Бормотограф" (`bormo-native host`) - разрешения на
   микрофон, звук и экран получает оно, а не терминал.
 * Windows: иконка и сведения о версии в `bormo-native.exe`.

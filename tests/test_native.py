@@ -240,11 +240,20 @@ class AppDeviceTest(unittest.TestCase):
         device = native.app_device(self.mic)
         self.assertIsInstance(device, native.AppDevice)
         self.assertEqual((device.name, device.id, device.isloopback), ("HECATE", 73, False))
-        recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
+        with mock.patch.object(native, "supports", return_value=False):  # прежний помощник - процесс Python
+            recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
         self.assertIsInstance(recorder, native.StreamRecorder)
         self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", sys.executable, "-m",
                                         "bormotograf.capture", "stream", "73", "16000"])
         self.mic.recorder.assert_not_called()
+
+    def test_helper_mic(self):
+        """Помощник умеет mic (#115): микрофон пишет он сам, от имени приложения."""
+        with mock.patch.object(native, "supports", side_effect=lambda f: f == "mic"), \
+                mock.patch.object(native, "path", return_value=Path("/env/bin/bormo-native")):
+            recorder = native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
+        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", str(Path("/env/bin/bormo-native")),
+                                        "mic", "--device", "73", "--rate", "16000"])
 
     def test_as_is_in_app_or_elsewhere(self):
         os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bn"

@@ -2,7 +2,7 @@
 //! пишет через soundcard (monitor-источник PulseAudio, WASAPI loopback). В Windows
 //! у exe есть иконка и сведения о версии (build.rs).
 
-use crate::{ScreenOptions, TapOptions};
+use crate::{MicOptions, ScreenOptions, TapOptions};
 
 /// Разрешения "ответственному" приложению выдаёт только macOS: здесь `host` не нужен.
 pub fn host(_command: &[String]) -> Result<i32, String> {
@@ -26,4 +26,15 @@ pub fn screen_supported() -> bool {
 
 pub fn screen(_options: &ScreenOptions) -> Result<(), String> {
     Err("запись экрана помощником есть только в macOS 12.3+, здесь экран пишет ffmpeg".into())
+}
+
+/// Микрофон в Linux пишет bormo сам (soundcard).
+#[cfg_attr(windows, allow(dead_code))]
+pub const MIC_SUPPORTED: bool = false;
+#[cfg_attr(windows, allow(dead_code))]
+pub const AEC_SUPPORTED: bool = false;
+
+#[cfg_attr(windows, allow(dead_code))]
+pub fn mic(_options: &MicOptions) -> Result<(), String> {
+    Err("захват микрофона помощником есть только в macOS, здесь его пишет bormo сам".into())
 }

@@ -6,7 +6,9 @@
 * `tap` - звук выхода в macOS 14.2+ без BlackHole (Core Audio process tap): в
   stdout float32 моно с запрошенной частотой, непрерывно, в тишине - нули;
 * `screen` - экран в macOS 12.3+ (ScreenCaptureKit): кадры NV12 с отметкой
-  времени, их кодирует и пишет в файл bormo record (avrecord.py, #113).
+  времени, их кодирует и пишет в файл bormo record (avrecord.py, #113);
+* `mic` - микрофон в macOS, как `tap`: его пишет помощник от имени приложения
+  без фонового процесса (AppDevice, #115).
 
 Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
 приложение Бормотограф.app (#110): bormo собирает его из помощника в
@@ -290,8 +292,11 @@ class AppDevice:
     def recorder(self, samplerate, channels=1, blocksize=None):
         if channels != 1 or app() is None:  # приложение не собралось - пишем сами, разрешение у терминала
             return self.device.recorder(samplerate=samplerate, channels=channels, blocksize=blocksize)
-        recorder = StreamRecorder(hosted([sys.executable, "-m", "bormotograf.capture", "stream",
-                                          str(self.device.id), str(samplerate)]))
+        if supports("mic"):  # сам помощник (#115): запускается сразу, памяти почти не занимает
+            cmd = [str(path()), "mic", "--device", str(self.device.id), "--rate", str(samplerate)]
+        else:  # прежний помощник - процесс Python
+            cmd = [sys.executable, "-m", "bormotograf.capture", "stream", str(self.device.id), str(samplerate)]
+        recorder = StreamRecorder(hosted(cmd))
         recorder.what = f"звука {self.device.name}"
         return recorder
 

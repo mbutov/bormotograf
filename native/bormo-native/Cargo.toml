@@ -27,3 +27,8 @@ dispatch2 = { version = "0.3", default-features = false, features = ["std", "obj
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "SCShareableContent", "SCStream", "block2", "dispatch2", "objc2-core-graphics", "objc2-core-media"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMBase", "CMSampleBuffer", "CMTime", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVReturn"] }
+
+[target.'cfg(windows)'.dependencies]
+# микрофон с системным подавителем эха (DMO Voice Capture), #104
+windows-core = "0.101" # макрос implement (IMediaBuffer)
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Media_DxMediaObjects", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_UI_Shell_PropertiesSystem"] }

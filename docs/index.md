@@ -1133,7 +1133,7 @@ uv sync
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormo-native` на Rust (пакет `bormotograf-native`): то, что требует API
-  системы: звук выхода в macOS 14.2+, экран в macOS 12.3+,
+  системы: звук выхода в macOS 14.2+, экран в macOS 12.3+, микрофон,
   запуск от имени приложения "Бормотограф".
   Тесты - `cargo test` в `native/`.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -

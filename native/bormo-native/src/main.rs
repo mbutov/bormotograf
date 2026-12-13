@@ -8,10 +8,14 @@
 //! Команды:
 //!
 //! * `bormo-native --version`
-//! * `bormo-native supports tap|screen` - код 0, если в этой системе есть
-//!   захват звука выхода или экрана
+//! * `bormo-native supports tap|screen|mic|aec` - код 0, если в этой системе есть
+//!   захват звука выхода, экрана, микрофона или микрофона с подавителем эха
 //! * `bormo-native tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
+//! * `bormo-native mic [--device ID] [--rate N] [--aec [--speaker ID]]` -
+//!   микрофон, как `tap` (macOS: вход Core Audio, id - AudioObjectID, как у
+//!   soundcard); `--aec` - Windows: с системным подавителем эха, образец - всё,
+//!   что играет на выходе --speaker (id конечных точек, как у soundcard)
 //! * `bormo-native screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
@@ -29,8 +33,13 @@ use macos as system;
 
 #[cfg(not(target_os = "macos"))]
 mod other;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 use other as system;
+
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+use win as system;
 
 use std::process::ExitCode;
 
@@ -42,6 +51,18 @@ pub struct TapOptions {
     pub exclude: Vec<i32>,
 }
 
+/// Параметры захвата микрофона.
+pub struct MicOptions {
+    /// Устройство (в macOS - AudioObjectID, в Windows - id конечной точки); None - вход по умолчанию.
+    pub device: Option<String>,
+    /// Частота звука в stdout; None - как у устройства.
+    pub rate: Option<u32>,
+    /// С системным подавителем эха (Windows).
+    pub aec: bool,
+    /// Выход, чей звук вычитать (с --aec); None - выход по умолчанию.
+    pub speaker: Option<String>,
+}
+
 /// Параметры записи экрана.
 pub struct ScreenOptions {
     /// Номер экрана в списке активных (0 - основной).
@@ -51,13 +72,44 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormo-native --version | supports tap|screen | tap [--rate N] [--exclude-pid PID]... | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormo-native --version | supports tap|screen|mic | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
     value
         .parse()
         .map_err(|_| format!("{name}: не число {value:?}"))
+}
+
+fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
+    let mut options = MicOptions {
+        device: None,
+        rate: None,
+        aec: false,
+        speaker: None,
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut text = |name: &str| {
+            rest.next()
+                .cloned()
+                .ok_or_else(|| format!("{name}: нужно значение"))
+        };
+        match arg.as_str() {
+            "--device" => options.device = Some(text("--device")?),
+            "--speaker" => options.speaker = Some(text("--speaker")?),
+            "--aec" => options.aec = true,
+            "--rate" => options.rate = Some(number("--rate", rest.next())?),
+            other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
+        }
+    }
+    if options.rate == Some(0) {
+        return Err("--rate: нужна частота больше нуля".into());
+    }
+    if options.speaker.is_some() && !options.aec {
+        return Err("--speaker - только с --aec".into());
+    }
+    Ok(options)
 }
 
 fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
@@ -122,11 +174,14 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("supports") => match args.get(1).map(String::as_str) {
             Some("tap") if system::tap_supported() => Ok(()),
             Some("screen") if system::screen_supported() => Ok(()),
-            Some("tap" | "screen") => Err(String::new()),
+            Some("mic") if system::MIC_SUPPORTED => Ok(()),
+            Some("aec") if system::AEC_SUPPORTED => Ok(()),
+            Some("tap" | "screen" | "mic" | "aec") => Err(String::new()),
             _ => Err(USAGE.into()),
         },
         Some("tap") => system::tap(&parse_tap(&args[1..])?),
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
+        Some("mic") => system::mic(&parse_mic(&args[1..])?),
         _ => Err(USAGE.into()),
     }
 }
@@ -185,6 +240,24 @@ mod tests {
         assert!(parse_tap(&args(&["--rate"])).is_err());
         assert!(parse_tap(&args(&["--rate", "0"])).is_err());
         assert!(parse_tap(&args(&["--loud"])).is_err());
+    }
+
+    #[test]
+    fn mic_options() {
+        let options = parse_mic(&args(&["--device", "98", "--rate", "48000"])).unwrap();
+        assert_eq!(
+            (options.device.as_deref(), options.rate, options.aec),
+            (Some("98"), Some(48000), false)
+        );
+        let options = parse_mic(&args(&["--aec", "--speaker", "{0.0.0}.{x}"])).unwrap();
+        assert_eq!(
+            (options.device, options.aec, options.speaker.as_deref()),
+            (None, true, Some("{0.0.0}.{x}"))
+        );
+        assert!(parse_mic(&args(&["--rate", "0"])).is_err());
+        assert!(parse_mic(&args(&["--device"])).is_err());
+        assert!(parse_mic(&args(&["--speaker", "x"])).is_err()); // выход - только с подавителем
+        assert!(parse_mic(&args(&["--loud"])).is_err());
     }
 
     #[test]

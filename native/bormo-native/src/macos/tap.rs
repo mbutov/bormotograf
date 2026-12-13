@@ -11,15 +11,13 @@
 
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_core_audio::{
-    AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart,
-    AudioDeviceStop, AudioHardwareCreateAggregateDevice, AudioHardwareDestroyAggregateDevice,
-    AudioObjectID, CATapDescription, CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey,
+    AudioHardwareCreateAggregateDevice, AudioHardwareDestroyAggregateDevice, AudioObjectID,
+    CATapDescription, CATapMuteBehavior, kAudioAggregateDeviceIsPrivateKey,
     kAudioAggregateDeviceIsStackedKey, kAudioAggregateDeviceMainSubDeviceKey,
     kAudioAggregateDeviceNameKey, kAudioAggregateDeviceSubDeviceListKey,
     kAudioAggregateDeviceTapAutoStartKey, kAudioAggregateDeviceTapListKey,
@@ -28,20 +26,17 @@ use objc2_core_audio::{
     kAudioObjectSystemObject, kAudioSubDeviceUIDKey, kAudioSubTapDriftCompensationKey,
     kAudioSubTapUIDKey, kAudioTapPropertyFormat,
 };
-use objc2_core_audio_types::{
-    AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, kAudioFormatFlagIsFloat,
-};
+use objc2_core_audio_types::{AudioStreamBasicDescription, kAudioFormatFlagIsFloat};
 use objc2_core_foundation::CFDictionary;
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 
+use super::ioproc::capture;
 use super::property::{check, get};
 use crate::TapOptions;
-use crate::stream::{Resampler, pump, watch_stdin};
+use crate::stream::watch_stdin;
 
 type CreateTap = unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> i32;
 type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
-
-const RING_S: usize = 4; // буфер на столько секунд: основной поток может задуматься, IOProc - нет
 
 fn symbol<T>(name: &CStr) -> Option<T> {
     let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
@@ -64,19 +59,11 @@ struct Tap {
     destroy: DestroyTap,
     tap: AudioObjectID,
     device: AudioObjectID,
-    proc_id: AudioDeviceIOProcID,
-    started: bool,
 }
 
 impl Drop for Tap {
     fn drop(&mut self) {
         unsafe {
-            if self.started {
-                AudioDeviceStop(self.device, self.proc_id);
-            }
-            if self.proc_id.is_some() {
-                AudioDeviceDestroyIOProcID(self.device, self.proc_id);
-            }
             if self.device != 0 {
                 AudioHardwareDestroyAggregateDevice(self.device);
             }
@@ -85,57 +72,6 @@ impl Drop for Tap {
             }
         }
     }
-}
-
-/// Состояние IOProc: только его поток пишет в producer.
-struct Capture {
-    producer: rtrb::Producer<f32>,
-    dropped: AtomicU64,
-}
-
-unsafe extern "C-unwind" fn io_proc(
-    _device: AudioObjectID,
-    _now: NonNull<AudioTimeStamp>,
-    input: NonNull<AudioBufferList>,
-    _input_time: NonNull<AudioTimeStamp>,
-    _output: NonNull<AudioBufferList>,
-    _output_time: NonNull<AudioTimeStamp>,
-    client: *mut c_void,
-) -> i32 {
-    let capture = unsafe { &mut *(client as *mut Capture) };
-    let list = unsafe { input.as_ref() };
-    let buffers =
-        unsafe { std::slice::from_raw_parts(list.mBuffers.as_ptr(), list.mNumberBuffers as usize) };
-    // моно-tap - один буфер с одним каналом; иначе каналы смешиваются (буферы и чередование)
-    let channels: usize = buffers
-        .iter()
-        .map(|b| b.mNumberChannels.max(1) as usize)
-        .sum();
-    let Some(first) = buffers.first() else {
-        return 0;
-    };
-    let frames = first.mDataByteSize as usize / 4 / first.mNumberChannels.max(1) as usize;
-    let Ok(mut chunk) = capture.producer.write_chunk_uninit(frames) else {
-        capture.dropped.fetch_add(frames as u64, Ordering::Relaxed);
-        return 0;
-    };
-    let (a, b) = chunk.as_mut_slices();
-    for (frame, slot) in a.iter_mut().chain(b.iter_mut()).enumerate() {
-        let mut sum = 0.0f32;
-        for buffer in buffers {
-            let width = buffer.mNumberChannels.max(1) as usize;
-            if buffer.mData.is_null() || (buffer.mDataByteSize as usize) < (frame + 1) * width * 4 {
-                continue;
-            }
-            let data = buffer.mData as *const f32;
-            for channel in 0..width {
-                sum += unsafe { *data.add(frame * width + channel) };
-            }
-        }
-        slot.write(sum / channels as f32);
-    }
-    unsafe { chunk.commit_all() };
-    0
 }
 
 fn key(name: &CStr) -> Retained<NSString> {
@@ -202,8 +138,6 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         destroy,
         tap: 0,
         device: 0,
-        proc_id: None,
-        started: false,
     };
     check(
         unsafe { create(Some(&description), &mut tap.tap) },
@@ -249,44 +183,15 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
     )?;
 
     let rate = format.mSampleRate;
-    let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_S);
-    let capture = Box::into_raw(Box::new(Capture {
-        producer,
-        dropped: AtomicU64::new(0),
-    }));
-    let result = (|| {
-        check(
-            unsafe {
-                AudioDeviceCreateIOProcID(
-                    tap.device,
-                    Some(io_proc),
-                    capture.cast(),
-                    NonNull::from(&mut tap.proc_id),
-                )
-            },
-            "IOProc",
-        )?;
-        check(
-            unsafe { AudioDeviceStart(tap.device, tap.proc_id) },
-            "запуск захвата",
-        )?;
-        tap.started = true;
-        let out_rate = options.rate.map_or(rate, f64::from);
-        eprintln!(
-            "# bormo-native: звук выхода через process tap, {rate} Гц{}",
-            if out_rate == rate {
-                String::new()
-            } else {
-                format!(" -> {out_rate} Гц")
-            }
-        );
-        pump(consumer, Resampler::new(rate, out_rate), out_rate, &closed)
-    })();
-    drop(tap); // сначала остановить IOProc, потом освобождать его состояние
-    let capture = unsafe { Box::from_raw(capture) };
-    let dropped = capture.dropped.load(Ordering::Relaxed);
-    if dropped > 0 {
-        eprintln!("# bormo-native: потеряно {dropped} отсчётов - stdout не успевал");
-    }
-    result
+    let out_rate = options.rate.map_or(rate, f64::from);
+    eprintln!(
+        "# bormo-native: звук выхода через process tap, {rate} Гц{}",
+        if out_rate == rate {
+            String::new()
+        } else {
+            format!(" -> {out_rate} Гц")
+        }
+    );
+    // IOProc останавливается раньше, чем разбирается составное устройство (drop tap - после)
+    capture(tap.device, rate, out_rate, &closed)
 }
