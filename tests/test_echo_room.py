@@ -1,0 +1,150 @@
+"""Подавитель эха и перебивание в разных комнатах - без звуковых устройств (tests/room.py).
+
+Звучит "агент" (образец), микрофон слышит его эхо через модель комнаты: отзвук,
+искажения и полосу динамика, расхождение часов, шум. Пользователь говорит поверх.
+Проверяется обработка: WebRTC AEC3 (hub.EchoCanceller), решение о перебивании
+(hub.BargeIn) и очистка дорожки микрофона записи (transcribe.cancel_echo).
+"""
+
+import unittest
+
+import numpy as np
+
+from bormotograf import hub, stt
+from tests.room import ROOMS, Room
+from tests.test_hub import voiced
+
+R = stt.RATE
+AGENT_S = 8.0
+USER_AT = 4.0
+ECHO_ONLY = (2.0, 3.9)  # агент говорит, пользователь молчит; подавитель уже сошёлся
+USER_SPAN = (4.1, 4.7)  # пользователь говорит поверх агента
+
+
+def agent():
+    return voiced(list(np.arange(0.0, AGENT_S - 0.5, 0.6)), AGENT_S, 120, seed=4)
+
+
+def user(level=0.15):
+    return voiced([USER_AT], AGENT_S, 210, level=level, seed=5)
+
+
+def span(x, a_b):
+    return x[int(a_b[0] * R):int(a_b[1] * R)]
+
+
+def kept_db(out, near, a_b, max_lag_s=0.03):
+    """Сколько голоса пользователя осталось после подавителя: проекция на него, дБ.
+    Подавитель с фильтром низких частот сдвигает звук на 9-15 мс и меняет знак - проекция по
+    лучшему сдвигу."""
+    a, b = int(a_b[0] * R), int(a_b[1] * R)
+    n = near[a:b].astype(np.float64)
+    lag = int(max_lag_s * R)
+    o = out[a - lag:b + lag].astype(np.float64)
+    best = np.max(np.abs(np.correlate(o, n, "valid")))
+    return 20 * np.log10(best / np.dot(n, n) + 1e-9)
+
+
+def barge_in(raw, after, ref):
+    """Когда сработало бы перебивание: как Source._watch_barge_in в hub, агент звучит с 0 с.
+    Первая секунда - только запомнить остаток эха. Время срабатывания или None."""
+    seg = stt.Segmenter(lambda *_: None, clock=lambda: 0.0)
+    barge = hub.BargeIn()
+    for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
+        frame = slice(k, k + stt.FRAME)
+        seg.push(after[frame])
+        if k / R < hub.BARGE_GRACE_S:
+            barge.learn(after[frame], ref[frame])
+            barge.reset()
+        elif barge.push(raw[frame], after[frame], seg.threshold(), ref[frame]):
+            return (k + stt.FRAME) / R
+    return None
+
+
+@unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+class RoomEchoTest(unittest.TestCase):
+    def run_room(self, room, near=None):
+        ref = agent()
+        raw = room.mic(ref, near)
+        return ref, raw, hub.EchoCanceller().process(raw, ref)
+
+    def test_echo_removed(self):
+        """Эхо срезано на 20 дБ, а в шуме - до уровня шума."""
+        for name, room in ROOMS.items():
+            with self.subTest(name):
+                _, raw, out = self.run_room(room)
+                echo, left = stt.level_db(span(raw, ECHO_ONLY)), stt.level_db(span(out, ECHO_ONLY))
+                self.assertLess(left, max(echo - 20, room.noise_db + 6), f"эхо {echo:.1f}, осталось {left:.1f}")
+
+    def test_user_kept_over_echo(self):
+        """Пользователь громче эха: его голос почти не тронут (-4 дБ)."""
+        for name, room in ROOMS.items():
+            if room.coupling > 0.3:
+                continue  # эхо громче пользователя - test_loud_echo_user_barge_in
+            with self.subTest(name):
+                near = user()
+                _, _, out = self.run_room(room, near)
+                self.assertGreater(kept_db(out, near, USER_SPAN), -4)
+
+    def test_loud_echo_user_barge_in(self):
+        """Эхо на 5 дБ громче пользователя (громкий динамик рядом): AEC3 при двойной речи глушит
+        и его, на 10-20 дБ, но перебить голосом можно - остаток эха известен (#118)."""
+        near = user()
+        ref, raw, out = self.run_room(ROOMS["громкий динамик"], near)
+        self.assertLess(kept_db(out, near, USER_SPAN), -10)
+        at = barge_in(raw, out, ref)
+        self.assertIsNotNone(at)
+        self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
+
+    def test_agent_alone_not_barge_in(self):
+        """Один агент - не перебивание ни в одной комнате: ответ не обрывается своим голосом."""
+        for name, room in ROOMS.items():
+            with self.subTest(name):
+                ref, raw, out = self.run_room(room)
+                self.assertIsNone(barge_in(raw, out, ref))
+
+    def test_user_barge_in(self):
+        """Пользователь заговорил поверх агента: перебивание - в первую секунду его речи."""
+        for name, room in ROOMS.items():
+            with self.subTest(name):
+                ref, raw, out = self.run_room(room, user())
+                at = barge_in(raw, out, ref)
+                self.assertIsNotNone(at)
+                self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
+
+    def test_quiet_user_barge_in(self):
+        """Тихий пользователь (на 10 дБ тише обычного) в обычной комнате - тоже перебивает."""
+        ref, raw, out = self.run_room(ROOMS["комната с отзвуком"], user(level=0.05))
+        self.assertIsNotNone(barge_in(raw, out, ref))
+
+
+@unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+class RecordingRoomTest(unittest.TestCase):
+    """Дорожка микрофона записи bormo record: звук собеседников вычитается в любой комнате."""
+
+    def test_cancel_echo(self):
+        from bormotograf.transcribe import cancel_echo
+
+        # запись длиннее окна проверки эха (5 с): пользователь говорит в одном окне из четырёх
+        out = voiced(list(np.arange(0.0, 19.5, 0.6)), 20.0, 120, seed=4)
+        near = voiced([USER_AT], 20.0, 210, level=0.15, seed=5)
+        for name, room in ROOMS.items():
+            if room.coupling > 0.3:
+                continue
+            with self.subTest(name):
+                clean = cancel_echo(room.mic(out, near), out)
+                raw = room.mic(out)
+                self.assertLess(stt.level_db(span(clean, ECHO_ONLY)), stt.level_db(span(raw, ECHO_ONLY)) - 10)
+                self.assertGreater(kept_db(clean, near, USER_SPAN), -6)
+
+    def test_headphones(self):
+        """Наушники: эха нет - дорожка не трогается."""
+        from bormotograf.transcribe import cancel_echo
+
+        out = agent()
+        mic = Room(coupling=0.0).mic(out, user())
+        self.assertIs(cancel_echo(mic, out), mic)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,7 @@ from unittest import mock
 import numpy as np
 
 from bormotograf import hub, journal, stt
+from tests.room import Room
 
 
 def bursts(starts, total_s, level=0.3, length_s=0.6, seed=0):
@@ -404,11 +405,12 @@ class HubTest(unittest.TestCase):
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его.
         """
         agent = voiced(list(np.arange(0.0, agent_s - 0.5, 0.6)), agent_s, 120, seed=4)
-        start, delay = int(0.5 * stt.RATE), int(0.04 * stt.RATE)
+        start = int(0.5 * stt.RATE)
         mic = bursts([], 5.0, seed=5)
         if user_at is not None:
             mic += voiced([user_at], 5.0, 210, level=user_level, seed=5)
-        mic[start + delay:start + delay + len(agent)] += agent * coupling
+        # эхо через комнату: задержка 40 мс, отражения и отзвук (tests/room.py)
+        mic[start:start + len(agent)] += Room(coupling=coupling, rt60_s=0.3, reverb_db=-6.0, seed=3).echo(agent)
         FakeCapture.signals = {"mic": mic.astype(np.float32)}
         self.playback = True  # отметки воспроизведения: агент говорит
         self.hub.subscribe([("mic", None, None)], self.send, interrupt=interrupt)
