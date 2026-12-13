@@ -275,10 +275,15 @@ def default_canceller():
 class BargeIn:
     """Пользователь заговорил поверх ответа агента: микрофон после подавителя.
 
-    Голос агента подавитель срезает на 10-15 дБ от сырого микрофона, речь
-    пользователя - на 1-5 дБ. Перебил - если за BARGE_FRAMES кадров речь
-    занимает BARGE_SPEECH кадров, а подавитель срезал меньше AEC_REMOVED_DB,
-    и ответ звучит дольше BARGE_GRACE_S.
+    Перебил - если за BARGE_FRAMES кадров речь занимает BARGE_SPEECH кадров и
+    ответ звучит дольше BARGE_GRACE_S.
+
+    Пока остаток эха не известен (первые ECHO_MIN_FIT кадров), речь - ещё и
+    если подавитель срезал меньше AEC_REMOVED_DB: голос агента он срезает на
+    10-15 дБ от сырого микрофона, речь пользователя - на 1-5 дБ. Когда остаток
+    известен, это сравнение не нужно и мешает: в комнате с отзвуком AEC3 при
+    двойной речи срезает и пользователя на 9-13 дБ, а при громком динамике - на
+    15-20 дБ, и перебить не удавалось (#118).
 
     Речь - кадр выше порога нарезчика и громче ожидаемого остатка эха на
     ECHO_MARGIN_DB. Остаток эха - насколько микрофон после подавителя тише
@@ -310,9 +315,11 @@ class BargeIn:
         after_db, echo_db = self.learn(after, ref) if ref is not None else (level_db(after), None)
         speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
         self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
-                            np.mean(after.astype(np.float64) ** 2)))
+                            np.mean(after.astype(np.float64) ** 2), echo_db is not None))
         if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
             return False
+        if all(f[3] for f in self.frames):  # остаток эха известен во всём окне: речь уже громче его
+            return True
         before = 10 * np.log10(sum(f[1] for f in self.frames) + 1e-12)
         kept = 10 * np.log10(sum(f[2] for f in self.frames) + 1e-12)
         return kept - before > -AEC_REMOVED_DB
