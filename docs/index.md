@@ -220,6 +220,7 @@ bormo say -o ответ.ogg "текст"            # в файл: wav, ogg, mp3
 bormo chat                                # фразы с микрофона в stdout
 bormo live -o встреча.txt                 # расшифровка звонка
 bormo record                              # запись звонка: звук и экраны
+bormo stop                                # остановить все процессы bormo
 bormo update                              # обновить утилиту
 bormo mcp                                 # MCP-сервер для агентов
 ```
@@ -374,6 +375,17 @@ bormo serve --idle 120   # и не выходить 2 часа простоя
 bormo serve --status     # запущен ли, сколько запросов в работе и подписок
 bormo serve --stop       # остановить
 ```
+
+`bormo stop` останавливает всё сразу, по порядку:
+
+* идущую запись - как `bormo record --stop`, файл закрывается правильно;
+* фоновый процесс - как `bormo serve --stop`;
+* остальные процессы bormo этого пользователя (`chat` в другом окне,
+  зависшую команду, оставшийся помощник `bormo-native`) - сигналом TERM,
+  а через 5 с - KILL.
+
+`bormo mcp` она не трогает: его запускает и держит клиент,
+без него у агента пропали бы инструменты bormo.
 
 Для поиска ошибок есть `bormo serve --foreground`:
 процесс работает в этом терминале и пишет журнал на экран.
@@ -1101,6 +1113,8 @@ uv sync
   фоновый процесс `bormo serve`: озвучка и распознавание.
 * [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/supervisor.py) -
   сторож фонового процесса: перезапуск рабочего, процессы захвата.
+* [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stopall.py) -
+  `bormo stop`: запись, фоновый процесс и остальные процессы bormo.
 * [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/hub.py) -
   звук в фоновом процессе: подписки `chat` и `live`, фразы, подавитель эха.
 * [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/capture.py),

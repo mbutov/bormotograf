@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | update | devices | say | serve | chat | live | record | transcribe | speakers | name | voices | mcp."""
+"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | mcp."""
 
 import argparse
 import os
@@ -93,6 +93,9 @@ def main():
     p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
     p.add_argument("--idle", type=float, help="выйти после стольких минут простоя (по умолчанию 30)")
     p.add_argument("--foreground", action="store_true", help="в этом терминале, до Ctrl+C: для отладки")
+
+    sub.add_parser("stop", help="остановить всё: запись (файл закроется правильно), фоновый процесс, "
+                                "остальные процессы bormo, кроме bormo mcp")
 
     p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
@@ -230,6 +233,10 @@ def main():
         if args.status:
             sys.exit(server.status())
         sys.exit(server.serve(args.idle) if args.foreground else server.start(args.idle))
+    elif args.command == "stop":
+        from .stopall import stop_all
+
+        sys.exit(stop_all())
     elif args.command == "chat":
         from .talk import chat
 

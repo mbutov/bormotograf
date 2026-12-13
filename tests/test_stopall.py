@@ -1,0 +1,91 @@
+"""bormo stop (#116): какие процессы - bormo, кого не трогать, остановка."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bormotograf import stopall
+
+APP = "/Users/u/Library/Application Support/bormotograf/Бормотограф.app/Contents/MacOS/bormo-native"
+
+
+class IsBormoTest(unittest.TestCase):
+    def test_bormo_processes(self):
+        for exe, line in [
+            ("bormo", "/usr/bin/python3 /home/u/.local/bin/bormo chat"),  # Linux: comm скрипта
+            ("python3", "/usr/bin/python3 -m bormotograf.supervisor --idle 30"),
+            ("/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+             "/opt/homebrew/bin/python3.13 /Users/u/.local/bin/bormo live -o x.txt"),
+            ("python.exe", '"C:\\Users\\u\\venv\\Scripts\\python.exe" "C:\\Users\\u\\venv\\Scripts\\bormo.exe" chat'),
+            ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" record'),
+            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.capture stream"),
+            ("bormo-native.exe", "bormo-native.exe mic --aec"),
+        ]:
+            self.assertTrue(stopall.is_bormo(exe, line), line)
+
+    def test_other_processes(self):
+        for exe, line in [
+            ("git", "git commit -m fix bormo stop"),
+            ("vim", "vim bormo"),
+            ("python3", "python3 /tmp/aec_bench.py"),
+            ("python3", "python3 -m pytest tests/test_bormotograf.py"),
+            ("bash", "bash -c bormo say привет"),
+            ("cargo", "cargo build -p bormo-native"),
+        ]:
+            self.assertFalse(stopall.is_bormo(exe, line), line)
+
+
+class TargetsTest(unittest.TestCase):
+    TABLE = (
+        (1, 0, "init", "init"),
+        (10, 1, "zsh", "zsh"),
+        (11, 10, "bormo.exe", "bormo.exe stop"),  # лаунчер команды stop
+        (12, 11, "python", "python bormo.exe stop"),  # сама команда stop
+        (20, 1, "bormo", "python3 /bin/bormo record"),
+        (21, 20, "ffmpeg", "ffmpeg -i tcp://127.0.0.1:5000 fd:"),  # потомок - тоже
+        (30, 1, "bormo", "python3 /bin/bormo mcp"),  # клиент держит
+        (31, 30, "python3", "python3 -m bormotograf.supervisor"),
+        (40, 1, "bormo", "python3 /bin/bormo chat"),
+        (41, 40, "bormo-native", "bormo-native mic --rate 16000"),
+        (50, 1, "firefox", "firefox"),
+    )
+
+    def test_bormo_and_children_except_self_and_mcp(self):
+        self.assertEqual(sorted(stopall.targets(self.TABLE, 12)), [20, 21, 31, 40, 41])
+
+    def test_spared_recording(self):
+        """Запись ещё дописывает файл: её и её процессы не трогать."""
+        self.assertEqual(sorted(stopall.targets(self.TABLE, 12, spare=[20])), [31, 40, 41])
+
+
+class ProcessesTest(unittest.TestCase):
+    def test_finds_running_bormo_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "bormo"
+            script.write_text("import time\ntime.sleep(60)\n", encoding="utf-8")
+            proc = subprocess.Popen([sys.executable, str(script)])
+            self.addCleanup(proc.wait)
+            self.addCleanup(proc.kill)
+            time.sleep(0.3)
+            table = stopall.processes()
+            pids = {pid for pid, *_ in table}
+            self.assertIn(os.getpid(), pids)
+            self.assertIn(proc.pid, stopall.targets(table, os.getpid()))
+
+            # остановка - только подменного: настоящие процессы bormo на этой машине не трогать
+            with mock.patch.object(stopall, "processes", return_value=[r for r in table if r[0] == proc.pid]), \
+                    mock.patch("bormotograf.record.running", return_value=None), \
+                    mock.patch("bormotograf.server.stop") as server_stop, \
+                    mock.patch.object(stopall, "GRACE_S", 0.5):  # свой потомок до wait - зомби, "жив"
+                self.assertEqual(stopall.stop_all(), 0)
+            server_stop.assert_called_once_with(quiet=True)
+            proc.wait(5)
+
+
+if __name__ == "__main__":
+    unittest.main()
