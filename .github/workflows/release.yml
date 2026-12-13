@@ -12,8 +12,9 @@
 # с каждым выпуском, и macOS заново спрашивала бы разрешения у приложения
 # "Бормотограф". Версия у него - по счётчику bormo (#114): изменился native/ -
 # выходят оба с версией метки (0.21.0 и 0.21.0), не менялся - только bormo
-# (0.22.0), он закрепляет прежний помощник (0.21.0). Собирают и публикуют
-# помощника, только если его версии ещё нет на PyPI, и тогда она - версия метки.
+# (0.22.0), он закрепляет прежний помощник (0.21.0), а native/ с метки 0.21.0
+# меняться не должен. Собирают и публикуют помощника, когда его версия - версия
+# метки и её ещё нет на PyPI.
 
 name: release
 
@@ -36,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0  # история native/: изменился ли он после подъёма версии помощника
+          fetch-depth: 0  # метки выпусков: изменился ли native/ после выпуска закреплённого помощника
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json
         run: |
@@ -50,24 +51,28 @@ jobs:
             grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
           done
           grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
-      - name: Версия помощника поднята после изменений в native/, закреплена в pyproject.toml; новый помощник - с версией метки
+      - name: Помощник - с версией этого выпуска, если менялся; иначе прежний, без изменений с его выпуска
         id: native
         run: |
           N=$(sed -n 's/^version = "\(.*\)"/\1/p' native/pyproject.toml)
           grep -qx "version = \"$N\"" native/bormo-native/Cargo.toml || { echo "в native/bormo-native/Cargo.toml другая версия, нужна $N, как в native/pyproject.toml"; exit 1; }
           grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
-          BUMP=$(git log -1 --format=%H -G '^version = ' -- native/pyproject.toml)
-          if ! git diff --quiet "$BUMP" HEAD -- native ':(exclude)native/README.md'; then
-            echo "native/ изменился после подъёма версии помощника до $N ($BUMP) - поднимите её до версии выпуска:"
-            git diff --stat "$BUMP" HEAD -- native ':(exclude)native/README.md'
-            exit 1
-          fi
-          if curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json"; then
-            echo "bormotograf-native $N уже на PyPI - помощник не собирается"
-            echo "new=false" >> "$GITHUB_OUTPUT"
+          if [ "$N" = "$GITHUB_REF_NAME" ]; then
+            if curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json"; then
+              echo "bormotograf-native $N уже на PyPI (повтор выпуска) - помощник не собирается"
+              echo "new=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "new=true" >> "$GITHUB_OUTPUT"
+            fi
           else
-            [ "$N" = "$GITHUB_REF_NAME" ] || { echo "новый помощник $N, а метка $GITHUB_REF_NAME: версия помощника - версия этого выпуска"; exit 1; }
-            echo "new=true" >> "$GITHUB_OUTPUT"
+            # помощник не выходит: закреплён прежний, и native/ с его выпуска (метка $N) не менялся
+            if ! git diff --quiet "$N" HEAD -- native ':(exclude)native/README.md'; then
+              echo "native/ изменился после выпуска помощника $N - поставьте ему версию этого выпуска, $GITHUB_REF_NAME:"
+              git diff --stat "$N" HEAD -- native ':(exclude)native/README.md'
+              exit 1
+            fi
+            curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json" || { echo "bormotograf-native $N нет на PyPI"; exit 1; }
+            echo "new=false" >> "$GITHUB_OUTPUT"
           fi
       - run: uv build
       # Расширение Claude Desktop: не в dist/ - оттуда всё уходит на PyPI
