@@ -30,6 +30,8 @@ MIX_TRACK = "вместе"
 ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом
 ECHO_LAG_S = 0.5  # задержка эха: буфер вывода и путь от динамика до микрофона
 AEC_BLOCK = 160  # кадр подавителя эха, 10 мс
+AEC_WARM_S = 10.0  # подавитель сначала проходит столько записи вхолостую: узнаёт путь эха (#122)
+QUIET_OUT_DB = -50.0  # собеседник тише - вычитать нечего
 ECHO_ENVELOPE = 0.6  # огибающие так похожи - эхо, даже если текст распознан иначе
 ECHO_ENVELOPE_TEXT = 0.3  # при совпадении слов: "Кирилл, привет" в ответ на "Привет" - не эхо
 
@@ -153,33 +155,33 @@ def drop_echo(mine, theirs, mic=None, out=None):
     return kept
 
 
-def has_echo(mic, out, window_s=5.0):
-    """В микрофоне слышен собеседник из динамиков: огибающая микрофона повторяет выход
-    в большинстве окон, где собеседник говорит (на записях: динамики - 0.77, наушники - 0)."""
-    n = int(window_s * stt.RATE)
-    similar = [echo_similarity(mic[a:a + n], out[a:a + n])
-               for a in range(0, min(len(mic), len(out)) - n + 1, n) if stt.level_db(out[a:a + n]) > -50]
-    return bool(similar) and float(np.median(similar)) > ECHO_ENVELOPE_TEXT
-
-
 def cancel_echo(mic, out):
     """Микрофон без звука собеседников из динамиков: подавитель эха WebRTC AEC3, как в live.
 
     Дорожки записи bormo record идут по одним часам, звук собеседников - образец
     для вычитания. Без этого речь пользователя, звучавшая поверх эха, пропадала
     вместе с ним: фраза целиком повторяет громкость выхода и отсеивается как эхо.
-    Без эха (наушники) подавитель не нужен и при двойной речи только глушит
-    пользователя; без пакета livekit - микрофон как есть.
+
+    Подавитель - всегда, когда собеседник звучит: есть ли эхо, по громкости не
+    понять - в гулкой комнате и когда пользователь часто говорит поверх
+    собеседника, огибающие эха и наушников почти одинаковы (#122). Сначала он
+    проходит начало записи (AEC_WARM_S) вхолостую: пока он не узнал путь эха,
+    он глушит и пользователя - в наушниках первые фразы целиком. Без пакета
+    livekit или когда собеседник молчит - микрофон как есть.
     """
     from .hub import default_canceller
 
     canceller = default_canceller()
-    if canceller is None or not has_echo(mic, out):
+    if canceller is None or not len(out) or stt.level_db(out) <= QUIET_OUT_DB:
         return mic
     n = -(-len(mic) // AEC_BLOCK) * AEC_BLOCK  # подавитель берёт кадры по 10 мс
+    padded = np.pad(mic, (0, n - len(mic)))
     ref = np.zeros(n, dtype=np.float32)
     ref[:min(len(out), n)] = out[:n]
-    return canceller().process(np.pad(mic, (0, n - len(mic))), ref)[:len(mic)]
+    aec = canceller()
+    warm = min(n, int(AEC_WARM_S * stt.RATE) // AEC_BLOCK * AEC_BLOCK)
+    aec.process(padded[:warm], ref[:warm])
+    return aec.process(padded, ref)[:len(mic)]
 
 
 def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them):

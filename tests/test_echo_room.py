@@ -123,27 +123,49 @@ class RecordingRoomTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record: звук собеседников вычитается в любой комнате."""
 
     def test_cancel_echo(self):
+        """Короткая запись: пользователь сказал одну фразу поверх собеседника."""
         from bormotograf.transcribe import cancel_echo
 
-        # запись длиннее окна проверки эха (5 с): пользователь говорит в одном окне из четырёх
-        out = voiced(list(np.arange(0.0, 19.5, 0.6)), 20.0, 120, seed=4)
-        near = voiced([USER_AT], 20.0, 210, level=0.15, seed=5)
+        out, near = agent(), user()
         for name, room in ROOMS.items():
             if room.coupling > 0.3:
-                continue
+                continue  # эхо громче пользователя - AEC3 глушит и его, test_loud_echo_user_barge_in
             with self.subTest(name):
                 clean = cancel_echo(room.mic(out, near), out)
                 raw = room.mic(out)
                 self.assertLess(stt.level_db(span(clean, ECHO_ONLY)), stt.level_db(span(raw, ECHO_ONLY)) - 10)
                 self.assertGreater(kept_db(clean, near, USER_SPAN), -6)
 
+    def test_cancel_echo_double_talk(self):
+        """Пользователь говорит поверх собеседника каждые 1.5 с: по громкости эхо не отличить
+        от наушников, подавитель всё равно вычитает его (#122) и голос сохраняет с первой фразы."""
+        from bormotograf.transcribe import cancel_echo
+
+        total = 12.0
+        out = voiced(list(np.arange(0.0, total - 0.5, 0.6)), total, 120, seed=4)
+        starts = list(np.arange(0.5, total - 0.6, 1.5))
+        near = voiced(starts, total, 210, level=0.15, seed=5)
+        for name, room in ROOMS.items():
+            if room.coupling > 0.3:
+                continue
+            with self.subTest(name):
+                clean = cancel_echo(room.mic(out, near), out)
+                raw = room.mic(out)
+                for t in starts:
+                    self.assertGreater(kept_db(clean, near, (t + 0.1, t + 0.55)), -6, t)
+                    gap = (t + 0.7, t + 1.4)  # пользователь молчит
+                    self.assertLess(stt.level_db(span(clean, gap)), stt.level_db(span(raw, gap)) - 10, t)
+
     def test_headphones(self):
-        """Наушники: эха нет - дорожка не трогается."""
+        """Наушники: эха нет, голос пользователя не тронут с первой фразы."""
         from bormotograf.transcribe import cancel_echo
 
         out = agent()
-        mic = Room(coupling=0.0).mic(out, user())
-        self.assertIs(cancel_echo(mic, out), mic)
+        starts = [0.3, 1.8, 4.0]
+        near = voiced(starts, AGENT_S, 210, level=0.15, seed=5)
+        clean = cancel_echo(Room(coupling=0.0).mic(out, near), out)
+        for t in starts:
+            self.assertGreater(kept_db(clean, near, (t + 0.1, t + 0.55)), -4, t)
 
 
 if __name__ == "__main__":

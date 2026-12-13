@@ -57,13 +57,25 @@ class CancelEchoTest(unittest.TestCase):
         c = int(5.3 * stt.RATE)  # пользователь
         self.assertGreater(stt.level_db(clean[c:c + 4000]), stt.level_db(user[c:c + 4000]) - 6)
 
-    def test_headphones_unchanged(self):
+    def test_headphones_user_kept(self):
+        """Наушники: эха нет, подавитель после прогрева не трогает голос с первой фразы (#122)."""
+        from bormotograf import stt
         from bormotograf.transcribe import cancel_echo
         from tests.test_hub import voiced
 
-        out = voiced([0.5, 1.5], 3.0, 120, seed=4)
-        mic = voiced([0.8, 2.0], 3.0, 210, seed=5)  # эха нет
-        self.assertIs(cancel_echo(mic, out), mic)
+        out = voiced([0.5, 1.5, 2.5], 4.0, 120, seed=4)
+        mic = voiced([0.3, 2.0], 4.0, 210, level=0.1, seed=5)  # эха нет
+        clean = cancel_echo(mic, out)
+        for t in (0.3, 2.0):
+            a, b = int((t + 0.05) * stt.RATE), int((t + 0.5) * stt.RATE)
+            self.assertGreater(stt.level_db(clean[a:b]), stt.level_db(mic[a:b]) - 4, t)
+
+    def test_silent_out_unchanged(self):
+        from bormotograf.transcribe import cancel_echo
+        from tests.test_hub import voiced
+
+        mic = voiced([0.8, 2.0], 3.0, 210, seed=5)
+        self.assertIs(cancel_echo(mic, np.zeros_like(mic)), mic)
 
 
 if __name__ == "__main__":
