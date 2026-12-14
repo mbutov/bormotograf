@@ -163,6 +163,24 @@ class AppTest(unittest.TestCase):
         native.app.cache_clear()
         self.addCleanup(native.app.cache_clear)
 
+    def test_failed_signing_leaves_nothing(self):
+        """codesign упал: недособранное приложение не остаётся, остатки умерших сборок убираются (#154)."""
+        import subprocess
+
+        support = self.root / "support"
+        support.mkdir()
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        (support / f".{native.APP}.{dead.pid}" / "Contents").mkdir(parents=True)  # умер посреди сборки
+
+        def failing(cmd, *args, **kwargs):
+            raise subprocess.CalledProcessError(1, cmd)
+
+        with mock.patch.object(native.subprocess, "run", side_effect=failing), \
+                mock.patch("sys.stderr"):
+            self.assertIsNone(native.app())
+        self.assertEqual([p.name for p in support.iterdir() if p.name.startswith(f".{native.APP}")], [])
+
     def test_bundle(self):
         exe = native.app()
         bundle = self.root / "support" / "Бормотограф.app"

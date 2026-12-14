@@ -155,22 +155,36 @@ def _build_app(helper):
         fcntl.flock(lock, fcntl.LOCK_EX)  # два процесса bormo разом собирают одно приложение по очереди
         if fresh():
             return exe
+        _remove_stale(root)
         tmp = root / f".{APP}.{os.getpid()}"
         shutil.rmtree(tmp, ignore_errors=True)
-        (tmp / "Contents" / "MacOS").mkdir(parents=True)
-        (tmp / "Contents" / "Resources").mkdir()
-        shutil.copy2(helper, tmp / "Contents" / "MacOS" / NAME)
-        (tmp / "Contents" / "Info.plist").write_bytes(plist)
-        shutil.copy2(ICON, tmp / "Contents" / "Resources" / ICON.name)
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(tmp)], check=True,
-                       capture_output=True, timeout=60)
-        old = root / f".{APP}.old.{os.getpid()}"
-        if bundle.exists():
-            bundle.rename(old)  # запущенное из старого приложения работает дальше
-        tmp.rename(bundle)
-        stamp.write_text(digest + "\n", encoding="utf-8")
-        shutil.rmtree(old, ignore_errors=True)
+        try:
+            (tmp / "Contents" / "MacOS").mkdir(parents=True)
+            (tmp / "Contents" / "Resources").mkdir()
+            shutil.copy2(helper, tmp / "Contents" / "MacOS" / NAME)
+            (tmp / "Contents" / "Info.plist").write_bytes(plist)
+            shutil.copy2(ICON, tmp / "Contents" / "Resources" / ICON.name)
+            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(tmp)], check=True,
+                           capture_output=True, timeout=60)
+            old = root / f".{APP}.old.{os.getpid()}"
+            if bundle.exists():
+                bundle.rename(old)  # запущенное из старого приложения работает дальше
+            tmp.rename(bundle)
+            stamp.write_text(digest + "\n", encoding="utf-8")
+            shutil.rmtree(old, ignore_errors=True)
+        finally:  # codesign упал: недособранное приложение не оставлять (#154)
+            shutil.rmtree(tmp, ignore_errors=True)
     return exe
+
+
+def _remove_stale(root):
+    """Остатки сборок приложения от процессов, которые умерли посреди неё (#154)."""
+    from . import models
+
+    for leftover in root.glob(f".{APP}.*"):
+        pid = leftover.name.rsplit(".", 1)[-1]
+        if pid.isdigit() and int(pid) != os.getpid() and not models.pid_alive(int(pid)):
+            shutil.rmtree(leftover, ignore_errors=True)
 
 
 def in_app():

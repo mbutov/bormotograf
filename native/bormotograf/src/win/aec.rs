@@ -136,10 +136,14 @@ fn boolean(value: bool) -> PROPVARIANT {
 }
 
 fn same_id(device: &IMMDevice, id: &str) -> bool {
-    unsafe { device.GetId() }
+    let Ok(name) = (unsafe { device.GetId() }) else {
+        return false;
+    };
+    let same = unsafe { name.to_string() }
         .ok()
-        .and_then(|name| unsafe { name.to_string() }.ok())
-        .is_some_and(|name| name.eq_ignore_ascii_case(id))
+        .is_some_and(|name| name.eq_ignore_ascii_case(id));
+    unsafe { CoTaskMemFree(Some(name.0 as *const _)) }; // строку GetId освобождает вызывающий (#154)
+    same
 }
 
 /// Устройство по id (без учёта регистра: в Windows id пишут и так, и так) и его номер в списке
@@ -320,6 +324,11 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
             let flags = out[0].dwStatus;
             unsafe { std::mem::ManuallyDrop::drop(&mut out[0].pBuffer) };
             match result {
+                // тишина на выход прервалась (устройство пропало): подавитель больше ничего не
+                // отдаст - ошибка, а не молчание без конца потока (#154)
+                Err(e) if e.code().0 as u32 == NO_LOOPBACK && render.is_finished() => {
+                    return Err("тишина на выход прервалась - подавитель не отдаёт микрофон".into());
+                }
                 // на выходе ещё ничего не играет (тишина только запускается) - данных пока нет
                 Err(e) if e.code().0 as u32 == NO_LOOPBACK => break,
                 other => other.map_err(|e| format!("подавитель эха: {e}"))?,
