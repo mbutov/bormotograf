@@ -113,11 +113,27 @@ fn spawn_wait(
     }
     let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
     let mut pid: libc::pid_t = 0;
+    // сигнал между запуском и CHILD.store терялся бы: на это время они задержаны, а потомок
+    // получает прежнюю маску (#153)
+    let mut blocked: libc::sigset_t = 0;
+    let mut previous: libc::sigset_t = 0;
     let code = unsafe {
+        libc::sigemptyset(&mut blocked);
+        for signal in FORWARDED {
+            libc::sigaddset(&mut blocked, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, &mut previous);
         libc::posix_spawnattr_init(&mut attr);
         if let Some(disclaim) = disclaim {
             disclaim(&mut attr, 1);
         }
+        let mut flags: libc::c_short = 0;
+        libc::posix_spawnattr_getflags(&attr, &mut flags);
+        libc::posix_spawnattr_setflags(
+            &mut attr,
+            flags | libc::POSIX_SPAWN_SETSIGMASK as libc::c_short,
+        );
+        libc::posix_spawnattr_setsigmask(&mut attr, &previous);
         let code = libc::posix_spawnp(
             &mut pid,
             args[0].as_ptr(),
@@ -127,6 +143,10 @@ fn spawn_wait(
             envp.as_ptr(),
         );
         libc::posix_spawnattr_destroy(&mut attr);
+        if code == 0 {
+            CHILD.store(pid, Ordering::SeqCst);
+        }
+        libc::pthread_sigmask(libc::SIG_SETMASK, &previous, ptr::null_mut());
         code
     };
     if code != 0 {
@@ -135,7 +155,6 @@ fn spawn_wait(
             std::io::Error::from_raw_os_error(code)
         ));
     }
-    CHILD.store(pid, Ordering::SeqCst);
     let mut status: c_int = 0;
     loop {
         if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {

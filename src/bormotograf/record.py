@@ -651,9 +651,10 @@ def wait(proc, feeders):
                 asked.set()
         except KeyboardInterrupt:
             asked.set()
-            if not WINDOWS and not grace:
+            if not (WINDOWS or MACOS) and not grace:
                 # Ctrl+C в терминале ffmpeg получил сам и закрывает файл. Но сигнал мог прийти только
-                # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим
+                # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим.
+                # В macOS ffmpeg в своей сессии (#153): передать сразу
                 grace = time.monotonic() + 1
         if kill_at and time.monotonic() >= kill_at:
             # macOS: пока не дан ответ на запрос разрешения записи экрана, ffmpeg не отвечает на сигналы
@@ -849,8 +850,11 @@ def record(reconfigure=False, out=None):
             # ffmpeg открытым: иначе каталог в "Документах" потребовал бы у приложения доступ к ним (#111)
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
             try:
+                # своя сессия: Ctrl+C терминала получает только bormo и передаёт ffmpeg один раз через
+                # host; иначе ffmpeg получал сигнал и от терминала, и пересланный, и после нескольких
+                # выходил, не закрыв файл (#153)
                 proc = subprocess.Popen(native.hosted([*cmd[:-1], "-f", "matroska", "-fd", str(fd), "fd:"]),
-                                        pass_fds=(fd,))
+                                        pass_fds=(fd,), start_new_session=True)
             finally:
                 os.close(fd)
         else:
