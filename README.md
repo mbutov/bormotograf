@@ -5,7 +5,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/bormotograf)](https://pypi.org/project/bormotograf/)
 [![CI](https://github.com/mbutov/bormotograf/actions/workflows/ci.yml/badge.svg)](https://github.com/mbutov/bormotograf/actions/workflows/ci.yml)
-[![License](https://img.shields.io/github/license/mbutov/bormotograf)](LICENSE)
+[![License](https://img.shields.io/github/license/mbutov/bormotograf)](https://github.com/mbutov/bormotograf/blob/main/LICENSE)
 [![MCP Registry](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.modelcontextprotocol.io%2Fv0%2Fservers%3Fsearch%3Dio.github.mbutov%2Fbormotograf%26version%3Dlatest&query=%24.servers%5B0%5D.server.version&label=MCP%20Registry)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.mbutov/bormotograf&version=latest)
 [![skills.sh](https://skills.sh/b/mbutov/bormotograf)](https://skills.sh/mbutov/bormotograf)
 [![Context7](https://img.shields.io/badge/Context7-docs-blue)](https://context7.com/mbutov/bormotograf)
@@ -114,10 +114,11 @@ bormo transcribe запись.m4a встреча.mp4   # [ЧЧ:ММ:СС] тек
 bormo transcribe --speakers созвон.mp4    # кто что сказал -> созвон.txt
 bormo say "Сборка прошла, тесты зелёные"  # озвучить
 echo "текст" | bormo say --voice denis    # из stdin, другой голос
-bormo say -o ответ.wav "текст"            # в файл вместо динамиков
+bormo say -o ответ.ogg "текст"            # в файл: wav, ogg, mp3, m4a
 bormo chat                                # фразы с микрофона в stdout
 bormo live -o встреча.txt                 # расшифровка звонка
 bormo record                              # запись звонка: звук и экраны
+bormo stop                                # остановить все процессы bormo
 bormo update                              # обновить утилиту
 bormo mcp                                 # MCP-сервер для агентов
 ```
@@ -159,7 +160,7 @@ bormo mcp                                 # MCP-сервер для агенто
 
 ## Лицензия
 
-[Apache 2.0](LICENSE).
+[Apache 2.0](https://github.com/mbutov/bormotograf/blob/main/LICENSE).
 У моделей свои лицензии, они перечислены в документации.
 
 <!-- mcp-name: io.github.mbutov/bormotograf -->

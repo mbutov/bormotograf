@@ -85,7 +85,8 @@ TOOLS = [
                        "произносимому виду сам: писать обычный текст. Ответы звучат по очереди.",
         "inputSchema": {"type": "object", "required": ["text"], "properties": {
             "text": _text("что сказать"),
-            "voice": _text("голос: Piper - dmitri (по умолчанию), denis, irina; "
+            "voice": _text("голос: Piper - dmitri (по умолчанию), denis, irina, ruslan (irina и ruslan - "
+                           "только некоммерческое использование); "
                            "Silero - xenia, baya, kseniya, aidar, eugene"),
             "engine": {"type": "string", "enum": ["piper", "silero"],
                        "description": "синтез: piper - быстрый, silero - естественнее, "

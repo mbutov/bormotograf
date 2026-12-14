@@ -117,7 +117,7 @@ def main():
     p.add_argument("--voice", action="append", choices=[*models.VOICES, *models.SILERO_VOICES, "all"],
                    help=f"голоса (по умолчанию {models.DEFAULT_VOICE}), можно несколько: Piper - "
                         f"{', '.join(models.VOICES)}, all - все они; голос Silero "
-                        f"({', '.join(models.SILERO_VOICES)}) - как --silero")
+                        f"({', '.join(models.SILERO_VOICES)}) ставит Silero, как --silero")
     p.add_argument("--silero", action="store_true",
                    help="синтез Silero: torch (около 800 МБ на диске) и модель на все его голоса (139 МБ)")
     p.add_argument("--speakers", action="store_true", help="модель разметки по говорящим (27 МБ)")
@@ -145,7 +145,7 @@ def main():
                    help="выключить микрофон, пока звучит фраза: подсказка на звонке без наушников")
     p.add_argument("--mic", help="какой микрофон выключать с --mute-mic, по умолчанию тот, что слушает bormo")
 
-    p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает say)")
+    p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает первая команда: say, chat, live)")
     p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
     p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
     p.add_argument("--idle", type=float, help="выйти после стольких минут простоя (по умолчанию 30)")
@@ -180,7 +180,7 @@ def main():
     p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows, macOS)")
     p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
     p.add_argument("--stop", action="store_true", help="остановить идущую запись (файл закроется правильно)")
-    p.add_argument("-o", "--out", help="файл записи (по умолчанию call-<дата>.mkv в каталоге из настроек)")
+    p.add_argument("-o", "--out", help="файл записи (по умолчанию call-<дата>-<время>.mkv, только звук - .mka, в каталоге из настроек)")
 
     p = sub.add_parser("transcribe", help="распознать файлы")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
