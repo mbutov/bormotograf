@@ -111,9 +111,11 @@ class ServerTest(unittest.TestCase):
     def test_interrupted_answer_drops_queued(self):
         """Пользователь перебил агента: ответ обрывается, пришедшие до этого не играются."""
         self.start(play_s=0.3)
+        self.gate.clear()  # первая играет, пока тест не перебьёт: без окна в 0.3 с (#164)
         conns = [call(self.server, {"cmd": "say", "text": f"фраза {i}"}, wait=False) for i in range(3)]
         self.assertTrue(self.playing.wait(10))  # первая играет
         self.server.stop_playing.set()
+        self.gate.set()
         answers = [json.loads(c.makefile().readline()) for c in conns]
         for c in conns:
             c.close()
@@ -124,9 +126,11 @@ class ServerTest(unittest.TestCase):
     def test_interrupt_on_other_host_does_not_stop(self):
         """Перебили на другой машине: ответ, звучащий здесь, не обрывается и очередь не выбрасывается (#136)."""
         self.start(play_s=0.3)
+        self.gate.clear()
         conns = [call(self.server, {"cmd": "say", "text": f"фраза {i}"}, wait=False) for i in range(2)]
         self.assertTrue(self.playing.wait(10))
         self.server.interrupt("laptop")
+        self.gate.set()
         answers = [json.loads(c.makefile().readline()) for c in conns]
         for c in conns:
             c.close()
@@ -135,26 +139,31 @@ class ServerTest(unittest.TestCase):
 
     def test_interrupt_on_this_host_stops(self):
         self.start(play_s=0.3)
+        self.gate.clear()
         conn = call(self.server, {"cmd": "say", "text": "фраза"}, wait=False)
         self.assertTrue(self.playing.wait(10))
         self.server.interrupt(None)
+        self.gate.set()
         self.assertEqual(json.loads(conn.makefile().readline()), {"ok": True, "interrupted": True})
         conn.close()
 
     def test_recognition_has_own_queue(self):
         self.start(play_s=0.5, asr_s=0.0)
+        self.gate.clear()  # ответ звучит, пока распознавание не ответит: оно не ждёт его (#164)
         speaking = call(self.server, {"cmd": "say", "text": "длинный ответ"}, wait=False)
-        time.sleep(0.05)
-        started = time.time()
+        self.assertTrue(self.playing.wait(10))
         self.assertEqual(call(self.server, {"cmd": "recognize", "pcm": "фраза"}), {"ok": True, "value": "фраза"})
-        self.assertLess(time.time() - started, 0.3)  # не ждёт, пока доиграет ответ
+        self.assertEqual(self.played, [])  # ответ ещё звучит
         self.assertEqual(call(self.server, {"cmd": "transcribe", "path": "/short.wav"}),
                          {"ok": True, "value": [[0.0, None, "/short.wav"]]})
         self.assertEqual(call(self.server, {"cmd": "transcribe", "path": "/long.wav"}), {"ok": False, "local": True})
         self.assertEqual(call(self.server, {"cmd": "warm"}), {"ok": True})
+        self.gate.set()
         speaking.makefile().readline()
         speaking.close()
-        time.sleep(0.1)
+        deadline = time.time() + 10  # прогрев идёт в очереди распознавания: дождаться, а не пауза (#164)
+        while "asr" not in self.warmed and time.time() < deadline:
+            time.sleep(0.05)
         self.assertIn("tts", self.warmed)
         self.assertIn("asr", self.warmed)
 

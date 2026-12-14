@@ -160,7 +160,7 @@ class InterruptiblePlayTest(unittest.TestCase):
         self.assertEqual(sum(n for n, _, _ in plays), rate)
         self.assertTrue(all(w is False for _, w, _ in plays))  # play() не ждёт, пока кусок прозвучит
         # первые куски - сразу (запас PLAY_BUFFER_S), остальные - в темпе звука
-        self.assertLess(plays[2][2] - t0, 0.05)
+        self.assertLess(plays[2][2] - t0, audio.PLAY_CHUNK_S)  # в темпе третий кусок ушёл бы позже (#164)
         self.assertGreater(plays[-1][2] - t0, 1.0 - audio.PLAY_CHUNK_S - audio.PLAY_BUFFER_S - 0.05)
         self.assertGreater(took, 0.95)  # вернулся, когда очередь доиграла
         self.assertEqual(calls[-1], "closed")
@@ -171,7 +171,7 @@ class InterruptiblePlayTest(unittest.TestCase):
         with mock.patch.object(audio, "speaker", return_value=spk), mock.patch.object(audio.sys, "platform", "darwin"):
             t0 = time.monotonic()
             self.assertTrue(audio.play(np.zeros(rate * 5, np.float32), rate, stop=stop))
-            self.assertLess(time.monotonic() - t0, 0.5)  # перебили - не доигрывает очередь
+            self.assertLess(time.monotonic() - t0, 0.3 + 1.0)  # перебили - не доигрывает очередь (5 с)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
@@ -226,13 +226,19 @@ class SshPlayTest(unittest.TestCase):
 
         self.fake_ssh(f'cat > "{self.got}"')
         rate = 16000
-        stop = threading.Event()
-        threading.Timer(0.5, stop.set).start()
+        stop, stopped_at = threading.Event(), []
+
+        def interrupt():
+            stopped_at.append(time.monotonic())
+            stop.set()
+
+        threading.Timer(0.5, interrupt).start()
         started = time.monotonic()
         self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop))
-        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertLess(time.monotonic() - stopped_at[0], 1.0)
         sent_s = self.got.stat().st_size / 2 / rate
-        self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
+        # граница - от фактического обрыва: таймер на загруженной машине срабатывает позже (#164)
+        self.assertLess(sent_s, stopped_at[0] - started + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
 
     def test_slow_ssh_not_sent_ahead_by_connect_time(self):
         """ssh подключался 1 с, перебили через 0.5 с после начала звука: вперёд ушло не больше

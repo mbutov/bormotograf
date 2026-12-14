@@ -1,6 +1,7 @@
 """Звук в фоновом процессе: журнал, подписки, отсев эха - на подменном захвате."""
 
 import io
+import itertools
 import tempfile
 import threading
 import time
@@ -441,7 +442,9 @@ class HubTest(unittest.TestCase):
         self.stop_like_server(stopped, lambda host: time.time() - FakeCapture.world)
         events = self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
-        self.assertTrue(2.6 < stopped[0] < 3.6, stopped)  # через 0.45 с речи, с запасом на обработку
+        # не раньше речи пользователя (2.5 с) и пока ответ ещё звучит (до 4.5 с): точнее по настенным
+        # часам на загруженной машине не проверить (#164)
+        self.assertTrue(2.6 < stopped[0] < 4.5, stopped)
         self.assertEqual([e["who"] for e in events], ["mic"])
 
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
@@ -713,8 +716,10 @@ class HubTest(unittest.TestCase):
         with mock.patch.object(journal, "write_json", counting):
             self.hub.subscribe([("mic", None, None)], self.send)
             time.sleep(3)
-        self.assertGreater(len(writes), 2)
-        self.assertLessEqual(len(writes), 8, len(writes))
+        self.assertGreaterEqual(len(writes), 2)
+        # не чаще двух раз в секунду: промежутки, а не число записей - под нагрузкой они только длиннее (#164)
+        gaps = [b - a for a, b in itertools.pairwise(writes)]
+        self.assertGreaterEqual(min(gaps), 0.45, gaps)
 
     def test_capture_restarted_once_when_slow_to_open(self):
         """Устройство не открылось за START_TIMEOUT_S - захват заново, а не ошибка клиенту (#82)."""

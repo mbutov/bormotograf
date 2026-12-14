@@ -62,6 +62,17 @@ time.sleep(1.5)
 HUNG_WORKER = "import time; time.sleep(60)"
 
 
+def remembered(h, count, timeout=20):
+    """Ждать, пока источник подхваченного захвата запомнит count фраз (вместо паузы, #164)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        sources = list(h.sources.values())
+        if sources and len(sources[0].recent) >= count:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"не запомнено {count} фраз за {timeout} с")
+
+
 class SupervisorTest(unittest.TestCase):
     def setUp(self):
         # сторож возвращает микрофоны по muted.json из каталога bormotograf: тест - в своём, не в настоящем
@@ -77,7 +88,9 @@ class SupervisorTest(unittest.TestCase):
             tmp = Path(tmp)
             cmd = [sys.executable, "-c", LEAVING_WORKER, str(tmp / "runs")]
             sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 0.2):
+            # START_S с запасом: на медленном раннере запуск Python дольше 0.2 с, и сторож убивал рабочего
+            # как зависшего до его "leaving" (#164)
+            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 5):
                 started = time.time()
                 self.assertEqual(sup.run(), 0)
             self.assertGreater(time.time() - started, 1.2)  # дождался, а не убил через 3 неответа
@@ -182,7 +195,7 @@ class AdoptTest(unittest.TestCase):
                 h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=None, echo_canceller=None,
                             adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
                 self.addCleanup(h.close)
-                time.sleep(2)  # журнал дочитан без подписчиков: фразы запомнены
+                remembered(h, 2)  # журнал дочитан без подписчиков: фразы запомнены
                 got = []
                 h.subscribe([("mic", None, None)], got.append, since=0)
                 self.assertEqual([e["who"] for e in got], ["mic", "mic"])
@@ -216,7 +229,7 @@ class AdoptTest(unittest.TestCase):
                 thread.start()
                 self.addCleanup(thread.join, 10)
                 self.addCleanup(srv.stopping.set)
-                time.sleep(2)  # журнал дочитан без подписчиков: фразы запомнены
+                remembered(h, 2)  # журнал дочитан без подписчиков: фразы запомнены
                 h.source_note(next(iter(h.sources.values())), "внимание: проверка")
                 with mock.patch.object(server, "_connect", return_value={"port": srv.port, "key": srv.key}):
                     stream = server.listen(sources=["mic"], since=0.0)
