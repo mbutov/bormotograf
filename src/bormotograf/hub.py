@@ -907,7 +907,8 @@ class Hub:
         from . import audio
 
         t = time.time() if t is None else t
-        self.said.cut(host, t + (audio.SSH_LATENCY_MS / 1000 if host else audio.PLAY_BUFFER_S))
+        # по ssh на той машине доигрывает и записанное вперёд (SSH_AHEAD_S), а не только буфер pacat (#132)
+        self.said.cut(host, t + (audio.SSH_AHEAD_S + audio.SSH_LATENCY_MS / 1000 if host else audio.PLAY_BUFFER_S))
 
     def unsubscribe(self, sid):
         closing = []

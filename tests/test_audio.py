@@ -234,6 +234,34 @@ class SshPlayTest(unittest.TestCase):
         sent_s = self.got.stat().st_size / 2 / rate
         self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
 
+    def test_slow_ssh_not_sent_ahead_by_connect_time(self):
+        """ssh подключался 1 с, перебили через 0.5 с после начала звука: вперёд ушло не больше
+        SSH_AHEAD_S, а не ещё и время подключения (#132)."""
+        import numpy as np
+
+        self.fake_ssh(f'sleep 1; echo bormo-start; cat > "{self.got}"')
+        rate = 16000
+        stop = threading.Event()
+        self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop,
+                                   on_start=lambda t: threading.Timer(0.5, stop.set).start()))
+        sent_s = self.got.stat().st_size / 2 / rate
+        self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
+
+    def test_without_interrupt_start_from_mark_and_errors_reported(self):
+        """say --ssh без перебивания: начало образца - тоже по отметке, сбой ssh - понятное сообщение (#132)."""
+        import time
+
+        import numpy as np
+
+        self.fake_ssh(f'sleep 0.4; echo bormo-start; cat > "{self.got}"')
+        starts = []
+        before = time.time()
+        self.assertFalse(audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", on_start=starts.append))
+        self.assertGreaterEqual(starts[0] - before, 0.35)
+        self.fake_ssh("cat > /dev/null; exit 255")
+        with self.assertRaises(SystemExit):
+            audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop")
+
     def test_start_time_from_remote_mark(self):
         """Начало звука для образца голоса агента - по приходу отметки той машины (#87, #96)."""
         import time
