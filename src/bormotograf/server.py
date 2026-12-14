@@ -110,8 +110,7 @@ class Relay:
         try:
             with open(self.path, "rb") as log:
                 size = log.seek(0, os.SEEK_END)
-                if size < self.pos:  # журнал обрезал запуск процесса: старое не показывать
-                    self.pos = size
+                self.pos = min(self.pos, size)  # журнал обрезал запуск процесса: старое не показывать
                 log.seek(self.pos)
                 data = log.read()
         except OSError:

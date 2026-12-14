@@ -145,7 +145,10 @@ class Quiet:
         pass
 
 
-def phrases(samples, recognize, report=Quiet(), what="распознавание"):
+QUIET = Quiet()
+
+
+def phrases(samples, recognize, report=QUIET, what="распознавание"):
     """[(начало, конец, текст)] по фразам."""
     total = len(samples) / stt.RATE
     report.stage(f"{what}: {stamp(total)} записи")
@@ -241,7 +244,7 @@ def cancel_echo(mic, out):
     return aec.process(padded, ref)[:len(mic)]
 
 
-def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=Quiet()):
+def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=QUIET):
     """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)]."""
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
@@ -295,7 +298,7 @@ def in_server(path, me, them):
 
 
 def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник",
-                    report=Quiet()):
+                    report=QUIET):
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
     titles = track_titles(path)
