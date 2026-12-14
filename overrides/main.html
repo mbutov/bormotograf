@@ -1,7 +1,18 @@
 {#- превью ссылок на сайт в мессенджерах и соцсетях (Open Graph, Twitter) и описание проекта для поисковиков -#}
 {% extends "base.html" %}
 
+{#- снимок main по адресу /dev/ (#128): не для поисковиков, сверху - что это невышедшая версия -#}
+{% block announce %}
+  {%- if "/dev/" in config.site_url %}
+  Документация ещё не выпущенной версии (ветка main).
+  Выпущенная - <a href="{{ config.site_url | replace("/dev/", "/") }}">{{ config.site_url | replace("/dev/", "/") }}</a>.
+  {%- endif %}
+{% endblock %}
+
 {% block extrahead %}
+  {%- if "/dev/" in config.site_url %}
+  <meta name="robots" content="noindex">
+  {%- endif %}
   {%- set description = page.meta.description if page.meta and page.meta.description else config.site_description %}
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ config.site_name }}">

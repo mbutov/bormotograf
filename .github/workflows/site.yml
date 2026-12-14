@@ -1,0 +1,68 @@
+# Сайт документации (GitHub Pages): https://mbutov.github.io/bormotograf/
+# Корень - документация последнего выпуска (метка X.Y.Z), /dev/ - снимок main (#128):
+# пока версия не вышла, установщик и llms.txt на главной описывают то, что ставится с PyPI.
+# Запускается с каждого push в main (обновляет /dev/) и из release.yml после выпуска
+# (обновляет корень). Выкладка - только с ветки main: так разрешает окружение github-pages.
+
+name: site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # метки выпусков
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+      - name: Сборка - выпуск в корень, main в /dev/
+        run: |
+          URL=https://mbutov.github.io/bormotograf/
+          # $1 - каталог исходников, $2 - адрес сайта, $3 - куда положить
+          build() {
+            sed -e "s|^site_url = .*|site_url = \"$2\"|" -e "s|^site_dir = .*|site_dir = \"local/out\"|" \
+              "$1/zensical.toml" > "$1/zensical.ci.toml"
+            (cd "$1" && uv run --no-project --with zensical==0.1.5 zensical build --strict -f zensical.ci.toml)
+            mkdir -p "$3"
+            cp -r "$1/local/out/." "$3/"
+            cp "$1/llms.txt" "$1/install.sh" "$1/install.ps1" "$3/"
+            # для агентов: вся документация одним файлом, без заголовков страниц (front matter)
+            for f in docs/index.md docs/sources.md docs/changes.md; do
+              awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$1/$f"; echo
+            done > "$3/llms-full.txt"
+          }
+          TAG=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          echo "выпуск: $TAG"
+          git worktree add -q "$RUNNER_TEMP/release" "$TAG"
+          build "$RUNNER_TEMP/release" "$URL" public
+          build . "${URL}dev/" public/dev
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: public
+
+  pages:
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    needs: site
+    runs-on: ubuntu-latest
+    # выкладки по очереди: старая не ложится поверх новой, начатая не обрывается
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

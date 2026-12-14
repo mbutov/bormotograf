@@ -242,3 +242,16 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # сайт: корень - документация этого выпуска (#128); выкладка разрешена только с main -
+  # site.yml запускается там, он берёт последнюю метку
+  site:
+    needs: github
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
