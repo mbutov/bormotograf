@@ -49,5 +49,22 @@ class ModelKeyTest(unittest.TestCase):
         self.assertEqual([c.kwargs["speed"] for c in piper._tts.generate.call_args_list], [1.3, 1.0])
 
 
+class ChunksTest(unittest.TestCase):
+    def test_sentences_joined_up_to_limit(self):
+        self.assertEqual(tts.chunks("Раз. Два! Три?", limit=9), ["Раз. Два!", "Три?"])
+        self.assertEqual(tts.chunks("  "), [])
+
+    def test_long_sentence_split(self):
+        """Перечисление длиннее предела - кусками по запятым, а не одним куском (#163)."""
+        text = ", ".join(f"пункт {i}" for i in range(400)) + "."
+        parts = tts.chunks(text)
+        self.assertGreater(len(parts), 1)
+        self.assertTrue(all(len(p) <= 600 for p in parts), [len(p) for p in parts])
+        self.assertEqual(" ".join(parts), text)
+        words = " ".join(["слово"] * 300)  # без запятых - по словам
+        self.assertTrue(all(len(p) <= 600 for p in tts.chunks(words)))
+
+
+
 if __name__ == "__main__":
     unittest.main()

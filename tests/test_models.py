@@ -146,6 +146,19 @@ class DownloadTest(unittest.TestCase):
         self.assertEqual(lines[1:], [f"  {n} / 20 МБ" for n in range(2, 21, 2)])
         self.assertNotIn("\r", err.getvalue())
 
+    def test_cut_download_is_an_error(self):
+        """Связь оборвалась: http.client отдаёт короткий ответ без ошибки - а это ошибка (#163)."""
+        import contextlib
+        import types
+
+        class Short(io.BytesIO):
+            headers = types.MappingProxyType({"Content-Length": str(2 << 20)})
+
+        with mock.patch.object(models, "urlopen", return_value=contextlib.closing(Short(b"x" * (1 << 20)))), \
+                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(OSError) as e:
+            models._download("https://example.org/model.onnx", self.root / "got")
+        self.assertIn("оборвалась", str(e.exception))
+
     def test_offline_does_not_download(self):
         from huggingface_hub import constants
 

@@ -15,8 +15,9 @@ FAKE = r'''
 import sys, time
 args = sys.argv[1:]
 cmd = args[0]
-if cmd == "say":
-    print(repr(args), repr(sys.stdin.read()), file=sys.stderr)
+if cmd == "say":  # что пришло: в файл рядом (stderr сервер отбрасывает)
+    with open("say.txt", "w", encoding="utf-8") as f:
+        f.write(repr([args, sys.stdin.read()]))
 elif cmd == "chat" and "пауза" in args:  # реплика с паузой посреди: строка первой фразы, речь идёт дальше
     print("# слушаю: тест", file=sys.stderr, flush=True)
     print("# речь", file=sys.stderr, flush=True)
@@ -178,9 +179,16 @@ class McpTest(unittest.TestCase):
         self.assertTrue(self.tool("say", text="да", speed=0)[1])
 
     def test_say_text_via_stdin(self):
+        """Текст - через stdin, а не аргументом: начало с "-" не примут за ключ (#163)."""
         text, error = self.tool("say", text="-v это не ключ", voice="denis")
         self.assertFalse(error)
         self.assertEqual(text, "сказано")
+        import ast
+
+        args, stdin = ast.literal_eval((self.tmp / "say.txt").read_text(encoding="utf-8"))
+        self.assertEqual(stdin, "-v это не ключ")
+        self.assertNotIn("-v это не ключ", args)
+        self.assertEqual(args[args.index("--voice") + 1], "denis")
 
     def test_listen_collects_phrase_then_times_out(self):
         text, error = self.tool("listen", timeout=5, pause=1)
@@ -218,6 +226,11 @@ class McpTest(unittest.TestCase):
         id_ = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30, "pause": 30}})
         time.sleep(0.3)
         self.send("notifications/cancelled", {"requestId": id_}, id_=False)
+        # вызов кончился сразу (без отмены listen ждал бы 30 с), а ответа нет (#163)
+        deadline = time.monotonic() + 5
+        while id_ in self.server.calls and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertNotIn(id_, self.server.calls)
         self.assertIsNone(self.answer(id_, timeout=1))
 
     def test_transcribe(self):

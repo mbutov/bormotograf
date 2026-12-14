@@ -105,5 +105,30 @@ class UpdateTest(unittest.TestCase):
             thread.join(5)
             self.assertEqual(update.cached()[1], "9.1.0")
 
+
+class RunTest(unittest.TestCase):
+    """bormo update: команда uv (#163)."""
+
+    def test_install_command(self):
+        with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
+                mock.patch.object(update, "_remember"), \
+                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(update, "_uv_tool_install", return_value=True), \
+                mock.patch.object(update, "_torch_installed", return_value=False), \
+                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(update.sys, "platform", "linux"), \
+                mock.patch("bormotograf.server.stop") as stop, \
+                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(update.run("0.11.1"), 0)
+        stop.assert_called_once()  # фоновый процесс - до замены файлов
+        command = run.call_args.args[0]
+        self.assertEqual(command[:6], ["/bin/uv", "tool", "install", "--force", "--python", "3.13"])
+        self.assertIn("bormotograf==0.12.0", command)
+        # список версий заново - и у помощника, он закреплён точной версией (#156)
+        self.assertEqual([command[i + 1] for i, a in enumerate(command) if a == "--refresh-package"],
+                         ["bormotograf", "bormotograf-native"])
+
+
 if __name__ == "__main__":
     unittest.main()

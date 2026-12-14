@@ -19,10 +19,27 @@ SILERO_RATE = 48000
 SILERO_VOICES = models.SILERO_VOICES
 
 
-def chunks(text, limit=600):
-    """Текст по предложениям кусками до limit символов."""
-    parts, current = [], ""
+def _pieces(text, limit):
+    """Предложения; длиннее limit - по запятым, а без них - по словам (#163)."""
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if len(sentence) <= limit:
+            yield sentence
+            continue
+        piece = ""
+        for word in re.split(r"(?<=[,;:])\s+|\s+(?=[-–—]\s)", sentence) if "," in sentence or ";" in sentence \
+                else sentence.split():
+            if piece and len(piece) + len(word) + 1 > limit:
+                yield piece
+                piece = ""
+            piece = f"{piece} {word}".strip()
+        if piece:
+            yield piece
+
+
+def chunks(text, limit=600):
+    """Текст по предложениям кусками до limit символов: синтез длинного куска - долгий и памятью."""
+    parts, current = [], ""
+    for sentence in _pieces(text, limit):
         if current and len(current) + len(sentence) > limit:
             parts.append(current)
             current = ""

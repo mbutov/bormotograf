@@ -5,6 +5,7 @@
 ревью (#2, #3, #4, #6) сидели на стыках процессов, которые модульные тесты обходят.
 """
 
+import itertools
 import os
 import queue
 import re
@@ -104,6 +105,10 @@ class ChainTest(unittest.TestCase):
         stamps = [LINE.match(x)[1] for x in first + after]
         self.assertEqual(len(stamps), len(set(stamps)), f"фразы повторились: {first + after}")
         self.assertEqual(stamps, sorted(stamps))
+        # без потерь: вспышки идут каждые 2 с, пропущенная фраза - разрыв в 4 с (#163)
+        seconds = [int(h) * 3600 + int(m) * 60 + int(s) for h, m, s in (x.split(":") for x in stamps)]
+        gaps = [b - a for a, b in itertools.pairwise(seconds)]
+        self.assertLessEqual(max(gaps), 3, f"фраза потерялась: {first + after}")
 
         stopped = self.bormo("serve", "--stop")
         self.assertEqual(stopped.returncode, 0, stopped.stderr)
