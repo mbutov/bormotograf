@@ -178,6 +178,33 @@ def _playback(host=ANY_HOST):
     return intervals
 
 
+def playback_between(start, end, host=None):
+    """[(начало, конец)] ответов say на машине host, звучавших между start и end: весь журнал, а не
+    последние строки, - для записи звонка (#144)."""
+    try:
+        lines = (_state() / "log").read_text().splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        parts = line.split()
+        try:
+            p_start, p_end = float(parts[0]), float(parts[1])
+        except (ValueError, IndexError):
+            continue
+        if len(parts) > 2 and parts[2] != _where(host):
+            continue
+        if p_end > start and p_start < end:
+            found.append((p_start, p_end))
+    return found
+
+
+def overlaps_playback(start, end, intervals):
+    """Фраза больше чем наполовину пришлась на воспроизведение (с запасом на задержку звука)."""
+    overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in intervals)
+    return overlap > (end - start) / 2
+
+
 def _is_echo(start, end, host=ANY_HOST):
     """Фраза больше чем наполовину пришлась на ответ, звучавший на машине host."""
     overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in _playback(host))

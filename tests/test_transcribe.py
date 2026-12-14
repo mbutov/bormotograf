@@ -125,5 +125,41 @@ class TranscribeTest(unittest.TestCase):
         self.assertFalse(out.exists())
 
 
+class SaidTest(unittest.TestCase):
+    """Подсказки агента во время записи - не реплики собеседника (#144)."""
+
+    def test_playback_saved_with_record_and_dropped(self):
+        import os
+        import time
+
+        from bormotograf import record, talk
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
+            now = time.time()
+            (talk._state() / "log").write_text(
+                f"{now - 100} {now - 98} -\n"  # до записи
+                f"{now + 10} {now + 13} -\n"  # подсказка во время записи
+                f"{now + 20} {now + 22} laptop\n",  # на другой машине
+                encoding="utf-8")
+            target = Path(tmp) / "звонок.mkv"
+            record.save_said(target, now, now + 60)
+            self.assertEqual([(round(a), round(b)) for a, b in record.said_in(target)], [(10, 13)])
+
+            heard = [(2.0, 4.0, "здравствуйте"), (10.4, 12.5, "подсказка агента"), (20.0, 21.0, "да")]
+
+            def fake_phrases(samples, recognize, report, what):
+                return heard if "собеседник" in what else []
+
+            with mock.patch.object(transcribe, "_decode", return_value=np.zeros(10, np.float32)), \
+                    mock.patch.object(transcribe, "phrases", side_effect=fake_phrases), \
+                    mock.patch.object(transcribe, "cancel_echo", side_effect=lambda mic, out: mic), \
+                    mock.patch.object(transcribe, "drop_echo", return_value=[]) as drop:
+                got = transcribe.by_tracks(target, [transcribe.MIC_TRACK, transcribe.THEM_TRACK], None, False, 0,
+                                           "", "я", "собеседник", said=record.said_in(target))
+            self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])
+            self.assertEqual(drop.call_args.args[1], heard)  # отсев эха микрофона - по всему, что звучало
+
+
+
 if __name__ == "__main__":
     unittest.main()

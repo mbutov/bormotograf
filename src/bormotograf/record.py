@@ -29,6 +29,7 @@ macOS - ffmpeg с avfoundation. Экраны в macOS пишутся по одн
 файл закрывается правильно.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -706,6 +707,45 @@ def record_av(writer, videos, feeders, settings):
         writer.close()
 
 
+SAID_KEEP_DAYS = 30  # отметки подсказок агента к записи: столько, сколько отпечатки голосов записи
+
+
+def said_path(target):
+    """Где лежат отметки подсказок агента к записи target: в каталоге bormotograf, а не рядом с ней."""
+    import hashlib
+
+    digest = hashlib.sha1(str(Path(target).resolve()).encode("utf-8")).hexdigest()[:16]
+    return models.home() / "said" / f"{digest}.json"
+
+
+def save_said(target, started, ended):
+    """Когда во время записи звучали подсказки агента (say на этой машине): расшифровка записи
+    выбросит их из дорожки собеседников - туда попадает всё, что играет на выходе (#144)."""
+    from . import talk
+
+    intervals = talk.playback_between(started, ended)
+    folder = said_path(target).parent
+    if folder.is_dir():
+        old = time.time() - SAID_KEEP_DAYS * 86400
+        for file in folder.glob("*.json"):
+            with contextlib.suppress(OSError):
+                if file.stat().st_mtime < old:
+                    file.unlink()
+    if not intervals:
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    models.write_json(said_path(target), {"said": [[a - started, b - started] for a, b in intervals]})
+
+
+def said_in(record_path):
+    """[(начало, конец)] подсказок агента от начала записи или []."""
+    try:
+        data = json.loads(said_path(record_path).read_text(encoding="utf-8"))
+        return [(float(a), float(b)) for a, b in data["said"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 def record(reconfigure=False, out=None):
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
@@ -796,6 +836,7 @@ def record(reconfigure=False, out=None):
 
     stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
     write_pid(target)
+    started = time.time()
     try:
         if use_av:
             code = record_av(writer, videos, feeders, settings)
@@ -829,6 +870,7 @@ def record(reconfigure=False, out=None):
         target.unlink(missing_ok=True)
     if not target.exists():
         return code or 1
+    save_said(target, started, time.time())
     print(
         f"\nзаписано: {target}\nрасшифровать: bormo transcribe -o {target.stem}.txt {target}"
         "\n  (несколько собеседников - ещё --speakers)",

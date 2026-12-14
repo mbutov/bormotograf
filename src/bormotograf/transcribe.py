@@ -244,14 +244,22 @@ def cancel_echo(mic, out):
     return aec.process(padded, ref)[:len(mic)]
 
 
-def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=QUIET):
-    """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)]."""
+def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=QUIET, said=()):
+    """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)].
+
+    said - [(начало, конец)] подсказок агента от начала записи: их голос - на дорожке собеседников
+    (там всё, что играет на выходе), такие фразы выбрасываются (#144).
+    """
+    from .talk import overlaps_playback
+
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
-    theirs = phrases(out, recognize, report, "распознавание собеседников")
+    heard = phrases(out, recognize, report, "распознавание собеседников")
+    theirs = [p for p in heard if not overlaps_playback(p[0], p[1], said)]
     report.stage("подавление эха")
     mic = cancel_echo(mic, out)
-    mine = drop_echo(phrases(mic, recognize, report, "распознавание микрофона"), theirs, mic, out)
+    # отсев эха - по всему, что звучало, и подсказкам тоже: без наушников микрофон слышит и их
+    mine = drop_echo(phrases(mic, recognize, report, "распознавание микрофона"), heard, mic, out)
     if speakers:
         from .speakers import label
 
@@ -270,7 +278,7 @@ def duration(path):
         return (container.duration or 0) / 1_000_000
 
 
-def in_server(path, me, them):
+def in_server(path, me, them, said=()):
     """Короткий файл - в фоновом процессе: фразы или None (делать самому).
 
     macOS: фоновый процесс работает от имени Бормотограф.app, и чтение файла из "Документов",
@@ -281,7 +289,7 @@ def in_server(path, me, them):
 
     asr = os.environ.get("BORMO_ASR")
     if sys.platform != "darwin":
-        return server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them, asr=asr)
+        return server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them, asr=asr, said=list(said))
     try:
         seconds = duration(path)
     except Exception:  # noqa: BLE001 - не звук: ошибку скажет распознавание здесь
@@ -294,11 +302,11 @@ def in_server(path, me, them):
     with tempfile.TemporaryDirectory(prefix="bormo-") as folder:
         copy = Path(folder) / f"audio{path.suffix}"
         shutil.copyfile(path, copy)
-        return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr)
+        return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr, said=list(said))
 
 
 def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник",
-                    report=QUIET):
+                    report=QUIET, said=()):
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
     titles = track_titles(path)
@@ -306,7 +314,7 @@ def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me=
         raise SystemExit(f"в файле {path} нет звуковой дорожки")
     report.stage(f"чтение {path.name}")
     if MIC_TRACK in titles and THEM_TRACK in titles:
-        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report)
+        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report, said)
     samples = load(path)
     found = phrases(samples, recognize, report)
     if speakers:
@@ -346,7 +354,11 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
         created = _claim(target) if target else False
         try:
             # короткие файлы - в фоновом процессе: модель там уже загружена
-            labeled = None if speakers else in_server(path, me, them)
+            # подсказки агента во время bormo record - не реплики собеседника (#144)
+            from .record import said_in
+
+            said = said_in(path)
+            labeled = None if speakers else in_server(path, me, them, said)
             if labeled is None:
                 report = Report()
                 try:
@@ -357,7 +369,8 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
                     import av
 
                     try:
-                        labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report)
+                        labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report,
+                                                  said)
                     except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
                         raise SystemExit(f"не удалось прочитать {path}: {e}") from None
                 finally:

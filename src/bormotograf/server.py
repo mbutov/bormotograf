@@ -985,7 +985,8 @@ def serve(idle_min=None):
             raise LocalOnly
         with asr_lock:
             return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",
-                                              them=msg.get("them") or "собеседник")
+                                              them=msg.get("them") or "собеседник",
+                                              said=[tuple(x) for x in msg.get("said") or ()])
 
     def warm(kind, msg):
         if kind == "tts":
