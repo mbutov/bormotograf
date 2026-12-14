@@ -56,8 +56,9 @@ def write_audio(path, samples, rate):
     with av.open(str(path), "w", format="ogg" if suffix == ".opus" else None) as container:
         stream = container.add_stream(codec, rate=out_rate, layout="mono")
         if codec == "libopus":
-            stream.bit_rate = 32000  # речь: как голосовые Telegram
-        resampler = av.AudioResampler(format=stream.format.name, layout="mono", rate=out_rate,
+            stream.codec_context.bit_rate = 32000  # речь: как голосовые Telegram
+        # свойства кодека - через codec_context: через поток PyAV 19.1 считает устаревшим (#161)
+        resampler = av.AudioResampler(format=stream.codec_context.format.name, layout="mono", rate=out_rate,
                                       frame_size=stream.codec_context.frame_size or None)
         for chunk in resampler.resample(frame) + resampler.resample(None):
             container.mux(stream.encode(chunk))

@@ -54,8 +54,9 @@ class Writer:
         for name, width, height, *_ in videos:
             stream = self.container.add_stream("libx264", options={"crf": str(settings["crf"]), "preset": "veryfast"})
             # x264 с yuv420p требует чётных размеров: теряется не больше пикселя
-            stream.width, stream.height = width // 2 * 2, height // 2 * 2
-            stream.pix_fmt = "yuv420p"
+            # свойства кодека - через codec_context: через поток PyAV 19.1 считает устаревшим (#161)
+            stream.codec_context.width, stream.codec_context.height = width // 2 * 2, height // 2 * 2
+            stream.codec_context.pix_fmt = "yuv420p"
             stream.time_base = stream.codec_context.time_base = VIDEO_TIME
             stream.metadata["title"] = name
             self.video.append(stream)
@@ -74,7 +75,7 @@ class Writer:
 
     def _audio_stream(self, title):
         stream = self.container.add_stream("libopus", rate=self.rate, layout="mono")
-        stream.bit_rate = AUDIO_BITRATE
+        stream.codec_context.bit_rate = AUDIO_BITRATE
         stream.metadata["title"] = title
         return stream
 
