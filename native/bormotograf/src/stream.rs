@@ -70,8 +70,13 @@ impl Resampler {
     }
 }
 
-/// Сколько нулей дописать в тишине: отстали от часов больше чем на GAP_S - догнать до GAP_S / 2.
-fn silence_due(emitted: u64, elapsed_s: f64, rate: f64) -> u64 {
+/// Сколько нулей дописать в тишине: источник молчит дольше GAP_S (quiet_s) и выдача отстала от
+/// часов больше чем на GAP_S - догнать до GAP_S / 2. Без молчания - ничего: часы устройства идут
+/// чуть медленнее системных, и отставание по одним часам вставляло бы нули посреди звука (#152).
+fn silence_due(emitted: u64, elapsed_s: f64, rate: f64, quiet_s: f64) -> u64 {
+    if quiet_s < GAP_S {
+        return 0;
+    }
     let due = (elapsed_s * rate) as u64;
     let gap = (GAP_S * rate) as u64;
     if due > emitted + gap {
@@ -101,6 +106,7 @@ pub fn pump(
     closed: &AtomicBool,
 ) -> Result<(), String> {
     let start = Instant::now();
+    let mut heard = start; // когда источник последний раз дал отсчёты
     let mut emitted = 0u64;
     let mut stdout = std::io::stdout().lock();
     let mut input = Vec::new();
@@ -109,7 +115,12 @@ pub fn pump(
     while !closed.load(Ordering::SeqCst) {
         let ready = consumer.slots();
         if ready == 0 {
-            let missing = silence_due(emitted, start.elapsed().as_secs_f64(), rate);
+            let missing = silence_due(
+                emitted,
+                start.elapsed().as_secs_f64(),
+                rate,
+                heard.elapsed().as_secs_f64(),
+            );
             if missing > 0 {
                 output.clear();
                 output.resize(missing as usize, 0.0);
@@ -121,6 +132,7 @@ pub fn pump(
             std::thread::sleep(Duration::from_millis(5));
             continue;
         }
+        heard = Instant::now();
         let chunk = consumer.read_chunk(ready).map_err(|e| e.to_string())?;
         let (first, second) = chunk.as_slices();
         input.clear();
@@ -143,10 +155,19 @@ mod tests {
 
     #[test]
     fn silence_follows_clock() {
-        assert_eq!(silence_due(0, 0.05, 16000.0), 0); // меньше GAP_S - ждать звука
-        assert_eq!(silence_due(0, 0.2, 16000.0), 3200 - 800);
-        assert_eq!(silence_due(3200, 0.2, 16000.0), 0); // звук шёл - догонять нечего
-        assert_eq!(silence_due(1000, 10.0, 16000.0), 160000 - 1000 - 800);
+        assert_eq!(silence_due(0, 0.05, 16000.0, 0.05), 0); // меньше GAP_S - ждать звука
+        assert_eq!(silence_due(0, 0.2, 16000.0, 0.2), 3200 - 800);
+        assert_eq!(silence_due(3200, 0.2, 16000.0, 0.2), 0); // звук шёл - догонять нечего
+        assert_eq!(silence_due(1000, 10.0, 16000.0, 10.0), 160000 - 1000 - 800);
+    }
+
+    #[test]
+    fn slow_device_clock_is_not_silence() {
+        // устройство отстало от системных часов на 0.2 с за 17 минут, но звук идёт: нулей нет (#152)
+        let elapsed = 1020.0;
+        let emitted = ((elapsed - 0.2) * 16000.0) as u64;
+        assert_eq!(silence_due(emitted, elapsed, 16000.0, 0.01), 0);
+        assert!(silence_due(emitted, elapsed, 16000.0, 0.5) > 0); // замолчал - догнать
     }
 
     #[test]
