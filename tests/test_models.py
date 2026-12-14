@@ -74,6 +74,19 @@ class ImportLegacyTest(unittest.TestCase):
             with mock.patch("urllib.request.urlopen", side_effect=AssertionError("сеть")):
                 self.assertIsNone(models._from_hf(self.model))
 
+    def test_hf_down_espeak_from_archive_without_network(self):
+        """Словарь espeak из архива: при недоступном HF его не спрашивают каждый раз (#142)."""
+        home = self.root / "bormo"
+        archived = home / "espeak-ng-data"
+        archived.mkdir(parents=True)
+        for name in models.REQUIRED_IN["espeak-ng-data"]:
+            (archived / name).write_bytes(b"x")
+        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(home)}):
+            models._hf_down_marker().touch()
+            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("сеть")), \
+                    mock.patch.object(models, "_from_hf", side_effect=AssertionError("HF")):
+                self.assertEqual(models.espeak_data(), archived)
+
 
 class DownloadTest(unittest.TestCase):
     """Файлы не с Hugging Face: закреплённые суммы, HF_HUB_OFFLINE, распаковка, неполный каталог (#48)."""

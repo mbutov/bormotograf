@@ -394,23 +394,26 @@ def _hf_down_marker():
     return home() / "hf-unavailable"
 
 
+def _hf_down_recently():
+    """HF не отвечал меньше HF_RETRY_S назад: не спрашивать, брать уже скачанное."""
+    try:
+        return time.time() - _hf_down_marker().stat().st_mtime < HF_RETRY_S
+    except OSError:
+        return False
+
+
 def _from_hf(model):
     """Модель из кэша HF; прежний каталог - перенести, недостающее - скачать.
 
     None - HF недоступен и модели в кэше нет.
     """
-    import time
-
     path = _cached(model)
     if path:
         return path
     legacy = home() / model.name
     marker = _hf_down_marker()
-    try:
-        if time.time() - marker.stat().st_mtime < HF_RETRY_S and complete(legacy, model):
-            return None
-    except OSError:
-        pass
+    if _hf_down_recently() and complete(legacy, model):
+        return None
     from huggingface_hub import constants, snapshot_download
 
     if constants.HF_HUB_OFFLINE:  # HF_HUB_OFFLINE=1 - только то, что уже скачано
@@ -478,6 +481,11 @@ def voice(name):
 
 
 def espeak_data():
+    # запасной каталог - home()/espeak-ng-data из архива, а не home()/<имя модели>, как у _from_hf:
+    # без этой проверки HF спрашивался при каждой загрузке голоса, пауза на час не действовала (#142)
+    archived = home() / "espeak-ng-data"
+    if _hf_down_recently() and archived.is_dir() and all((archived / x).exists() for x in REQUIRED_IN["espeak-ng-data"]):
+        return archived
     path = _from_hf(ESPEAK)
     if path:
         return path / "espeak-ng-data"
