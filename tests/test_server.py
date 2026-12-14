@@ -121,6 +121,26 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.played, ["фраза 0"])
         self.assertEqual(call(self.server, {"cmd": "say", "text": "новый ответ"}), {"ok": True})  # после - играет
 
+    def test_interrupt_on_other_host_does_not_stop(self):
+        """Перебили на другой машине: ответ, звучащий здесь, не обрывается и очередь не выбрасывается (#136)."""
+        self.start(play_s=0.3)
+        conns = [call(self.server, {"cmd": "say", "text": f"фраза {i}"}, wait=False) for i in range(2)]
+        self.assertTrue(self.playing.wait(10))
+        self.server.interrupt("laptop")
+        answers = [json.loads(c.makefile().readline()) for c in conns]
+        for c in conns:
+            c.close()
+        self.assertEqual(answers, [{"ok": True}] * 2)
+        self.assertEqual(self.played, ["фраза 0", "фраза 1"])
+
+    def test_interrupt_on_this_host_stops(self):
+        self.start(play_s=0.3)
+        conn = call(self.server, {"cmd": "say", "text": "фраза"}, wait=False)
+        self.assertTrue(self.playing.wait(10))
+        self.server.interrupt(None)
+        self.assertEqual(json.loads(conn.makefile().readline()), {"ok": True, "interrupted": True})
+        conn.close()
+
     def test_recognition_has_own_queue(self):
         self.start(play_s=0.5, asr_s=0.0)
         speaking = call(self.server, {"cmd": "say", "text": "длинный ответ"}, wait=False)

@@ -48,6 +48,7 @@ IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
+NOT_PLAYING = object()  # Server.playing_host, когда ничего не звучит
 STOP_WAIT_S = 15  # serve --stop: столько ждать, пока процесс доиграет принятое, потом - остановить
 RELAY_S = 0.5  # пока ждёт ответа, клиент так часто смотрит журнал процесса
 # столько фоновый процесс может открывать одно устройство: hub.START_TIMEOUT_S, закрытие захвата
@@ -589,7 +590,10 @@ class Server:
         self.jobs = queue.Queue()
         self.ready = queue.Queue(maxsize=2)  # синтезированные, ждут воспроизведения
         self.stop_playing = threading.Event()  # пользователь перебил агента
-        self.cut = 0.0  # ответы, пришедшие раньше перебивания, не играть
+        # по машинам воспроизведения (None - эта): перебивание на одной машине не обрывает и не
+        # выбрасывает ответы для другой (#136)
+        self.cut = {}  # машина -> время перебивания: ответы, пришедшие раньше, не играть
+        self.playing_host = NOT_PLAYING
         self.busy = 0  # запросы в работе и подписки: пока не 0, процесс не выходит по простою
         self.listeners = 0  # из них подписки chat, live, listen
         self.last = time.time()
@@ -639,11 +643,12 @@ class Server:
             if _closed(conn):  # say прервали до начала воспроизведения - не играть
                 self._answer(conn, None)
                 continue
-            if msg.get("_t", 0) < self.cut:  # пользователь перебил агента: остаток ответа не нужен
+            if msg.get("_t", 0) < self.cut.get(msg.get("ssh"), 0.0):  # перебили агента: остаток ответа не нужен
                 self._answer(conn, {"ok": True, "interrupted": True})
                 continue
             try:
                 self.stop_playing.clear()
+                self.playing_host = msg.get("ssh")
                 args = (samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"), self.stop_playing)
                 answer = {"ok": True}
                 if msg.get("mute_mic"):  # подсказка на звонке без наушников: собеседники её не услышат
@@ -656,16 +661,23 @@ class Server:
                 else:
                     interrupted = self.play(*args)
                 if interrupted:
-                    self.cut = time.time()
+                    self.cut[msg.get("ssh")] = time.time()
                     if self.hub:  # образец голоса агента - до момента, когда звук смолк
-                        self.hub.stopped(msg.get("ssh"), self.cut)
+                        self.hub.stopped(msg.get("ssh"), self.cut[msg.get("ssh")])
                     answer["interrupted"] = True
+                self.playing_host = NOT_PLAYING
                 self._answer(conn, answer)
             except FAILURES as e:
+                self.playing_host = NOT_PLAYING
                 if self.hub:  # звук оборвался или не начинался: образец голоса агента - только до этого момента,
                     # иначе несыгранный ответ вычитался бы из микрофона и отсеивал фразы пользователя (#91)
                     self.hub.stopped(msg.get("ssh"))
                 self._answer(conn, {"ok": False, "error": str(e) or type(e).__name__})
+
+    def interrupt(self, host):
+        """Пользователь перебил агента на машине host: оборвать ответ, если звучит там (#136)."""
+        if self.playing_host is not NOT_PLAYING and self.playing_host == host:
+            self.stop_playing.set()
 
     def _asr_loop(self):
         while True:
@@ -1025,7 +1037,7 @@ def serve(idle_min=None):
         return talk.play_marked(samples, rate, speaker, host, stop, started)
 
     server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
-    hub.on_interrupt = lambda host: server.stop_playing.set()
+    hub.on_interrupt = server.interrupt
 
     def ready(srv):
         # клиенты читают файл раз в 0.2 с как раз сейчас: подмена с повторами (Windows), ключ - сразу 0600

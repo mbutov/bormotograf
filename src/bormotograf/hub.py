@@ -733,7 +733,7 @@ class Source:
 class Hub:
     """Подписки на источники звука и рассылка распознанных фраз.
 
-    recognize(samples, asr) -> текст; is_playback(start, end) -> фраза пришлась
+    recognize(samples, asr) -> текст; is_playback(start, end, host) -> фраза пришлась
     на воспроизведение say; start_capture(kind, spec, host, path, flags) -> объект с
     alive() и close().
     """
@@ -1065,7 +1065,7 @@ class Hub:
                 if aec == "said":  # голос агента вычтен: отбросить только его остаток
                     if self._agent_voice(source, started, samples):
                         continue
-                elif self.is_playback(started, end):
+                elif self.is_playback(started, end, source.key[2]):  # ответ на машине источника (#136)
                     continue
                 if source.kind == "mic" and self._echo_of_out(source, started, samples, aec):
                     continue

@@ -77,14 +77,15 @@ def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None
     """
     now = _state() / f"now.{time.time_ns()}"
     started = time.time()
-    now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S}")
+    where = _where(host)  # на какой машине звучит: фразы другой машины - не эхо этого ответа (#136)
+    now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S} {where}")
     try:
         return audio.play(samples, rate, speaker, host, stop, on_start)
     finally:
         start = started
         now.unlink(missing_ok=True)
         with open(_state() / "log", "a") as log:
-            log.write(f"{start} {time.time()}\n")
+            log.write(f"{start} {time.time()} {where}\n")
         from .server import trim
 
         trim(_state() / "log", limit=64 << 10, keep=4 << 10)  # эху нужны последние 20 строк
@@ -135,16 +136,30 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
         ticket.unlink(missing_ok=True)
 
 
-def _playback():
+ANY_HOST = object()
+
+
+def _where(host):
+    """Машина в отметке воспроизведения: "-" - эта."""
+    return host or "-"
+
+
+def _playback(host=ANY_HOST):
+    """Интервалы воспроизведения ответов на машине host (по умолчанию - на любой).
+
+    Отметки прежних версий - без машины: они годятся для любой."""
     intervals = []
     try:
         lines = (_state() / "log").read_text().splitlines()[-20:]
     except OSError:  # журнала ещё нет или его как раз обрезают (Windows)
         lines = []
     for line in lines:
+        parts = line.split()
         try:
-            start, end = map(float, line.split())
-        except ValueError:  # недописанная строка: без неё, иначе на ней падала бы проверка каждой фразы
+            start, end = float(parts[0]), float(parts[1])
+        except (ValueError, IndexError):  # недописанная строка: без неё, иначе на ней падала бы проверка каждой фразы
+            continue
+        if len(parts) > 2 and host is not ANY_HOST and parts[2] != _where(host):
             continue
         intervals.append((start, end))
     for now in _state().glob("now.*"):
@@ -154,6 +169,8 @@ def _playback():
             until = float(parts[1]) if len(parts) > 1 else start + 60  # старый вид отметки
         except (FileNotFoundError, ValueError, IndexError):
             continue
+        if len(parts) > 2 and host is not ANY_HOST and parts[2] != _where(host):
+            continue
         if until < time.time():  # процесс упал посреди фразы: отметка просрочена
             now.unlink(missing_ok=True)
             continue
@@ -161,8 +178,9 @@ def _playback():
     return intervals
 
 
-def _is_echo(start, end):
-    overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in _playback())
+def _is_echo(start, end, host=ANY_HOST):
+    """Фраза больше чем наполовину пришлась на ответ, звучавший на машине host."""
+    overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in _playback(host))
     return overlap > (end - start) / 2
 
 
@@ -261,7 +279,7 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
             ready.clear()
             while phrases:
                 started, samples = phrases.pop(0)
-                if _is_echo(started, started + len(samples) / stt.RATE):
+                if _is_echo(started, started + len(samples) / stt.RATE, host):
                     continue
                 text = recognize(samples)
                 if text:

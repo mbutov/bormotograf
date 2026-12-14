@@ -28,6 +28,19 @@ class PlayMarkTest(unittest.TestCase):
             self.assertTrue(talk._is_echo(now - 9, now - 6))
             self.assertFalse(talk._is_echo(now - 3, now - 1))
 
+    def test_playback_on_other_host_is_not_echo(self):
+        """Ответ звучал на другой машине (say --ssh): фразы этой машины - не его эхо (#136)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
+            now = time.time()
+            (talk._state() / "log").write_text(f"{now - 10} {now - 5} laptop\n{now - 30} {now - 25}\n")
+            (talk._state() / "now.1").write_text(f"{now - 1} {now + 10} laptop")
+            self.assertFalse(talk._is_echo(now - 9, now - 6, None))
+            self.assertTrue(talk._is_echo(now - 9, now - 6, "laptop"))
+            self.assertFalse(talk._is_echo(now, now + 2, None))
+            self.assertTrue(talk._is_echo(now, now + 2, "laptop"))
+            self.assertTrue(talk._is_echo(now - 29, now - 26, None))  # отметка прежней версии - для любой
+            self.assertTrue(talk._is_echo(now - 9, now - 6))  # машина не задана - любая
+
     def test_queue_ticket_of_dead_process_ignored(self):
         """Отметка очереди say от убитого процесса не держит следующие say вечно."""
         import subprocess

@@ -301,7 +301,7 @@ class HubTest(unittest.TestCase):
         FakeCapture.world, FakeCapture.stall = None, {}
         self.playback = False
         self.hub = hub.Hub(lambda samples, asr: f"фраза {len(samples) * 10 // stt.RATE / 10:.1f}",
-                           lambda start, end: self.playback, FakeCapture)
+                           lambda start, end, host=None: self.playback, FakeCapture)
         self.addCleanup(self.hub.close)
         self.events = []
         self.got = threading.Condition()
@@ -682,7 +682,7 @@ class HubTest(unittest.TestCase):
         import json
 
         gate = threading.Event()
-        slow = hub.Hub(lambda samples, asr: gate.wait(10) and "фраза", lambda a, b: False, FakeCapture,
+        slow = hub.Hub(lambda samples, asr: gate.wait(10) and "фраза", lambda a, b, host=None: False, FakeCapture,
                        echo_canceller=None)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.5)}
@@ -730,7 +730,7 @@ class HubTest(unittest.TestCase):
                     return
                 super().__init__(*args, **kwargs)
 
-        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end: False, HangsFirst, echo_canceller=None)
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst, echo_canceller=None)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         with mock.patch.object(hub, "START_TIMEOUT_S", 0.5), redirect_stderr(io.StringIO()) as err:
@@ -755,7 +755,7 @@ class HubTest(unittest.TestCase):
                     return
                 super().__init__(*args, **kwargs)
 
-        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end: False, HangsFirst, echo_canceller=None)
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst, echo_canceller=None)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         second = {}
@@ -776,7 +776,7 @@ class HubTest(unittest.TestCase):
             recognized.append(len(samples))
             return "фраза"
 
-        rec_hub = hub.Hub(recognize, lambda start, end: False, FakeCapture, echo_canceller=None)
+        rec_hub = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture, echo_canceller=None)
         self.addCleanup(rec_hub.close)
         FakeCapture.signals = {"mic": bursts([0.5, 3.0], 4.5)}
         raw = []
@@ -855,7 +855,7 @@ class HubTest(unittest.TestCase):
                 raise SystemExit("нет модели распознавания")
             return "фраза"
 
-        broken = hub.Hub(recognize, lambda start, end: False, FakeCapture, echo_canceller=None)
+        broken = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture, echo_canceller=None)
         self.addCleanup(broken.close)
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
         broken.subscribe([("mic", None, None)], self.send)
