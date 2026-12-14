@@ -89,9 +89,18 @@ class RecordStopRequestTest(unittest.TestCase):
         record.clear_pid()
         self.assertFalse(record.pid_path().exists())
 
+    def test_second_recording_refused(self):
+        """Вторая запись при идущей - отказ, отметка первой не затирается (#140)."""
+        from unittest import mock
 
-if __name__ == "__main__":
-    unittest.main()
+        record.write_pid("встреча.mkv")
+        self.addCleanup(record.clear_pid)
+        with mock.patch.object(record, "need_ffmpeg", side_effect=AssertionError("дошло до записи")), \
+                self.assertRaises(SystemExit) as error:
+            record.record()
+        self.assertIn("запись уже идёт: встреча.mkv", str(error.exception))
+        self.assertIn("встреча.mkv", record.pid_path().read_text(encoding="utf-8"))
+
 
 
 class MacCommandTest(unittest.TestCase):
@@ -207,3 +216,7 @@ class RecordDirTest(unittest.TestCase):
         folder, _ = self.answer("rec")
         self.assertTrue(record.Path(folder).is_absolute())
         self.assertEqual(record.Path(folder).resolve(), (self.home / "rec").resolve())  # macOS: /var - ссылка
+
+
+if __name__ == "__main__":
+    unittest.main()

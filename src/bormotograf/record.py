@@ -709,6 +709,10 @@ def record_av(writer, videos, feeders, settings):
 def record(reconfigure=False, out=None):
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
+    busy = running()
+    if busy:  # вторая запись затёрла бы отметку первой, и --stop остановил бы не ту (#140)
+        raise SystemExit(f"запись уже идёт: {busy.get('target')} (pid {busy['pid']}); "
+                         "остановить - bormo record --stop")
     if not MACOS:
         need_ffmpeg()
     path = config_path()
