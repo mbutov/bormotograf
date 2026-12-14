@@ -1,6 +1,7 @@
 """Перенос моделей из прежнего каталога в кэш Hugging Face без скачивания."""
 
 import hashlib
+import io
 import json
 import os
 import sys
@@ -120,6 +121,17 @@ class DownloadTest(unittest.TestCase):
         source.write_bytes(b"weights")
         models._download(source.as_uri(), self.root / "got")  # и file:// с этим контекстом открывается
         self.assertEqual((self.root / "got").read_bytes(), b"weights")
+
+    def test_download_progress_without_terminal(self):
+        """Агенту и в журнал фонового процесса - предупреждение и строка на каждые 10%, без \\r."""
+        source = self.root / "model.onnx"
+        source.write_bytes(b"x" * (20 << 20))
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            models._download(source.as_uri(), self.root / "got")
+        lines = err.getvalue().splitlines()
+        self.assertEqual(lines[0], f"скачиваю {source.as_uri()} - {models.LONG}")
+        self.assertEqual(lines[1:], [f"  {n} / 20 МБ" for n in range(2, 21, 2)])
+        self.assertNotIn("\r", err.getvalue())
 
     def test_offline_does_not_download(self):
         from huggingface_hub import constants

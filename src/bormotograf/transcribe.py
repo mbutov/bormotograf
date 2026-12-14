@@ -17,6 +17,7 @@
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -92,13 +93,69 @@ def lower_priority():
         os.nice(10)
 
 
-def phrases(samples, recognize):
+class Report:
+    """Ход расшифровки в stderr, чтобы долгая запись не казалась зависшей.
+
+    Этапы - строками "# этап". При распознавании в терминале под этапом -
+    строка "сколько записи разобрано", она обновляется на месте и стирается,
+    когда этап кончился. Не в терминале (агент, вывод в файл) - только этапы.
+    """
+
+    INTERVAL_S = 0.5  # чаще обновлять строку незачем
+
+    def __init__(self, stream=None):
+        self.stream = stream or sys.stderr
+        self.tty = self.stream.isatty()
+        self.line = ""
+        self.shown = 0.0
+
+    def stage(self, text):
+        self.clear()
+        print(f"# {text}", file=self.stream, flush=True)
+
+    def part(self, done_s, total_s):
+        """Разобрано done_s из total_s секунд записи."""
+        now = time.monotonic()
+        if not self.tty or now - self.shown < self.INTERVAL_S:
+            return
+        self.shown = now
+        percent = int(100 * done_s / total_s) if total_s else 100
+        text = f"#   {stamp(done_s)} из {stamp(total_s)} ({percent}%)"
+        self.stream.write("\r" + text + " " * max(len(self.line) - len(text), 0))
+        self.stream.flush()
+        self.line = text
+
+    def clear(self):
+        if self.line:
+            self.stream.write("\r" + " " * len(self.line) + "\r")
+            self.stream.flush()
+            self.line = ""
+
+
+class Quiet:
+    """Без хода работы: фоновый процесс разбирает короткие файлы, его вывод - в журнал."""
+
+    def stage(self, text):
+        pass
+
+    def part(self, done_s, total_s):
+        pass
+
+    def clear(self):
+        pass
+
+
+def phrases(samples, recognize, report=Quiet(), what="распознавание"):
     """[(начало, конец, текст)] по фразам."""
+    total = len(samples) / stt.RATE
+    report.stage(f"{what}: {stamp(total)} записи")
     found = []
     for start, segment in stt.split(samples):
+        report.part(start, total)
         text = recognize(segment)
         if text:
             found.append((start, start + len(segment) / stt.RATE, text))
+    report.clear()
     return found
 
 
@@ -184,16 +241,18 @@ def cancel_echo(mic, out):
     return aec.process(padded, ref)[:len(mic)]
 
 
-def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them):
+def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=Quiet()):
     """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)]."""
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
-    theirs = phrases(out, recognize)
+    theirs = phrases(out, recognize, report, "распознавание собеседников")
+    report.stage("подавление эха")
     mic = cancel_echo(mic, out)
-    mine = drop_echo(phrases(mic, recognize), theirs, mic, out)
+    mine = drop_echo(phrases(mic, recognize, report, "распознавание микрофона"), theirs, mic, out)
     if speakers:
         from .speakers import label
 
+        report.stage("разметка по голосам")
         labeled = label(theirs, out, key, num_speakers)
     else:
         labeled = [(start, them, text) for start, _, text in theirs]
@@ -235,19 +294,22 @@ def in_server(path, me, them):
         return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr)
 
 
-def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник"):
+def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник",
+                    report=Quiet()):
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
     titles = track_titles(path)
     if not titles:  # запись экрана без звука: иначе - IndexError из декодера
         raise SystemExit(f"в файле {path} нет звуковой дорожки")
+    report.stage(f"чтение {path.name}")
     if MIC_TRACK in titles and THEM_TRACK in titles:
-        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them)
+        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report)
     samples = load(path)
-    found = phrases(samples, recognize)
+    found = phrases(samples, recognize, report)
     if speakers:
         from .speakers import label
 
+        report.stage("разметка по голосам")
         return label(found, samples, key, num_speakers)
     return [(start, None, text) for start, _, text in found]
 
@@ -278,15 +340,20 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
         # короткие файлы - в фоновом процессе: модель там уже загружена
         labeled = None if speakers else in_server(path, me, them)
         if labeled is None:
-            if recognizer is None:
-                lower_priority()
-                recognizer = stt.Recognizer()
-            import av
-
+            report = Report()
             try:
-                labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them)
-            except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
-                raise SystemExit(f"не удалось прочитать {path}: {e}") from None
+                if recognizer is None:
+                    report.stage("загрузка модели распознавания")
+                    lower_priority()
+                    recognizer = stt.Recognizer()
+                import av
+
+                try:
+                    labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report)
+                except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
+                    raise SystemExit(f"не удалось прочитать {path}: {e}") from None
+            finally:
+                report.clear()  # строка "разобрано" - не поверх ошибки
         lines = []
         for start, who, text in labeled:
             line = f"{who}: {text}" if who else text

@@ -17,6 +17,9 @@
   играет предыдущий.
 * Если процесс не запустился, `say` озвучивает сам, как раньше.
   BORMO_NO_SERVER=1 - всегда сам.
+* Вывод процесса - в журнал (server.log). Строки о загрузке моделей клиент,
+  пока ждёт ответа, показывает у себя: при первом запуске процесс скачивает
+  модели минутами, и команда без этого молчала бы (#125).
 
 Адрес - 127.0.0.1 и порт из <кэш моделей>/server.json, там же ключ: файл
 доступен только владельцу, запросы без ключа отклоняются.
@@ -28,6 +31,7 @@
 import json
 import os
 import queue
+import re
 import secrets
 import socket
 import subprocess
@@ -42,6 +46,7 @@ IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
+RELAY_S = 0.5  # пока ждёт ответа, клиент так часто смотрит журнал процесса
 OUTBOX_MAX = 1000  # событий в очереди подписчика: больше - клиент давно не читает, соединение закрыть
 MAX_REQUEST = 64 << 20  # запрос длиннее не читается: самый большой - фраза на распознавание, меньше 1 МБ
 # В потоках очередей ловится и SystemExit: им модули bormo сообщают об ошибке пользователя
@@ -83,14 +88,62 @@ def _read_info():
         return None
 
 
-def _call(info, message, timeout=None):
-    """Отправить запрос и дождаться ответа. Ошибка соединения - OSError."""
+class Relay:
+    """Строки журнала фонового процесса о загрузке моделей - в stderr клиента.
+
+    Только они: ответ на say и так приходит после воспроизведения, и общее
+    "процесс ещё работает" появлялось бы на каждой длинной фразе. Журнал
+    читается с места, где он кончался при создании Relay.
+    """
+
+    DOWNLOAD = re.compile(r"скачиваю |\s+\d+ / \d+ МБ$|# Hugging Face недоступен|# .*в кэш Hugging Face")
+
+    def __init__(self, path=None, stream=None):
+        self.path = Path(path or _log_path())
+        self.stream = stream or sys.stderr
+        try:
+            self.pos = self.path.stat().st_size
+        except OSError:
+            self.pos = 0
+
+    def poll(self):
+        try:
+            with open(self.path, "rb") as log:
+                size = log.seek(0, os.SEEK_END)
+                if size < self.pos:  # журнал обрезал запуск процесса: старое не показывать
+                    self.pos = size
+                log.seek(self.pos)
+                data = log.read()
+        except OSError:
+            return
+        end = data.rfind(b"\n")
+        if end < 0:  # строка ещё пишется
+            return
+        self.pos += end + 1
+        for line in data[:end].decode("utf-8", "replace").split("\n"):
+            line = line.split("\r")[-1].rstrip()  # из строки с ходом на месте - последнее состояние
+            if self.DOWNLOAD.match(line):
+                print(line, file=self.stream, flush=True)
+
+
+def _call(info, message, timeout=None, relay=None):
+    """Отправить запрос и дождаться ответа. Ошибка соединения - OSError.
+
+    relay - пока ответа нет, показывать загрузку моделей из журнала процесса.
+    """
     with socket.create_connection(("127.0.0.1", info["port"]), timeout=5) as conn:
-        conn.settimeout(timeout)
+        conn.settimeout(timeout if relay is None else RELAY_S)
         conn.sendall((json.dumps({**message, "key": info["key"]}, ensure_ascii=False) + "\n").encode("utf-8"))
+        deadline = None if timeout is None else time.monotonic() + timeout
         data = b""
         while not data.endswith(b"\n"):
-            chunk = conn.recv(65536)
+            try:
+                chunk = conn.recv(65536)
+            except TimeoutError:
+                if relay is None or (deadline is not None and time.monotonic() > deadline):
+                    raise
+                relay.poll()
+                continue
             if not chunk:
                 raise ConnectionError("фоновый процесс закрыл соединение")
             data += chunk
@@ -207,11 +260,13 @@ def _connect(idle_min=None):
     lock = models.home() / "server.lock"
     owner, spawned, seen = False, False, False
     deadline = time.time() + START_TIMEOUT_S
+    relay = Relay()
     try:
         while time.time() < deadline:
             info = _read_info()
             if info and info.get("version") == _version() and _alive(info):
                 return info
+            relay.poll()
             if not spawned and not _supervisor_alive():  # сторожа нет - запустить, иначе ждать его рабочего
                 if not owner:
                     try:
@@ -229,6 +284,7 @@ def _connect(idle_min=None):
                 if owner:
                     _spawn(idle_min)
                     spawned = True
+                    relay = Relay()  # _spawn обрезает журнал
             elif spawned:
                 alive = _supervisor_alive()
                 seen = seen or alive
@@ -251,7 +307,7 @@ def _request(message):
         print(_no_server_note(), file=sys.stderr)
         return None
     try:
-        answer = _call(info, message)
+        answer = _call(info, message, relay=Relay())
     except (OSError, ValueError):
         return None
     if answer.get("local"):
@@ -427,7 +483,8 @@ class RemoteRecognizer:
 
             pcm = base64.b64encode(audio.astype("<f4").tobytes()).decode()
             try:
-                answer = _call(self.info, {"cmd": "recognize", "pcm": pcm, "asr": self.asr}, timeout=300)
+                answer = _call(self.info, {"cmd": "recognize", "pcm": pcm, "asr": self.asr}, timeout=300,
+                               relay=Relay())  # первая фраза: процесс может скачивать модель
                 if answer.get("ok"):
                     return answer["value"]
             except (OSError, ValueError):

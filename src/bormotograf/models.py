@@ -192,20 +192,29 @@ def urlopen(url, timeout):
     return urllib.request.urlopen(url, timeout=timeout, context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
 
 
+LONG = "один раз, может занять несколько минут"  # чтобы долгая загрузка не казалась зависанием
+
+
 def _download(url, target, sha256=None):
     if offline():
         raise SystemExit(f"нет модели {url.rsplit('/', 1)[-1]}, а HF_HUB_OFFLINE=1 запрещает сеть: "
                          f"скачать - bormo setup без HF_HUB_OFFLINE")
-    print(f"скачиваю {url}", file=sys.stderr, flush=True)
+    print(f"скачиваю {url} - {LONG}", file=sys.stderr, flush=True)
+    tty = sys.stderr.isatty()
     with urlopen(url, DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
         total = int(src.headers.get("Content-Length") or 0)
-        done = 0
+        shown = total >= 1 << 20  # мелкий файл - мгновенно, а "0 / 0 МБ" ничего не говорит
+        done = tenth = 0
         while chunk := src.read(1 << 20):
             out.write(chunk)
             done += len(chunk)
-            if total:
+            if shown and tty:  # в терминале - на месте
                 print(f"\r  {done >> 20} / {total >> 20} МБ", end="", file=sys.stderr, flush=True)
-        print(file=sys.stderr)
+            elif shown and done * 10 // total > tenth:  # агенту, в журнал фонового процесса - строкой на 10%
+                tenth = done * 10 // total
+                print(f"  {done >> 20} / {total >> 20} МБ", file=sys.stderr, flush=True)
+        if shown and tty:
+            print(file=sys.stderr)
     if total and done != total:  # связь оборвалась: http.client отдаёт короткий ответ без ошибки
         raise OSError(f"загрузка {url} оборвалась: получено {done} из {total} байт")
     if sha256 and _sha256(target) != sha256:
@@ -412,7 +421,7 @@ def _from_hf(model):
             moved = import_legacy(model, legacy)
             print(f"# {model.name}: в кэш Hugging Face перенесено файлов - {moved}", file=sys.stderr, flush=True)
         else:
-            print(f"скачиваю {model.repo} с Hugging Face", file=sys.stderr, flush=True)
+            print(f"скачиваю {model.repo} с Hugging Face - {LONG}", file=sys.stderr, flush=True)
         path = Path(snapshot_download(model.repo, revision=model.revision, allow_patterns=model.files,
                                       cache_dir=hf_cache()))
     except Exception as e:  # нет сети, HF закрыт или недоступен - запасной источник  # noqa: BLE001

@@ -1,11 +1,14 @@
 """Фоновый процесс озвучки на подменных синтезе и воспроизведении: python -m unittest discover -s tests"""
+import io
 import json
 import socket
+import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 
-from bormotograf.server import LocalOnly, Server
+from bormotograf.server import LocalOnly, Relay, Server, _call
 
 
 def call(server, message, wait=True):
@@ -445,6 +448,72 @@ class FollowTest(unittest.TestCase):
                     break
         self.assertEqual(got, [("out", "a"), ("out", "b"), ("mic", "я"), ("mic", "ещё")])
         self.assertEqual(calls[1], 11.0)  # с самой ранней из последних фраз источников
+
+
+class RelayTest(unittest.TestCase):
+    """Клиент, пока ждёт фоновый процесс, показывает из его журнала загрузку моделей."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = Path(tmp.name) / "server.log"
+        self.log.write_text("скачиваю старое - до запроса\n", encoding="utf-8")
+        self.out = io.StringIO()
+        self.relay = Relay(self.log, self.out)
+
+    def append(self, text):
+        with open(self.log, "a", encoding="utf-8", newline="") as log:
+            log.write(text)
+
+    def test_only_download_lines(self):
+        self.append("# фоновый процесс 123, порт 5000\n"
+                    "скачиваю https://example.org/vad.onnx - один раз, может занять несколько минут\n"
+                    "\r  1 / 3 МБ\r  2 / 3 МБ\r  3 / 3 МБ\n"
+                    "Fetching 2 files:  50%|#####     | 1/2\n"
+                    "# Hugging Face недоступен: ConnectionError: нет сети\n"
+                    "скачиваю org/gigaam с Hugging")  # строка ещё пишется
+        self.relay.poll()
+        self.assertEqual(self.out.getvalue().splitlines(), [
+            "скачиваю https://example.org/vad.onnx - один раз, может занять несколько минут",
+            "  3 / 3 МБ",
+            "# Hugging Face недоступен: ConnectionError: нет сети"])
+        self.append(" Face - один раз\n")
+        self.relay.poll()
+        self.assertEqual(self.out.getvalue().splitlines()[-1], "скачиваю org/gigaam с Hugging Face - один раз")
+
+    def test_call_relays_while_waiting(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+
+        def serve():
+            conn, _ = listener.accept()
+            with conn:
+                conn.recv(65536)
+                self.append("скачиваю https://example.org/model.tar.bz2 - один раз\n")
+                time.sleep(1.2)  # ответ - после нескольких опросов журнала
+                conn.sendall(b'{"ok": true}\n')
+
+        threading.Thread(target=serve, daemon=True).start()
+        info = {"port": listener.getsockname()[1], "key": "k"}
+        self.assertEqual(_call(info, {"cmd": "say"}, relay=self.relay), {"ok": True})
+        self.assertEqual(self.out.getvalue(), "скачиваю https://example.org/model.tar.bz2 - один раз\n")
+
+    def test_call_timeout_kept_with_relay(self):
+        listener = socket.create_server(("127.0.0.1", 0))
+        self.addCleanup(listener.close)
+        info = {"port": listener.getsockname()[1], "key": "k"}
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            _call(info, {"cmd": "recognize"}, timeout=1, relay=self.relay)
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_trimmed_log_not_replayed(self):
+        """Журнал обрезал запуск процесса другой командой: старые строки не показываются, новые - да."""
+        self.log.write_text("", encoding="utf-8")
+        self.relay.poll()
+        self.append("скачиваю новое - один раз\n")
+        self.relay.poll()
+        self.assertEqual(self.out.getvalue(), "скачиваю новое - один раз\n")
 
 
 if __name__ == "__main__":
