@@ -130,9 +130,6 @@ class LoopbackTest(unittest.TestCase):
         self.assertIn("BlackHole", str(caught.exception))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 @unittest.skipIf(sys.platform == "win32", "приложение - только macOS, блокировка через fcntl")
 class AppTest(unittest.TestCase):
@@ -301,3 +298,7 @@ class PathTest(unittest.TestCase):
         self.assertEqual(native.path(), Path("/dev/helper"))
         os.environ["BORMO_NATIVE"] = "off"
         self.assertIsNone(native.path())
+
+
+if __name__ == "__main__":
+    unittest.main()

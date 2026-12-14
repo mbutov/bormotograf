@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# Rust и uv закреплены: новая проверка clippy в образе раннера или новая версия uv не должны
+# останавливать выпуск без правок кода (#157). Поднимать вместе с release.yml.
+env:
+  RUST_VERSION: "1.100.0"
+  UV_VERSION: "0.13.15"
+
 jobs:
   test:
     strategy:
@@ -19,6 +25,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal -c clippy,rustfmt && rustup default "$RUST_VERSION"
+        shell: bash
       # линтер: версия закреплена, набор правил по умолчанию меняется от версии к версии
       - if: runner.os == 'Linux'
         run: uvx ruff@0.17.6 check .
@@ -27,12 +37,13 @@ jobs:
       # помощник на Rust (native/, #104): формат, предупреждения, тесты - во всех системах
       - run: cargo fmt --check
         working-directory: native
-      - run: cargo clippy --all-targets -- -D warnings
+      # --locked: устаревший lock-файл - ошибка, а не молчаливое обновление зависимостей
+      - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: native
-      - run: cargo test
+      - run: cargo test --locked
         working-directory: native
       # uv sync собирает и нативного помощника (участник рабочей области uv)
-      - run: uv sync --quiet --python 3.13
+      - run: uv sync --locked --quiet --python 3.13
       # помощник - в пакете bormotograf_native, а не в каталоге команд (#119)
       - run: uv run --no-sync python -c "import subprocess, bormotograf.native as n; subprocess.run([n.path(), '--version'], check=True)"
       - run: uv run --no-sync bormo --help

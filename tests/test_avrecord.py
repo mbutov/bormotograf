@@ -169,9 +169,6 @@ class WithoutFfmpegTest(unittest.TestCase):
             self.assertFalse(record.without_ffmpeg({"video": "none"}))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class FeederLagTest(unittest.TestCase):
     def test_silence_until_first_block_not_until_open(self):
@@ -205,3 +202,7 @@ class FeederLagTest(unittest.TestCase):
         samples = np.frombuffer(b"".join(got), dtype="<f4")
         silence = int(np.argmax(samples > 0)) / RATE
         self.assertAlmostEqual(silence, 0.3, delta=0.08)  # 0.4 с ожидания минус 0.1 с самого куска
+
+
+if __name__ == "__main__":
+    unittest.main()
