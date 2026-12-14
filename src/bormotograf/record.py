@@ -633,48 +633,60 @@ def stop_asked():
 
 
 def wait(proc, feeders):
-    """Ждать конца записи; q, Ctrl+C, TERM и --stop закрывают файл правильно."""
+    """Ждать конца записи; q, Ctrl+C, TERM, HUP и --stop закрывают файл правильно."""
     asked = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: asked.set())
+    if hasattr(signal, "SIGHUP"):
+        # терминал закрыли: остановить запись, а не умереть и оставить ffmpeg писать дальше -
+        # в macOS он в своей сессии (#153) и сам сигнал терминала не получит
+        signal.signal(signal.SIGHUP, lambda *_: asked.set())
     stopped = False
     kill_at = None
     grace = 0.0  # до этого времени ждём, что ffmpeg получил Ctrl+C сам
-    while True:
-        try:
+    with contextlib.ExitStack() as stack:
+        keys = None
+        if MACOS:  # ffmpeg в своей сессии q с терминала не прочитает: читает bormo, как в Windows
+            from .avrecord import Keys
+
+            keys = stack.enter_context(Keys())
+        while True:
             try:
-                return proc.wait(timeout=0.3)
-            except subprocess.TimeoutExpired:
-                pass
-            if stop_asked():
-                asked.set()
-            if WINDOWS and sys.stdin.isatty() and key_pressed():
-                asked.set()
-        except KeyboardInterrupt:
-            asked.set()
-            if not (WINDOWS or MACOS) and not grace:
-                # Ctrl+C в терминале ffmpeg получил сам и закрывает файл. Но сигнал мог прийти только
-                # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим.
-                # В macOS ffmpeg в своей сессии (#153): передать сразу
-                grace = time.monotonic() + 1
-        if kill_at and time.monotonic() >= kill_at:
-            # macOS: пока не дан ответ на запрос разрешения записи экрана, ffmpeg не отвечает на сигналы
-            print("# ffmpeg не остановился сам - снимаю (macOS: дано ли приложению Бормотограф разрешение на запись экрана?)",
-                  file=sys.stderr, flush=True)
-            native.kill_hosted(proc)
-            kill_at = None
-        if asked.is_set() and not stopped and time.monotonic() >= grace:
-            stopped = True
-            kill_at = time.monotonic() + STOP_KILL_S
-            if WINDOWS:
-                for feeder in feeders:  # сначала звук: ffmpeg допишет его до конца
-                    feeder.close()
                 try:
-                    proc.stdin.write(b"q")
-                    proc.stdin.close()
-                except OSError:
+                    return proc.wait(timeout=0.3)
+                except subprocess.TimeoutExpired:
                     pass
-            else:
-                proc.send_signal(signal.SIGINT)  # ffmpeg дописывает и закрывает файл
+                if stop_asked():
+                    asked.set()
+                if WINDOWS and sys.stdin.isatty() and key_pressed():
+                    asked.set()
+                if keys and keys.pressed():
+                    asked.set()
+            except KeyboardInterrupt:
+                asked.set()
+                if not (WINDOWS or MACOS) and not grace:
+                    # Ctrl+C в терминале ffmpeg получил сам и закрывает файл. Но сигнал мог прийти только
+                    # этому процессу (kill -INT, остановка средой агента): через секунду - передать самим.
+                    # В macOS ffmpeg в своей сессии (#153): передать сразу
+                    grace = time.monotonic() + 1
+            if kill_at and time.monotonic() >= kill_at:
+                # macOS: пока не дан ответ на запрос разрешения записи экрана, ffmpeg не отвечает на сигналы
+                print("# ffmpeg не остановился сам - снимаю (macOS: дано ли приложению Бормотограф разрешение на запись экрана?)",
+                      file=sys.stderr, flush=True)
+                native.kill_hosted(proc)
+                kill_at = None
+            if asked.is_set() and not stopped and time.monotonic() >= grace:
+                stopped = True
+                kill_at = time.monotonic() + STOP_KILL_S
+                if WINDOWS:
+                    for feeder in feeders:  # сначала звук: ffmpeg допишет его до конца
+                        feeder.close()
+                    try:
+                        proc.stdin.write(b"q")
+                        proc.stdin.close()
+                    except OSError:
+                        pass
+                else:
+                    proc.send_signal(signal.SIGINT)  # ffmpeg дописывает и закрывает файл
 
 
 def need_ffmpeg():
