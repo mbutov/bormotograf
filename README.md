@@ -23,7 +23,10 @@
   с разметкой по говорящим и именами знакомых по голосу.
 * Озвучка текста.
 
-Документация: https://mbutov.github.io/bormotograf/
+Документация:
+
+* к выпущенной версии - https://mbutov.github.io/bormotograf/
+* к ветке `main`, ещё не выпущенной, - https://mbutov.github.io/bormotograf/dev/
 
 Описание для агентов: https://mbutov.github.io/bormotograf/llms.txt
 
