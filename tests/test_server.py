@@ -476,6 +476,45 @@ class TruncatedEventTest(unittest.TestCase):
             self.assertEqual([e["text"] for e in events], ["a"])
 
 
+class StopTest(unittest.TestCase):
+    """serve --stop ждёт выхода процесса, а не "перестал отвечать" (#135)."""
+
+    def stop(self, exits_on):
+        from unittest import mock
+
+        from bormotograf import server
+
+        state = {"alive": True, "calls": []}
+
+        def supervisor_call(cmd):
+            state["calls"].append(cmd)
+            if exits_on == "supervisor":
+                state["alive"] = False
+            return {"ok": True}
+
+        with mock.patch.object(server, "_read_info", return_value={"pid": 123, "port": 1, "key": "k"}), \
+                mock.patch.object(server, "_alive", return_value=True), \
+                mock.patch.object(server, "_call", return_value={"ok": True}), \
+                mock.patch.object(server.models, "pid_alive", side_effect=lambda pid: state["alive"]), \
+                mock.patch.object(server, "_supervisor_call", side_effect=supervisor_call), \
+                mock.patch.object(server, "_supervisor_alive", return_value=False), \
+                mock.patch.object(server, "STOP_WAIT_S", 0.3), mock.patch.object(server.time, "sleep"), \
+                mock.patch("sys.stderr", io.StringIO()) as err:
+            code = server.stop()
+        return code, state["calls"], err.getvalue()
+
+    def test_still_playing_is_stopped_by_supervisor(self):
+        code, calls, said = self.stop(exits_on="supervisor")
+        self.assertEqual((code, calls), (0, ["stop"]))
+        self.assertIn("доигрывает", said)
+        self.assertIn("остановлен", said)
+
+    def test_not_exited_reported(self):
+        code, _, said = self.stop(exits_on=None)
+        self.assertEqual(code, 1)
+        self.assertIn("не вышел", said)
+
+
 class OpenWaitTest(unittest.TestCase):
     def test_client_waits_longer_than_device_open(self):
         """Клиент ждёт первую строку дольше, чем фоновый процесс открывает устройство: иначе ошибка

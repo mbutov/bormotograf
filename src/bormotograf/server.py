@@ -28,11 +28,13 @@
 этом и держится быстрый запуск `say`.
 """
 
+import contextlib
 import json
 import os
 import queue
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -46,6 +48,7 @@ IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
+STOP_WAIT_S = 15  # serve --stop: столько ждать, пока процесс доиграет принятое, потом - остановить
 RELAY_S = 0.5  # пока ждёт ответа, клиент так часто смотрит журнал процесса
 # столько фоновый процесс может открывать одно устройство: hub.START_TIMEOUT_S, закрытие захвата
 # (до 5 с) и вторая попытка вдвое дольше; клиент ждёт первую строку дольше, иначе ошибка
@@ -519,18 +522,33 @@ def stop(quiet=False):
         elif not quiet:
             print("фоновый процесс не запущен", file=sys.stderr)
         return 0
+    pid = info["pid"]
     _call(info, {"cmd": "stop"}, timeout=60)
-    for _ in range(100):
-        if not _alive(info):
-            break
-        time.sleep(0.1)
-    for _ in range(150):  # и сторож: он закрывает захваты и выходит следом
-        if not _supervisor_alive():
-            break
-        time.sleep(0.1)
+    # приём запросов он закрывает сразу, а доигрывает и дораспознаёт принятое: ждать выхода самого
+    # процесса, а не "не отвечает" - иначе update в Windows шёл бы по занятым файлам (#135)
+    if not _wait(lambda: not models.pid_alive(pid), STOP_WAIT_S):
+        print(f"фоновый процесс {pid} ещё доигрывает принятое, останавливаю", file=sys.stderr)
+        if not (_supervisor_call("stop") or {}).get("ok"):  # без сторожа - сам
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
+        _wait(lambda: not models.pid_alive(pid), STOP_WAIT_S)
+    _wait(lambda: not _supervisor_alive(), STOP_WAIT_S)  # и сторож: он закрывает захваты и выходит следом
     time.sleep(0.5)  # Windows: файлы процесса освобождаются после выхода
-    print(f"фоновый процесс {info['pid']} остановлен", file=sys.stderr)
+    if models.pid_alive(pid) or _supervisor_alive():
+        print(f"фоновый процесс {pid} не вышел", file=sys.stderr)
+        return 1
+    print(f"фоновый процесс {pid} остановлен", file=sys.stderr)
     return 0
+
+
+def _wait(done, seconds):
+    """Ждать done() до seconds секунд; True - дождались."""
+    deadline = time.monotonic() + seconds
+    while not done():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
 
 
 def status():
