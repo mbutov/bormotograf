@@ -225,7 +225,9 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         if proc.poll() is None:
             proc.terminate()
         proc.wait()
+        reader.join(1)
         proc.stdout.close()
+        proc.stderr.close()
 
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто

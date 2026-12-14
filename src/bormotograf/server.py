@@ -47,6 +47,10 @@ START_TIMEOUT_S = 120  # первый запуск с медленного ди�
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
 RELAY_S = 0.5  # пока ждёт ответа, клиент так часто смотрит журнал процесса
+# столько фоновый процесс может открывать одно устройство: hub.START_TIMEOUT_S, закрытие захвата
+# (до 5 с) и вторая попытка вдвое дольше; клиент ждёт первую строку дольше, иначе ошибка
+# "устройство не открылось" до него не доходит (#133)
+OPEN_WAIT_S = 45
 OUTBOX_MAX = 1000  # событий в очереди подписчика: больше - клиент давно не читает, соединение закрыть
 MAX_REQUEST = 64 << 20  # запрос длиннее не читается: самый большой - фраза на распознавание, меньше 1 МБ
 # В потоках очередей ловится и SystemExit: им модули bormo сообщают об ошибке пользователя
@@ -380,7 +384,9 @@ def listen(**message):
         print(_no_server_note(), file=sys.stderr)
         return None
     try:
-        conn = socket.create_connection(("127.0.0.1", info["port"]), timeout=30)
+        # устройства открываются по очереди: на каждое - OPEN_WAIT_S
+        wait = 10 + OPEN_WAIT_S * max(len(message.get("sources") or ()), 1)
+        conn = socket.create_connection(("127.0.0.1", info["port"]), timeout=wait)
         conn.sendall((json.dumps({**message, "cmd": "listen", "key": info["key"]}) + "\n").encode("utf-8"))
         stream = conn.makefile(encoding="utf-8")
         first = json.loads(stream.readline() or "{}")
@@ -397,7 +403,9 @@ def listen(**message):
         try:
             for line in stream:
                 yield json.loads(line)
-        except OSError:  # Windows: процесс пропал - соединение сброшено, а не закрыто
+        # Windows: процесс пропал - соединение сброшено, а не закрыто; ValueError - строка
+        # оборвана посреди отправки: тоже обрыв связи, а не трассировка у клиента (#137)
+        except (OSError, ValueError):
             pass
         finally:
             conn.close()
@@ -962,9 +970,15 @@ def serve(idle_min=None):
     if supervisor.address():
         supervisor.watch_stdin()  # сторожа нет - выйти
         try:
-            adopt = [c for c in supervisor.call({"cmd": "captures"}) if c.get("alive")]
+            captures = supervisor.call({"cmd": "captures"})
         except OSError:
-            adopt = ()
+            captures = []
+        adopt = [c for c in captures if c.get("alive")]
+        for dead in (c for c in captures if not c.get("alive")):  # умер без рабочего: журнал - удалить (#137)
+            try:
+                supervisor.call({"cmd": "release", "path": dead["path"]})
+            except (OSError, KeyError):
+                pass
         if adopt:
             print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
     extractor = []

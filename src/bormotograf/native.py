@@ -261,7 +261,7 @@ class StreamRecorder:
         try:
             self.proc.wait(5)
         except subprocess.TimeoutExpired:
-            self.proc.kill()
+            kill_hosted(self.proc)  # под host - ещё процесс с микрофоном от имени приложения (#137)
             self.proc.wait()
         self.drain.join(1)
         self.proc.stdout.close()

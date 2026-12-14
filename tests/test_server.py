@@ -450,6 +450,41 @@ class FollowTest(unittest.TestCase):
         self.assertEqual(calls[1], 11.0)  # с самой ранней из последних фраз источников
 
 
+class TruncatedEventTest(unittest.TestCase):
+    def test_cut_line_is_a_disconnect(self):
+        """Строка события оборвана посреди отправки: конец потока, а не трассировка (#137)."""
+        from unittest import mock
+
+        from bormotograf import server
+
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(1)
+        self.addCleanup(sock.close)
+
+        def serve():
+            conn, _ = sock.accept()
+            with conn:
+                conn.makefile().readline()
+                conn.sendall(b'{"ok": true, "names": {}}\n{"t": 1.0, "who": "mic", "text": "a"}\n{"t": 2.0, "wh')
+
+        threading.Thread(target=serve, daemon=True).start()
+        with mock.patch.dict("os.environ", {}, clear=False), \
+                mock.patch.object(server, "_connect", return_value={"port": sock.getsockname()[1], "key": "k"}):
+            server.os.environ.pop("BORMO_NO_SERVER", None)
+            _names, events = server.listen(sources=["mic"])
+            self.assertEqual([e["text"] for e in events], ["a"])
+
+
+class OpenWaitTest(unittest.TestCase):
+    def test_client_waits_longer_than_device_open(self):
+        """Клиент ждёт первую строку дольше, чем фоновый процесс открывает устройство: иначе ошибка
+        "устройство не открылось" не доходит, и chat молча слушает сам (#133)."""
+        from bormotograf import hub, server
+
+        self.assertGreater(server.OPEN_WAIT_S, 3 * hub.START_TIMEOUT_S + 5)  # 10 + закрытие 5 + 20
+
+
 class RelayTest(unittest.TestCase):
     """Клиент, пока ждёт фоновый процесс, показывает из его журнала загрузку моделей."""
 
