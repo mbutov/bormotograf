@@ -565,7 +565,9 @@ class Source:
             if canceller:
                 ref = self._reference(start, whole)
                 chunk = canceller.process(chunk, ref)
-            watch = self.aec == "said" and self.hub.interrupting(self.key)
+            # образец - голос агента или звук выхода (live, record слушают выход той же машины):
+            # голос агента играет на выходе и есть в обоих; без "out" перебивание молча не работало (#131)
+            watch = self.aec in ("said", "out") and self.hub.interrupting(self.key)
             for i in range(0, whole, stt.FRAME):
                 end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
