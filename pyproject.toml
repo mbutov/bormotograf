@@ -23,7 +23,7 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Speech",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     # 2.0 без espeak: голоса Piper не синтезируют ("no frontend available")
     "sherpa-onnx>=1.13.8,<2",

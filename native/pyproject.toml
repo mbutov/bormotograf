@@ -17,7 +17,7 @@ description = "Нативный помощник bormotograf: то, что тр�
 readme = "README.md"
 license = "Apache-2.0"
 authors = [{name = "Maxim Butov"}]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 classifiers = [
     "Development Status :: 4 - Beta",
     "Operating System :: MacOS",

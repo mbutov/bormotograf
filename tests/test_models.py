@@ -182,7 +182,7 @@ class DownloadTest(unittest.TestCase):
         self.assertTrue(models.complete(self.root, model))
 
     def test_extract_without_data_filter(self):
-        """Python до 3.10.12 и 3.11.4 без filter="data": пути наружу и ссылки отвергаются."""
+        """Python до 3.11.4 без filter="data": пути наружу и ссылки отвергаются."""
         import io
         import tarfile
 

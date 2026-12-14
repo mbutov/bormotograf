@@ -243,8 +243,8 @@ def _archive(release, name):
 
 
 def _extract(tar, target):
-    """Распаковать без путей наружу и ссылок. filter="data" есть с Python 3.10.12 и 3.11.4,
-    пакет же ставится и на более ранние 3.10 и 3.11 - там те же проверки вручную."""
+    """Распаковать без путей наружу и ссылок. filter="data" есть с Python 3.11.4,
+    пакет же ставится и на более ранние 3.11 - там те же проверки вручную."""
     if hasattr(tarfile, "data_filter"):
         tar.extractall(target, filter="data")
         return
