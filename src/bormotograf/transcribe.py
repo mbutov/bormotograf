@@ -337,34 +337,57 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
         target = Path(out) if out else (free_path(path.with_suffix(".txt")) if speakers else None)
         key = None
         if speakers:
+            from . import models
             from .speakers import record_key
 
             key = record_key(target)
-        # короткие файлы - в фоновом процессе: модель там уже загружена
-        labeled = None if speakers else in_server(path, me, them)
-        if labeled is None:
-            report = Report()
-            try:
-                if recognizer is None:
-                    report.stage("загрузка модели распознавания")
-                    lower_priority()
-                    recognizer = stt.Recognizer()
-                import av
-
+            models.embedding()  # до распознавания: без сети час работы не пропадёт в самом конце (#139)
+        # файл назначения - до распознавания: нет каталога или прав - ошибка сразу, а не после (#139)
+        created = _claim(target) if target else False
+        try:
+            # короткие файлы - в фоновом процессе: модель там уже загружена
+            labeled = None if speakers else in_server(path, me, them)
+            if labeled is None:
+                report = Report()
                 try:
-                    labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report)
-                except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
-                    raise SystemExit(f"не удалось прочитать {path}: {e}") from None
-            finally:
-                report.clear()  # строка "разобрано" - не поверх ошибки
+                    if recognizer is None:
+                        report.stage("загрузка модели распознавания")
+                        lower_priority()
+                        recognizer = stt.Recognizer()
+                    import av
+
+                    try:
+                        labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report)
+                    except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
+                        raise SystemExit(f"не удалось прочитать {path}: {e}") from None
+                finally:
+                    report.clear()  # строка "разобрано" - не поверх ошибки
+        except BaseException:
+            if created and target.exists() and target.stat().st_size == 0:  # пустую заготовку не оставлять
+                target.unlink()
+            raise
         lines = []
         for start, who, text in labeled:
             line = f"{who}: {text}" if who else text
             lines.append(f"[{stamp(start)}] {line}" if timestamps else line)
-        if target:
-            target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            print(f"# {path.name} -> {target}", file=sys.stderr, flush=True)
         if len(paths) > 1:
             print(f"== {path}", flush=True)
         for line in lines:
             print(line, flush=True)
+        if target:
+            try:
+                target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            except OSError as e:  # диск кончился: текст уже в stdout выше
+                raise SystemExit(f"не удалось записать {target}: {e}; расшифровка - в выводе выше") from None
+            print(f"# {path.name} -> {target}", file=sys.stderr, flush=True)
+
+
+def _claim(target):
+    """Создать файл расшифровки заранее; True - его не было. Нельзя записать - SystemExit."""
+    existed = target.exists()
+    try:
+        with open(target, "a", encoding="utf-8"):
+            pass
+    except OSError as e:
+        raise SystemExit(f"не записать расшифровку в {target}: {e}") from None
+    return not existed

@@ -81,5 +81,49 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(err.getvalue(), "")
 
 
+
+class TranscribeTest(unittest.TestCase):
+    """transcribe(): куда пишется результат и что остаётся при сбое (#139)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        self.audio = self.tmp / "звонок.wav"
+        self.audio.write_bytes(b"")
+        for name, value in [("in_server", None), ("lower_priority", None)]:
+            patcher = mock.patch.object(transcribe, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = mock.patch.object(transcribe.stt, "Recognizer")
+        self.recognizer = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_transcribe(self, out, phrases=((1.0, None, "привет"),)):
+        stdout = io.StringIO()
+        with mock.patch.object(transcribe, "labeled_phrases", return_value=list(phrases)) as labeled, \
+                mock.patch("sys.stdout", stdout), mock.patch("sys.stderr", io.StringIO()):
+            transcribe.transcribe([self.audio], out=out)
+        return stdout.getvalue(), labeled
+
+    def test_unwritable_target_fails_before_recognition(self):
+        with self.assertRaises(SystemExit) as error:
+            self.run_transcribe(str(self.tmp / "нет" / "x.txt"))
+        self.assertIn("не записать", str(error.exception))
+        self.recognizer.assert_not_called()
+
+    def test_text_in_stdout_and_file(self):
+        out = self.tmp / "x.txt"
+        text, _ = self.run_transcribe(str(out))
+        self.assertEqual(text, "[00:00:01] привет\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "[00:00:01] привет\n")
+
+    def test_failed_recognition_leaves_no_empty_file(self):
+        out = self.tmp / "x.txt"
+        with mock.patch.object(transcribe, "labeled_phrases", side_effect=SystemExit("сбой")), \
+                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+            transcribe.transcribe([self.audio], out=str(out))
+        self.assertFalse(out.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
