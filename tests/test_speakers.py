@@ -34,6 +34,24 @@ class SpeakersTest(unittest.TestCase):
             speakers.name(path, pairs)
         return out.getvalue()
 
+    def test_name_rejects_labels_that_break_lines(self):
+        """Имя с двоеточием, скобкой или переводом строки сломало бы разбор расшифровки (#138)."""
+        path = Path(self.tmp.name) / "звонок.txt"
+        path.write_text("[00:00:01] Говорящий 1: привет\n", encoding="utf-8")
+        for bad in ("Иванов: директор", "Анна\nextra", "[Анна]"):
+            with self.assertRaises(SystemExit):
+                self.name(path, f"Говорящий 1={bad}")
+        self.assertEqual(path.read_text(encoding="utf-8"), "[00:00:01] Говорящий 1: привет\n")
+
+    def test_is_transcript(self):
+        folder = Path(self.tmp.name)
+        cases = {"звонок.txt": ("[00:00:01] Говорящий 1: привет\n\n[00:01:02] да\n", True),
+                 "config.yaml": ("name: prod\ncurrent-context: prod\n", False),
+                 "пустой.txt": ("", False)}
+        for file, (text, expected) in cases.items():
+            (folder / file).write_text(text, encoding="utf-8")
+            self.assertEqual(speakers.is_transcript(folder / file), expected, file)
+
     def test_record_named_reference_keeps_reference(self):
         """Запись reference.wav: её отпечатки не затирают справочник голосов (reference.json)."""
         speakers.save_reference({"Иванов": [A.tolist()]})

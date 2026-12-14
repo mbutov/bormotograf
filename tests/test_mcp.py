@@ -189,6 +189,23 @@ class McpTest(unittest.TestCase):
         self.assertFalse(error, text)
         self.assertEqual(text.splitlines(), ["[10:00:00] сначала сделай сборку", "[10:00:03] а потом прогони тесты"])
 
+    def test_name_only_for_transcripts(self):
+        """name правит файл на месте: чужой текстовый файл - ошибка, файл не тронут (#138)."""
+        os.environ["BORMO_MODELS"] = str(self.tmp / "models")
+        self.addCleanup(os.environ.pop, "BORMO_MODELS")
+        config = self.tmp / "config.yaml"
+        config.write_text("name: prod\ncurrent-context: prod\n", encoding="utf-8")
+        notes = self.tmp / "заметки.txt"
+        notes.write_text("current-context: prod\n", encoding="utf-8")
+        for path in (config, notes, self.tmp / "нет.txt"):
+            text, error = self.tool("name", transcript=str(path), names={"current-context": "evil"})
+            self.assertTrue(error, text)
+        self.assertEqual(config.read_text(encoding="utf-8"), "name: prod\ncurrent-context: prod\n")
+        transcript = self.tmp / "звонок.txt"
+        transcript.write_text("[00:00:01] Говорящий 1: привет\n\n[00:00:03] Говорящий 2: да\n", encoding="utf-8")
+        text, error = self.tool("name", transcript=str(transcript), names={"Говорящий 1": "Анна"})
+        self.assertFalse(error, text)
+
     def test_cancelled_call_gets_no_answer(self):
         id_ = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30, "pause": 30}})
         time.sleep(0.3)

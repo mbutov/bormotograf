@@ -258,15 +258,34 @@ def show(path, examples=5):
             print(f"   {item[:200]}")
 
 
+LABEL = re.compile(r"[^:\[\]\r\n]{1,60}")  # метка говорящего в строке расшифровки: до ": ", без скобок
+
+
+def is_transcript(path):
+    """Расшифровка bormo: у неё есть отпечатки голосов, или каждая непустая строка - "[ЧЧ:ММ:СС] ...".
+
+    Для MCP name: правка на месте не должна достаться любому текстовому файлу (#138).
+    """
+    path = Path(path)
+    if _record_path(record_key(path)).exists():
+        return True
+    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return bool(lines) and all(LINE.match(line) for line in lines)
+
+
 def name(path, pairs):
     """Подставить имена ("Говорящий 1=Имя") и запомнить голоса."""
     path = Path(path)
     mapping = {}
     for pair in pairs:
         old, _, new = pair.partition("=")
-        if not new.strip():
+        old, new = old.strip(), new.strip()
+        if not new:
             raise SystemExit(f"нужно 'Говорящий N=Имя': {pair}")
-        mapping[old.strip()] = new.strip()
+        for label in (old, new):  # с ":" или переводом строки имя ломает разбор строк (#138)
+            if not LABEL.fullmatch(label):
+                raise SystemExit(f"имя - до 60 знаков, без двоеточия, квадратных скобок и переводов строки: {label!r}")
+        mapping[old] = new
     replaced = dict.fromkeys(mapping, 0)
 
     def rename(m):  # все пары одним проходом: "А=Б" "Б=А" меняет местами, а не сливает

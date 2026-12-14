@@ -678,6 +678,17 @@ class Server:
         pairs = [f"{label}={who}" for label, who in names.items()]
         if not pairs:
             raise ToolError("names пустой")
+        path = _path(transcript)
+        # name правит файл на месте: только расшифровка bormo, а не любой текст (#138)
+        if path.suffix.lower() not in TEXT_SUFFIXES:
+            raise ToolError(f"transcript - расшифровка {'/'.join(TEXT_SUFFIXES)}: {path}")
+        from . import speakers
+
+        try:
+            if not speakers.is_transcript(path):
+                raise ToolError(f"{path} - не расшифровка bormo (строки \"[ЧЧ:ММ:СС] Говорящий: текст\")")
+        except (OSError, UnicodeDecodeError) as e:
+            raise ToolError(f"не прочитать {path}: {e}") from None
         out = call.run("name", "--", str(_path(transcript)), *pairs).strip()  # метка с "-" - не ключ
         return out or f"имена подставлены в {_path(transcript)}"
 
