@@ -22,8 +22,7 @@ from . import models
 
 GRACE_S = 5
 NAMES = ("bormo", "bormotograf")
-PYTHON_BORMO = re.compile(r"-m\s+bormotograf\b|[/\\]bormo(tograf)?(\.exe)?(\s|$)", re.IGNORECASE)
-MCP = re.compile(r"\smcp(\s|$)")
+PYTHON_ARG_OPTIONS = ("-X", "-W")  # параметры Python со значением отдельным словом
 
 
 def program(exe):
@@ -32,12 +31,68 @@ def program(exe):
     return name.removesuffix(".exe")
 
 
+def words(cmdline):
+    """Слова командной строки; в кавычках (Windows) - одним словом, без кавычек."""
+    return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', cmdline)]
+
+
+def _python_target(args):
+    """Что запускает Python: ("script", путь) или ("module", имя) и номер слова; None - ни то, ни другое.
+
+    Смотрит только скрипт и -m, а не все слова: путь на /bormotograf среди аргументов чужой
+    программы (pytest, http.server --directory) - не bormo (#130).
+    """
+    i = 1  # args[0] - сам Python
+    while i < len(args):
+        word = args[i]
+        if word == "-m":
+            return ("module", args[i + 1], i + 1) if i + 1 < len(args) else None
+        if word.startswith("-m") and len(word) > 2:
+            return ("module", word[2:], i)
+        if word == "-c" or word.startswith("-c"):
+            return None
+        if word in PYTHON_ARG_OPTIONS:
+            i += 2
+            continue
+        if word.startswith("-"):  # -u, -I, -X... слитно, -W... слитно
+            i += 1
+            continue
+        return ("script", word, i)
+    return None
+
+
+def _bormo_word(exe, args):
+    """Номер слова, после которого идёт команда bormo (chat, mcp...); None - процесс не bormo."""
+    if program(exe).startswith("python"):
+        target = _python_target(args)
+        if target is None:
+            return None
+        kind, value, i = target
+        if kind == "module":
+            return i if value.lower() == "bormotograf" or value.lower().startswith("bormotograf.") else None
+        return i if program(value) in NAMES else None
+    for i, word in enumerate(args):  # bormo, bormo.exe, помощник: первое слово с этим именем
+        if program(word) in NAMES:
+            return i
+    return None
+
+
 def is_bormo(exe, cmdline):
-    """Процесс bormo: по программе, а у Python - по скрипту или модулю в командной строке."""
+    """Процесс bormo: по программе, а у Python - по скрипту или модулю -m."""
     name = program(exe)
     if name in NAMES:
         return True
-    return name.startswith("python") and bool(PYTHON_BORMO.search(cmdline.replace('"', "")))
+    return name.startswith("python") and _bormo_word(exe, words(cmdline)) is not None
+
+
+def is_mcp(exe, cmdline):
+    """bormo mcp: команда mcp - первое слово после программы, а не слово где угодно (`say ... mcp`)."""
+    args = words(cmdline)
+    i = _bormo_word(exe, args)
+    if i is None:  # программа bormo, а слова не разобрать (путь с пробелами): по слову целиком
+        return bool(re.search(r"\smcp(\s|$)", cmdline))
+    rest = [word for word in args[i + 1:] if not word.startswith("-")]
+    return bool(rest) and rest[0] == "mcp"
 
 
 def processes():
@@ -110,7 +165,7 @@ def targets(table, me, spare=()):
             queue.extend(children.get(pid, []))
     found = []
     queue = [pid for pid, _, exe, line in table
-             if pid not in keep and is_bormo(exe, line) and not MCP.search(line)]
+             if pid not in keep and is_bormo(exe, line) and not is_mcp(exe, line)]
     while queue:
         pid = queue.pop(0)
         if pid in keep or pid in found:

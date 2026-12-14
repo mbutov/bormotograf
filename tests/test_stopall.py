@@ -38,8 +38,39 @@ class IsBormoTest(unittest.TestCase):
             ("bash", "bash -c bormo say привет"),
             ("cargo", "cargo build -p bormotograf"),
             ("vim", "vim native/bormotograf/src/main.rs"),
+            # путь на /bormotograf или /bormo среди аргументов чужой программы (#130)
+            ("python3", "python3 -m pytest /home/u/src/bormotograf"),
+            ("python3", "python3 -m http.server --directory /srv/bormo"),
+            ("python3", "python3 -m venv /tmp/bormo"),
+            ("python3", "python3 tool.py /home/u/bormotograf"),
+            ("python3", "python3 -c import bormotograf /x/bormo"),
+            ("python3", "python3 -m bormotograf-x"),
         ]:
             self.assertFalse(stopall.is_bormo(exe, line), line)
+
+    def test_python_options_before_script(self):
+        for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
+                     "python3 -I -W ignore -m bormotograf.capture stream",
+                     "python3 -mbormotograf.supervisor"]:
+            self.assertTrue(stopall.is_bormo("python3", line), line)
+
+
+class IsMcpTest(unittest.TestCase):
+    def test_mcp_is_the_command(self):
+        for exe, line in [
+            ("bormo", "python3 /home/u/.local/bin/bormo mcp"),
+            ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf mcp"),
+            ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" mcp'),
+            ("python3", "python3 -m bormotograf mcp"),
+        ]:
+            self.assertTrue(stopall.is_mcp(exe, line), line)
+
+    def test_mcp_as_a_word_of_another_command(self):
+        for exe, line in [
+            ("bormo", "python3 /home/u/.local/bin/bormo say слово mcp"),  # (#130)
+            ("bormo", "python3 /home/u/.local/bin/bormo chat -o mcp"),
+        ]:
+            self.assertFalse(stopall.is_mcp(exe, line), line)
 
 
 class TargetsTest(unittest.TestCase):
