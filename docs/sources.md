@@ -31,6 +31,11 @@ description: "Модели, библиотеки и статьи, на кото�
   [COMMERCIAL_USE.md](https://github.com/OHF-Voice/piper1-gpl/blob/main/docs/COMMERCIAL_USE.md).
 * [3D-Speaker](https://github.com/modelscope/3D-Speaker) (Alibaba) - модель
   CAM++ для отпечатков голоса в разметке по говорящим.
+  В sherpa-onnx её отпечаток зависел от длины фразы
+  ([задача 4201](https://github.com/k2-fsa/sherpa-onnx/issues/4201)),
+  это исправлено переэкспортом моделей 2026-11-19
+  ([PR 4237](https://github.com/k2-fsa/sherpa-onnx/pull/4237)):
+  bormo закрепляет уже исправленный файл по контрольной сумме.
 * [Silero Models](https://github.com/snakers4/silero-models) - синтез Silero TTS
   v5.5, пять голосов, только некоммерческое использование.
 
@@ -54,21 +59,28 @@ description: "Модели, библиотеки и статьи, на кото�
   и по тексту.
 * [huggingface_hub](https://github.com/huggingface/huggingface_hub) - скачивание
   моделей и общий кэш Hugging Face.
-* [SoundCard](https://github.com/bastibe/SoundCard) - микрофон,
-  динамики и запись того, что играет на выходе, в Linux, Windows и macOS.
+* [SoundCard](https://github.com/bastibe/SoundCard) - микрофон и динамики в
+  Linux, Windows и macOS, запись того, что играет на выходе, - в Linux и
+  Windows.
 * [PyAV](https://github.com/PyAV-Org/PyAV) - чтение аудио- и видеофайлов,
   дорожек записи и их названий.
 * [num2words](https://github.com/savoirfairelinux/num2words) - числа словами с
   падежом и родом для синтеза.
 * [FFmpeg, устройства](https://ffmpeg.org/ffmpeg-devices.html) - запись звонка:
   экран через `x11grab` (Linux) и `gdigrab` (Windows), звук через `pulse`.
+  В macOS экран пишет помощник bormo через ScreenCaptureKit, без FFmpeg.
   Фильтр `ddagrab` ([фильтры FFmpeg](https://ffmpeg.org/ffmpeg-filters.html))
   проверялся для Windows, но в виртуальной машине без Direct3D не работает.
 * [Сборки FFmpeg для Windows](https://github.com/GyanD/codexffmpeg) - пакет
   `Gyan.FFmpeg` в winget.
 * [uv](https://docs.astral.sh/uv/) - установка bormo и нужной версии Python.
+* Core Audio process tap - звук собеседника в macOS 14.2 и новее, его пишет
+  помощник bormo.
+  Образцы - [catap](https://github.com/sbetko/catap) и
+  [AudioCap](https://github.com/insidegui/AudioCap) (macOS 14.4 и новее),
+  [разбор подводных камней](https://dgrlabs.co/blog/2026-04-25-capturing-system-audio-on-macos-in-2026.html).
 * [BlackHole](https://github.com/ExistentialAudio/BlackHole) - виртуальное
-  устройство macOS для записи звука собеседника.
+  устройство для записи звука собеседника в macOS старше 14.2.
 * [WASAPI loopback](https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording) -
   как Windows отдаёт программам то, что играет на выходе.
 * [AUDCLNT_STREAMOPTIONS](https://learn.microsoft.com/en-us/windows/win32/api/audioclient/ne-audioclient-audclnt_streamoptions)
@@ -88,13 +100,21 @@ description: "Модели, библиотеки и статьи, на кото�
   [Расшифровка встреч на русском](#sources-similar-transcription).
 
 * [Voice agents get confused by echo too](https://webrtchacks.com/voice-agents-get-confused-by-echo-too/)
-  (webrtcHacks) - замеры того, как эхо ответа доходит до распознавания у
-  голосовых агентов: утечки приходятся на первые 1-2 секунды ответа,
-  выравнивание громкости их усиливает.
-  То же видно в bormo: первую секунду ответа перебить нельзя.
+  (webrtcHacks) - замеры на приветствии агента сразу после подключения:
+  первая секунда гасится на 51-58 дБ, а эхо прорывается через 1-2 секунды
+  после начала; по мнению автора, его делает громче автоусиление микрофона,
+  поднятое за тихую первую секунду.
+  Нейросетевая оценка остаточного эха в Chrome снижает долю таких сессий с 21%
+  до 4%.
+  В bormo начало ответа поэтому отсеивается ещё и по тексту.
+* [Chrome neural echo cancellation](https://webrtchacks.com/chrome-neural-echo-cancellation/)
+  (webrtcHacks) - эта нейросетевая оценка закрыта и другим пользователям
+  libwebrtc (значит, и пакету livekit) не достаётся, а сам AEC3 развивать не
+  будут: предел подавителя в bormo.
 * [Benchmarking Speaker Embedders in the Sub-Second Regime](https://arxiv.org/abs/2611.09516) -
-  на коротких фразах отпечатки голоса ненадёжны у всех моделей, а шумоподавление
-  перед отпечатком только вредит.
+  фраза короче целого речевого отрезка ухудшает отпечатки всех пяти
+  проверенных моделей (в их числе CAM++), шумоподавление перед отпечатком в
+  целом вредит.
   Отсюда цена `chat --voice` на коротких репликах.
 
 <a id="sources-checked"></a>
@@ -112,19 +132,22 @@ description: "Модели, библиотеки и статьи, на кото�
   [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1)
   требует torch.
 * [Разметка по говорящим в sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html) -
-  встроенная кластеризация на длинных записях разбивала одного человека на
-  нескольких говорящих.
+  встроенная кластеризация (sherpa-onnx 1.13) на длинных записях разбивала
+  одного человека на нескольких говорящих; в 2.0.3 кластеризация изменена.
 * [Модели отпечатков голоса sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models):
     * [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34 и CAM++ -
-       хуже различают голоса на русских созвонах;
+       хуже различают голоса на русских созвонах; сравнение сделано до
+       исправления sherpa-onnx
+       ([задача 4405](https://github.com/k2-fsa/sherpa-onnx/issues/4405),
+       моделям не вычиталось среднее признаков), вывод стоит перепроверить;
     * [TitaNet](https://huggingface.co/nvidia/speakerverification_en_titanet_large)
        (NVIDIA NeMo) - без выигрыша в подписи по справочнику;
     * ERes2Net и ERes2NetV2 из 3D-Speaker, CAM++ на VoxCeleb - без выигрыша.
 * [Whisper](https://github.com/openai/whisper) через
   [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (модели
   [medium и large-v3](https://huggingface.co/Systran/faster-whisper-large-v3)) -
-  в слепом сравнении на созвонах чуть лучше GigaAM, но во много раз медленнее на
-  процессоре.
+  medium в слепом сравнении на созвонах чуть лучше GigaAM, но во много раз
+  медленнее на процессоре.
 * Сферический k-means с выбором числа говорящих по
   [силуэту](https://en.wikipedia.org/wiki/Silhouette_(clustering)) (из
   giga-transcribe) - заметно хуже средней связи.
@@ -137,13 +160,24 @@ description: "Модели, библиотеки и статьи, на кото�
 
 Найдено при обзоре в декабре 2026 года, в bormo пока не проверялось.
 
-* [Ошибка экспорта CAM++ в sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/issues/4201) -
-  отпечаток голоса зависел от длины фразы, исправлено переэкспортом моделей.
-  Нужно проверить закреплённую в bormo модель:
-  после замены справочник голосов придётся пересчитать.
-* [Silero VAD v6](https://github.com/snakers4/silero-vad/releases) - новые
-  модели детектора речи: быстрее находят конец фразы, пороги нужно подбирать
-  заново.
+* [GigaAM, задача 108](https://github.com/salute-developers/GigaAM/issues/108) -
+  v4 на телефонных звонках теряет короткие реплики и первое слово, когда звук
+  начинается прямо с речи; в обсуждении - штраф пустому символу в первые
+  160 мс.
+  Касается bormo: фразы режет детектор речи.
+* [Потоковый GigaAM v4 в sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/pull/4329) -
+  пока не слит.
+* [Silero VAD v6.3](https://github.com/snakers4/silero-vad/releases/tag/v6.3)
+  (ноябрь 2026) - конец речи находит почти без задержки, короткие паузы -
+  заметно лучше; файл подходит к нынешнему загрузчику sherpa-onnx, порог
+  чуть строже - подбирать заново.
+  bormo берёт файл 2025 года.
+* [Silero TTS v5_6_ru](https://github.com/snakers4/silero-models) (октябрь
+  2026) - те же пять голосов, выделение слов и восклицания.
+* [FireRedVAD](https://github.com/FireRedTeam/FireRedVAD) - детектор речи,
+  поддержка в sherpa-onnx слита в декабре 2026, в выпуск ещё не вошла.
+* [Детектор конца реплики LiveKit](https://docs.livekit.io/agents/logic/turns/turn-detector/) -
+  текстовая модель по расшифровке, русский есть; лицензия своя.
 * [Smart Turn](https://github.com/pipecat-ai/smart-turn) - конец реплики по
   смыслу и интонации, а не по длине паузы: маленькая модель ONNX для процессора,
   русский есть.
@@ -165,10 +199,6 @@ description: "Модели, библиотеки и статьи, на кото�
   потоковая разметка по говорящим, до 8 человек.
 * [pyannote-onnx-community](https://github.com/ben91lin/pyannote-onnx-community) -
   разметка pyannote community-1 без torch.
-* [catap](https://github.com/sbetko/catap) и
-  [AudioCap](https://github.com/insidegui/AudioCap) - звук системы в macOS 14.2
-  и новее через Core Audio process taps, без BlackHole;
-  [разбор подводных камней](https://dgrlabs.co/blog/2026-04-25-capturing-system-audio-on-macos-in-2026.html).
 * [Захват звука дерева процессов в Windows](https://learn.microsoft.com/en-us/samples/microsoft/windows-classic-samples/applicationloopbackaudio-sample/) -
   звук выхода без собственного процесса: голос агента не попадал бы в дорожку
   собеседника.
@@ -211,6 +241,9 @@ description: "Модели, библиотеки и статьи, на кото�
   службы для VoiceMode с Whisper, Kokoro и Piper.
 * [claude-voice](https://github.com/aayushdebugging/claude-voice) - перебивание
   агента голосом и озвучка ответа по мере появления текста.
+* [claude-code-voice-assistant](https://github.com/Akhilvallala1/claude-code-voice-assistant) -
+  ближе всех к `chat --interrupt`: sherpa-onnx на процессоре, подавитель эха
+  WebRTC, перебивание.
 * [voice-loop](https://github.com/rajo69/voice-loop) - faster-whisper и Kokoro
   для Claude Code в Windows, режим без рук.
 * [Local-VoiceMode-LLM](https://github.com/groxaxo/Local-VoiceMode-LLM) -
@@ -232,7 +265,7 @@ description: "Модели, библиотеки и статьи, на кото�
 * [call2text](https://github.com/gvp013/call2text) - GigaAM v3 и pyannote,
   веб-интерфейс.
 * [transcriber-skill](https://github.com/tonyprots/transcriber-skill) - скилл
-  для Claude Code и Codex: GigaAM v3 и Whisper, словарь, очередь спорных мест.
+  для Claude Code и Codex: GigaAM v4 и Whisper, словарь, очередь спорных мест.
 * [voice-ru](https://github.com/alrogdev/voice-ru) - GigaAM v3 и разметка
   sherpa-onnx на процессоре, API как у OpenAI.
 * [local-call-transcriber](https://github.com/percheniy/local-call-transcriber) -
@@ -240,7 +273,7 @@ description: "Модели, библиотеки и статьи, на кото�
 * [GigaAMGUI](https://github.com/dubr1k/GigaAMGUI) - GigaAM v3 с графическим
   интерфейсом, разметка pyannote, WeSpeaker или Sortformer.
 * [whisper-diarize](https://github.com/dmitry-j-mikhin/whisper-diarize) -
-  faster-whisper или GigaAM и pyannote на видеокарте.
+  GigaAM или faster-whisper и pyannote, на видеокарте или процессоре.
 * [gigaam-onnx](https://github.com/ai-babai/gigaam-onnx) - GigaAM v4 в ONNX и
   замеры на FLEURS.
 * [Koljasha/GigaAM](https://github.com/Koljasha/GigaAM) - голосовой ввод в Linux
@@ -249,10 +282,13 @@ description: "Модели, библиотеки и статьи, на кото�
   помощник для Windows: GigaAM v3 и Piper через sherpa-onnx.
 * [Stenograf](https://github.com/anatoly-kulishov/stenograf) - macOS:
   две дорожки, звук системы через Core Audio tap без BlackHole, GigaAM v3.
-* [gigastt](https://github.com/ekhodzitsky/gigastt) - сервер на Rust с потоковым
-  GigaAM v4, API как у OpenAI.
+* [gigastt](https://github.com/ekhodzitsky/gigastt) - сервер на Rust: GigaAM v3,
+  по выбору v4; поток по WebSocket, API как у OpenAI.
 * [BiVox](https://github.com/DirectX/bivox) - диктовка в Linux (Wayland) на
   потоковом GigaAM v4.
+* [Podtekst](https://github.com/guest363/Podtekst) - запись встреч на Rust и
+  Tauri: GigaAM v3 и Whisper, микрофон и системный звук раздельно, Linux,
+  Windows и macOS.
 
 <a id="sources-similar-recorders"></a>
 
@@ -266,7 +302,8 @@ description: "Модели, библиотеки и статьи, на кото�
 * [meeting-transcribe](https://github.com/Pupok462/meeting-transcribe) - две
   дорожки и Whisper, настройка через Codex или Claude Code.
 * [local-meeting-transcriber](https://github.com/NicolasBehra/local-meeting-transcriber) -
-  два процесса FFmpeg, подписи "я" и "собеседник".
+  по умолчанию смешивает микрофон и выход; раздельно, с подписями "я" и
+  "собеседник", - в одном из режимов.
 * [Meetily](https://github.com/Zackriya-Solutions/meetily) - заметки встреч для
   Windows, macOS и Linux на Whisper или Parakeet.
 * [OpenWhispr](https://openwhispr.com/blog/local-speaker-diarization) -
@@ -296,10 +333,13 @@ description: "Модели, библиотеки и статьи, на кото�
   (Н. Шмырёв) - 13 моделей на 11 наборах, включая звонки.
 * [stt-ru-benchmark](https://github.com/berdachuk/stt-ru-benchmark) - ошибки
   моделей на чтении, аудиокнигах и спонтанной речи, с выложенными расшифровками.
+* [GigaAM-v4 против GigaAM-v3](https://habr.com/ru/articles/1113600/) (Хабр,
+  ноябрь 2026) - четыре рабочих созвона: v3 - 11.4% ошибок, v4 - 13.8%, в
+  слепом прослушивании спорных мест - ничья.
 * [onnx-asr](https://github.com/istupakov/onnx-asr) - GigaAM, T-one, Parakeet,
   Whisper и Vosk через ONNX Runtime без torch: стенд для сравнения моделей.
 * Наборы русской речи: [Open STT](https://github.com/snakers4/open_stt)
-  (есть звонки с ручной разметкой, CC BY-NC),
+  (есть звонки с ручной разметкой, CC BY-NC, репозиторий в архиве),
   [Golos](https://huggingface.co/datasets/SberDevices/Golos),
   [Russian LibriSpeech](https://www.openslr.org/96/),
   [SOVA](https://github.com/sovaai/sova-dataset).
@@ -314,7 +354,7 @@ description: "Модели, библиотеки и статьи, на кото�
 * [Реестр MCP](https://modelcontextprotocol.io/registry/quickstart) - как
   публикуется `server.json`.
 * [Agent Skills](https://agentskills.io/specification) - формат скилла
-  (`SKILL.md`), [skills.sh](https://skills.sh/docs) - каталог скиллов.
+  (`SKILL.md`), [skills.sh](https://www.skills.sh/docs) - каталог скиллов.
 * [llms.txt](https://llmstxt.org/) - формат описания проекта для агентов.
 * [Piggybacking on Perception](https://arxiv.org/abs/2607.28165) - чужие
   голосовые команды поверх речи пользователя как атака на голосовых агентов.
