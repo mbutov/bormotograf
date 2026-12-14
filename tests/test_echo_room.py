@@ -7,6 +7,7 @@
 """
 
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -46,18 +47,20 @@ def kept_db(out, near, a_b, max_lag_s=0.03):
 
 
 def barge_in(raw, after, ref):
-    """Когда сработало бы перебивание: как Source._watch_barge_in в hub, агент звучит с 0 с.
-    Первая секунда - только запомнить остаток эха. Время срабатывания или None."""
+    """Когда сработало бы перебивание: сам Source._watch_barge_in из hub (#163), агент звучит с 0 с.
+    Время срабатывания или None."""
+    fired = []
+    said = SimpleNamespace(playing=lambda host, t: 0.0)
+    source = SimpleNamespace(key=("mic", None, None, ()), reader=SimpleNamespace(time_of=lambda index: index / R),
+                             hub=SimpleNamespace(said=said, interrupt=lambda host, t: fired.append(t)))
     seg = stt.Segmenter(lambda *_: None, clock=lambda: 0.0)
     barge = hub.BargeIn()
     for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
         frame = slice(k, k + stt.FRAME)
         seg.push(after[frame])
-        if k / R < hub.BARGE_GRACE_S:
-            barge.learn(after[frame], ref[frame])
-            barge.reset()
-        elif barge.push(raw[frame], after[frame], seg.threshold(), ref[frame]):
-            return (k + stt.FRAME) / R
+        hub.Source._watch_barge_in(source, barge, raw[frame], after[frame], seg, k + stt.FRAME, ref[frame])
+        if fired:
+            return fired[0]
     return None
 
 
