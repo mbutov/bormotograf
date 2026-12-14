@@ -246,7 +246,9 @@ def main():
         if answer is None:
             from .talk import say
 
-            say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
+            note = say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
+            if note:  # без фонового процесса - та же строка, что с ним (#141)
+                print(f"внимание: {note}")
         else:
             if answer.get("note"):  # --mute-mic: микрофон не выключился - агент должен это знать
                 print(f"внимание: {answer['note']}")

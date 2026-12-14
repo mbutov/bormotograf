@@ -108,7 +108,10 @@ def _waiting(ticket):
 
 
 def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, out=None, mute_mic=False, mic=None):
-    """Озвучить в этом процессе (без фонового `bormo serve`)."""
+    """Озвучить в этом процессе (без фонового `bormo serve`).
+
+    Возвращает причину, если --mute-mic не выключил микрофон (как note фонового процесса), иначе None.
+    """
     ticket = _state() / f"queue.{time.time_ns()}.{os.getpid()}"
     ticket.touch()
     try:
@@ -122,8 +125,9 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
         if mute_mic:
             from . import mute
 
-            with mute.Muted(mic, host):
+            with mute.Muted(mic, host) as muted:
                 play_marked(samples, synth.rate, speaker, host)
+            return muted.problem  # агент должен знать, что подсказку слышали собеседники (#141)
         else:
             play_marked(samples, synth.rate, speaker, host)
     finally:

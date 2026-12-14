@@ -176,5 +176,23 @@ class SupervisorUnmuteTest(unittest.TestCase):
             self.assertEqual(sup.muted, {})
 
 
+
+class FallbackSayTest(unittest.TestCase):
+    def test_say_returns_problem(self):
+        """talk.say без фонового процесса отдаёт причину, по которой микрофон не выключился (#141)."""
+        from bormotograf import talk
+
+        synth = mock.Mock(rate=22050, return_value=[0.0])
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp, "BORMO_MODELS": tmp}), \
+                mock.patch.object(talk.tts, "engine", return_value=synth), \
+                mock.patch.object(talk, "play_marked"), \
+                mock.patch.object(mute, "supported", return_value=False), \
+                mock.patch("sys.stderr"):
+            problem = talk.say("текст", mute_mic=True)
+            self.assertIn("микрофон не выключить", problem)
+            self.assertIsNone(talk.say("текст"))
+
+
 if __name__ == "__main__":
     unittest.main()

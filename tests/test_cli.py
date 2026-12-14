@@ -99,6 +99,14 @@ class SayTest(unittest.TestCase):
             run("say", "--voice", "denis", stdin="из канала\n")
         self.assertEqual(say.call_args.args[:3], ("из канала\n", "piper", "denis"))
 
+    def test_note_without_background_process(self):
+        """--mute-mic не выключил микрофон и без фонового процесса - строка для агента в stdout (#141)."""
+        with mock.patch("bormotograf.server.answer", return_value=None), \
+                mock.patch("bormotograf.talk.say", return_value="микрофон не выключился"):
+            code, out, _ = run("say", "--mute-mic", "текст")
+        self.assertEqual(code, 0)
+        self.assertIn("внимание: микрофон не выключился", out)
+
     def test_voice_chooses_engine_and_silero_installs_here(self):
         with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer, \
                 mock.patch("bormotograf.update.ensure_torch") as torch, \
