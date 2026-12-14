@@ -417,10 +417,22 @@ class HubTest(unittest.TestCase):
         self.hub.played(agent, stt.RATE, start=FakeCapture.opened[0].t0 + 0.5)
         return self.wait_events()
 
+    def stop_like_server(self, stopped, record=lambda host: host):
+        """on_interrupt, как у сервера: ответ смолкает (hub.stopped), и перебивать больше нечего.
+
+        Без stopped() ответ в тесте звучал бы дальше, и речь пользователя ещё через окно
+        перебивания (0.45 с) перебивала бы снова - на медленном раннере так и было (#126).
+        """
+        def on_interrupt(host):
+            stopped.append(record(host))
+            self.hub.stopped(host)
+
+        self.hub.on_interrupt = on_interrupt
+
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_interrupt_when_user_speaks(self):
         stopped = []
-        self.hub.on_interrupt = lambda host: stopped.append(time.time() - FakeCapture.world)
+        self.stop_like_server(stopped, lambda host: time.time() - FakeCapture.world)
         events = self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
         self.assertTrue(2.6 < stopped[0] < 3.6, stopped)  # через 0.45 с речи, с запасом на обработку
@@ -429,7 +441,7 @@ class HubTest(unittest.TestCase):
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_interrupt_on_quiet_mic(self):
         stopped = []
-        self.hub.on_interrupt = stopped.append
+        self.stop_like_server(stopped)
         self.agent_echo(user_at=2.5, coupling=0.0066, user_level=0.021, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
 
@@ -466,7 +478,7 @@ class HubTest(unittest.TestCase):
     def test_interrupt_with_weak_canceller(self):
         """Подавитель не сходится, а пользователь громче эха на 10 дБ - перебивание слышно (#92)."""
         stopped = []
-        self.hub.on_interrupt = stopped.append
+        self.stop_like_server(stopped)
         self.weak_canceller()
         self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
