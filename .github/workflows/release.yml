@@ -77,7 +77,9 @@ jobs:
           [ "$(grep -A1 -x 'name = "bormotograf"' native/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" = "$N" ] || { echo "в native/Cargo.lock другая версия, нужна $N (cargo update -p bormotograf)"; exit 1; }
           grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
           # на PyPI: сколько пакетов и из какого коммита (аттестация), а не только "версия есть" (#155)
-          read -r FILES COMMIT < <(python3 .github/native_published.py "$N")
+          PUBLISHED=$(python3 .github/native_published.py "$N")  # сбой запроса к PyPI - остановить выпуск
+          read -r FILES COMMIT <<< "$PUBLISHED"
+          case "$FILES" in ''|*[!0-9]*) echo "не удалось узнать пакеты bormotograf-native $N на PyPI: $PUBLISHED"; exit 1;; esac
           if [ "$FILES" -gt 0 ]; then
             # native/ сверяется с коммитом, из которого помощник собран: метку могли перенести
             git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
