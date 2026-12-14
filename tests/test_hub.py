@@ -740,6 +740,34 @@ class HubTest(unittest.TestCase):
         self.assertIn("запускаю захват заново", err.getvalue())
         self.assertTrue(Path(paths["mic"]).is_dir())
 
+    def test_second_subscriber_waits_for_restarted_capture(self):
+        """Вторая подписка на источник, который ещё открывается заново (#82), получает имя
+        устройства и путь нового журнала, а не "mic" и путь удалённого (#134)."""
+        opened = []
+
+        class HangsFirst(FakeCapture):
+            def __init__(self, *args, **kwargs):
+                opened.append(self)
+                if len(opened) == 1:
+                    self.stop, self.closed = threading.Event(), False
+                    self.thread = threading.Thread(target=self.stop.wait, daemon=True)
+                    self.thread.start()
+                    return
+                super().__init__(*args, **kwargs)
+
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end: False, HangsFirst, echo_canceller=None)
+        self.addCleanup(slow.close)
+        FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
+        second = {}
+        with mock.patch.object(hub, "START_TIMEOUT_S", 0.5), redirect_stderr(io.StringIO()):
+            first = threading.Thread(target=lambda: slow.subscribe([("mic", None, None)], self.send))
+            first.start()
+            self.until(lambda: slow.sources)  # источник уже есть, устройство ещё открывается
+            _, second["names"], second["paths"] = slow.subscribe([("mic", None, None)], lambda event: None, raw=True)
+            first.join(10)
+        self.assertEqual(second["names"], {"mic": "fake mic"})
+        self.assertTrue(Path(second["paths"]["mic"]).is_dir())
+
     def test_recording_alone_not_recognized(self):
         """Только запись (raw): фразы не режутся и не распознаются; появился chat - режутся (#83)."""
         recognized = []
@@ -798,11 +826,21 @@ class HubTest(unittest.TestCase):
             deadline = time.time() + 5
             while not self.hub.sources and time.time() < deadline:
                 time.sleep(0.01)
-            self.hub.subscribe([("mic", None, None)], self.send)  # источник уже открывает первый клиент
+            second_error = []
+
+            def second():  # источник уже открывает первый клиент: второй ждёт, чем кончится (#134)
+                try:
+                    self.hub.subscribe([("mic", None, None)], self.send)
+                except SystemExit as e:
+                    second_error.append(str(e))
+
+            waiting = threading.Thread(target=second)
+            waiting.start()
             release.set()
             thread.join(10)
+            waiting.join(10)
         self.assertEqual(first_error, ["устройство mic не открылось"])
-        self.assertEqual(self.wait_count(1, 5), [{"error": "устройство mic не открылось"}])
+        self.assertEqual(second_error, ["устройство mic не открылось"])
         self.assertEqual(self.hub.sources, {})
 
     def test_recognizer_error_does_not_stop_phrases(self):

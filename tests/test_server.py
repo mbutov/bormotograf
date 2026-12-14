@@ -483,6 +483,9 @@ class OpenWaitTest(unittest.TestCase):
         from bormotograf import hub, server
 
         self.assertGreater(server.OPEN_WAIT_S, 3 * hub.START_TIMEOUT_S + 5)  # 10 + закрытие 5 + 20
+        # вторая подписка ждёт, пока первая откроет устройство, - и успевает ответить клиенту (#134)
+        self.assertGreater(hub.READY_WAIT_S, 3 * hub.START_TIMEOUT_S + 5)
+        self.assertLess(hub.READY_WAIT_S, server.OPEN_WAIT_S)
 
 
 class RelayTest(unittest.TestCase):

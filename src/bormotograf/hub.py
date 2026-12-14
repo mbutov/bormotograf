@@ -68,6 +68,7 @@ from . import journal, stt
 
 POLL_S = 0.03
 START_TIMEOUT_S = 10  # устройство не открылось за это время - захват заново, ждать вдвое дольше, потом ошибка
+READY_WAIT_S = 40  # вторая подписка ждёт, пока первая откроет устройство: дольше двух попыток открытия
 ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
@@ -433,6 +434,10 @@ class Source:
         self.save_lock = threading.Lock()
         self.saved = (None, None, 0.0)  # записанные позиция, самая ранняя неотданная фраза, время записи
         self.stop = threading.Event()
+        # устройство открыто (или не открылось - failed): до этого имя и путь журнала не окончательные,
+        # повтор открытия (#82) меняет путь; вторая подписка ждёт этого (#134)
+        self.ready = threading.Event()
+        self.failed = None
         self.name = None
         self.note = None  # предупреждение о микрофоне: и тем, кто подпишется позже
         self.heard = self.kind != "mic"  # для микрофона: был ли хоть один не нулевой сэмпл
@@ -547,7 +552,8 @@ class Source:
             # голос агента, сыгранный недавно (say)
             out = self.hub.paired_out(self) if self.kind == "mic" else None
             said = self.kind == "mic" and out is None and self.hub.said.active(self.key[2])
-            reference = ("out", out) if out else ("said", None) if said else None
+            # путь журнала - тоже: повтор открытия выхода (#82) меняет его, читать надо новый (#134)
+            reference = ("out", out, out.path) if out else ("said", None, None) if said else None
             if reference != paired:  # выход начали или перестали слушать, агент заговорил
                 paired = reference
                 canceller = self.hub.echo_canceller() if reference and self.hub.echo_canceller else None
@@ -759,6 +765,7 @@ class Hub:
             source = Source(self, key, desc["path"])
             debug(f"{key[0]}: подхвачен с сэмпла {source.reader.position}")
             source.name = source.reader.info().get("name") or key[0]
+            source.ready.set()
             self.sources[key] = source
             self.orphans[key] = time.time() + ADOPT_GRACE_S
             source.thread.start()
@@ -827,8 +834,14 @@ class Hub:
                 if fresh:
                     opening = source
                     source.wait_ready()
+                    source.ready.set()
                     source.thread.start()
                     opening = None
+                else:  # источник открывает другая подписка: имя и путь журнала - когда откроет (#134)
+                    if not source.ready.wait(READY_WAIT_S):
+                        raise SystemExit(f"устройство {kind} не открылось за {READY_WAIT_S} с")
+                    if source.failed:
+                        raise SystemExit(source.failed)
                 names[key[0]] = source.name or key[0]
                 paths[key[0]] = str(source.path)
                 if since is not None and not raw:  # своей модели (asr) - текст модели по умолчанию: лучше, чем потерять
@@ -947,6 +960,8 @@ class Hub:
             source.close()
 
     def source_failed(self, source, error):
+        source.failed = error
+        source.ready.set()  # ждущие подписки - с ошибкой, а не до срока
         with self.lock:
             targets = list(self.subscribers.get(source.key, {}).values())
             if self.sources.get(source.key) is source:
