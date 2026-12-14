@@ -163,12 +163,17 @@ PREPOSITION_CASE = {
     "через": "accusative", "за": "accusative", "про": "accusative", "спустя": "accusative",
 }
 
+# деньги с двумя знаками после запятой: 1500,50 руб. - "рублей пятьдесят копеек" (#148)
+SUBUNITS = {**dict.fromkeys(("руб", "р", "₽", "rub", "byn", "br"), "коп"),
+            **dict.fromkeys(("$", "usd", "€", "eur"), "цент")}
+
 # существительные после числа: (род, одна, две-четыре, пять и больше, дробь)
 UNITS = {
     "руб": ("m", "рубль", "рубля", "рублей", "рубля"),
     "р": ("m", "рубль", "рубля", "рублей", "рубля"),
     "₽": ("m", "российский рубль", "российских рубля", "российских рублей", "российского рубля"),
     "коп": ("f", "копейка", "копейки", "копеек", "копейки"),
+    "цент": ("m", "цент", "цента", "центов", "цента"),
     "$": ("m", "доллар", "доллара", "долларов", "доллара"),
     "€": ("m", "евро", "евро", "евро", "евро"),
     "usd": ("m", "доллар", "доллара", "долларов", "доллара"),
@@ -415,7 +420,7 @@ def _case_after(value, nxt):
     noun = words[0]
     if re.search(r"(ому|ему)$", noun):
         return None  # "тому", "этому" - не существительное
-    if re.search(r"(ами|ями)$", noun):
+    if re.search(r"(ами|ями|ьми)$", noun):  # "детьми", "людьми" - тоже творительный
         return "instrumental"
     if re.search(r"(?<!м)(ам|ям)$", noun):  # "программ" - родительный
         return "dative"
@@ -523,6 +528,10 @@ def _numbers(text):
     text = _sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
     text = _sub(r"(?<=\d)\s?\+\s?(?=\d)", " плюс ", text)
     text = _sub(r"(?<=\d)\s?=\s?(?=\d)", " равно ", text)
+    # 12.05-15.05: диапазон дат ДД.ММ - "с двенадцатого мая по пятнадцатое мая" (#148);
+    # только две цифры дня и месяца, чтобы не принять за даты версии 1.2-1.5
+    text = _sub(r"(?<![\w.])(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])\s*[-–—]\s*(0[1-9]|[12]\d|3[01])\.(0[1-9]|1[0-2])(?![\w.]\d)",
+                r"с \1.\2 по \3.\4", text)
     # 1:30:00 - длительность
     def duration(m):
         h, mi, sec = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -682,7 +691,7 @@ def _numbers(text):
             cardinal(value, "genitive").replace(" ", "")
         return head + m.group(2)
 
-    text = _sub(r"\b(\d+)-([а-яё]{4,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю))\b", compound, text)
+    text = _sub(r"\b(\d+)-([а-яё]{3,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю|ия|ию|ием))\b", compound, text)
 
     # диапазоны 2-5 минут: "от двух до пяти минут"
     def num_range(m):
@@ -728,6 +737,12 @@ def _numbers(text):
         case = _case_of(text, m.start(), value)
         prefix = "минус " if sign else ""
         dot = _sentence_end(text, m.end(), m.group(0))
+        whole_raw, _, decimals = raw.partition(".")
+        if key in SUBUNITS and len(decimals) == 2:  # сумма с копейками или центами
+            words = _unit_phrase(int(whole_raw), key, case)
+            if int(decimals):
+                words += f" {_unit_phrase(int(decimals), SUBUNITS[key], case)}"
+            return f"{prefix}{words}{dot}"
         if isinstance(value, float):
             half = value - int(value) == 0.5  # полтора, два с половиной - как "два": белорусских рубля
             whole = int(value)  # пять с половиной килограммов, два с половиной килограмма (#148)
