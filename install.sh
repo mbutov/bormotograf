@@ -14,7 +14,12 @@ USER_PATH="$PATH"  # PATH пользователя: ниже скрипт доп
 if ! command -v uv >/dev/null 2>&1; then
     echo "ставлю uv"
     curl -LsSf https://astral.sh/uv/install.sh | sh
-    PATH="$HOME/.local/bin:$PATH"
+    # куда его поставил установщик uv: UV_INSTALL_DIR, XDG_BIN_HOME или ~/.local/bin
+    PATH="${UV_INSTALL_DIR:+$UV_INSTALL_DIR:}${XDG_BIN_HOME:+$XDG_BIN_HOME:}$HOME/.local/bin:$PATH"
+    if ! command -v uv >/dev/null 2>&1; then  # curl упал - sh получил пустой скрипт и "успешно" вышел
+        echo "uv не установился: поставьте его менеджером пакетов (https://docs.astral.sh/uv/) и повторите"
+        exit 1
+    fi
 fi
 
 # сертификаты системы: за прокси компании PyPI открывается только с ними
@@ -32,9 +37,11 @@ fi
 echo "ставлю $PACKAGE"
 # Python 3.13: для самого нового, который uv скачал бы без Python в системе,
 # у sherpa-onnx может не быть готового пакета.
-# --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия).
+# --refresh-package: список версий с PyPI заново, а не из кэша uv (иначе - старая версия),
+# и у помощника bormotograf-native: он закреплён точной версией и выходит вместе с bormo.
 # </dev/null: при `curl ... | sh` скрипт идёт через stdin, команды не должны его читать
-uv tool install --force --python 3.13 --refresh-package bormotograf "$PACKAGE" </dev/null
+uv tool install --force --python 3.13 --refresh-package bormotograf --refresh-package bormotograf-native \
+    "$PACKAGE" </dev/null
 PATH="$(uv tool dir --bin):$PATH"
 
 bormo setup "$@" </dev/null

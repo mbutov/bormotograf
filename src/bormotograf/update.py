@@ -334,8 +334,10 @@ def run(current, wanted=None):
     silero = _torch_installed()
     # Python 3.13, как в установщике: для самого нового у sherpa-onnx может не
     # быть готового пакета
-    # --refresh-package: список версий с PyPI заново, кэш uv может не знать новую
+    # --refresh-package: список версий с PyPI заново, кэш uv может не знать новую - и у помощника,
+    # который выходит вместе с bormo и закреплён точной версией (#156)
     command = [uv, "tool", "install", "--force", "--python", "3.13", "--refresh-package", PACKAGE,
+               "--refresh-package", f"{PACKAGE}-native",
                f"{PACKAGE}[silero]=={target}" if silero else f"{PACKAGE}=={target}"]
     if silero:
         command += _torch_args(uv)
