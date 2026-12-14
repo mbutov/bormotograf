@@ -22,6 +22,9 @@ const RING_S: usize = 4; // буфер на столько секунд: осн�
 struct Capture {
     producer: rtrb::Producer<f32>,
     dropped: AtomicU64,
+    /// Брать только последний буфер: у составного устройства с process tap входы устройства
+    /// вывода (микрофон гарнитуры) идут раньше tap, и смесь подмешивала бы их к звуку выхода (#151).
+    only_last: bool,
 }
 
 unsafe extern "C-unwind" fn io_proc(
@@ -35,8 +38,13 @@ unsafe extern "C-unwind" fn io_proc(
 ) -> i32 {
     let capture = unsafe { &mut *(client as *mut Capture) };
     let list = unsafe { input.as_ref() };
-    let buffers =
+    let all =
         unsafe { std::slice::from_raw_parts(list.mBuffers.as_ptr(), list.mNumberBuffers as usize) };
+    let buffers = if capture.only_last && !all.is_empty() {
+        &all[all.len() - 1..]
+    } else {
+        all
+    };
     // моно - один буфер с одним каналом; иначе каналы смешиваются (буферы и чередование)
     let channels: usize = buffers
         .iter()
@@ -90,16 +98,19 @@ impl Drop for Running {
 }
 
 /// Вход device (частота rate) - в stdout моно с частотой out_rate, пока не закрыт stdin (closed).
+/// only_last - только последний входной буфер (tap составного устройства), иначе смесь всех.
 pub fn capture(
     device: AudioObjectID,
     rate: f64,
     out_rate: f64,
     closed: &AtomicBool,
+    only_last: bool,
 ) -> Result<(), String> {
     let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_S);
     let state = Box::into_raw(Box::new(Capture {
         producer,
         dropped: AtomicU64::new(0),
+        only_last,
     }));
     let mut running = Running {
         device,

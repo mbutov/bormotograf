@@ -193,5 +193,5 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         }
     );
     // IOProc останавливается раньше, чем разбирается составное устройство (drop tap - после)
-    capture(tap.device, rate, out_rate, &closed)
+    capture(tap.device, rate, out_rate, &closed, true)
 }
