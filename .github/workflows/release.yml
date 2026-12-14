@@ -14,7 +14,9 @@
 # выходят оба с версией метки (0.21.0 и 0.21.0), не менялся - только bormo
 # (0.22.0), он закрепляет прежний помощник (0.21.0), а native/ с метки 0.21.0
 # меняться не должен. Собирают и публикуют помощника, когда его версия - версия
-# метки и её ещё нет на PyPI.
+# метки и на PyPI её нет или пакетов не все (загрузка оборвалась). native/
+# сверяется с коммитом, из которого собран опубликованный помощник (по
+# аттестации PyPI, .github/native_published.py): метку могли перенести (#155).
 
 name: release
 
@@ -24,6 +26,16 @@ on:
 
 permissions:
   contents: read
+
+# как в test.yml (#157)
+env:
+  RUST_VERSION: "1.100.0"
+  UV_VERSION: "0.13.15"
+
+# два выпуска сразу (перенесённая метка) не публикуют наперегонки
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -51,28 +63,40 @@ jobs:
             grep -q "\"version\": \"$V\"" "$f" || { echo "в $f другая версия, нужна $V"; exit 1; }
           done
           grep -q "\"bormotograf==$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml другая версия, нужна $V"; exit 1; }
+          grep -qx "version = \"$V\"" mcpb/pyproject.toml || { echo "в mcpb/pyproject.toml своя версия не $V"; exit 1; }
+          # запись самого пакета в uv.lock: строка после name = "bormotograf"
+          [ "$(grep -A1 -x 'name = "bormotograf"' uv.lock | sed -n 's/^version = "\(.*\)"/\1/p')" = "$V" ] || { echo "в uv.lock другая версия bormotograf, нужна $V (uv lock)"; exit 1; }
       - name: Помощник - с версией этого выпуска, если менялся; иначе прежний, без изменений с его выпуска
         id: native
+        env:
+          NATIVE_FILES: 5  # macOS universal2, Linux x86_64 и aarch64, Windows x64 и arm64
+        shell: bash
         run: |
           N=$(sed -n 's/^version = "\(.*\)"/\1/p' native/pyproject.toml)
           grep -qx "version = \"$N\"" native/bormotograf/Cargo.toml || { echo "в native/bormotograf/Cargo.toml другая версия, нужна $N, как в native/pyproject.toml"; exit 1; }
+          [ "$(grep -A1 -x 'name = "bormotograf"' native/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" = "$N" ] || { echo "в native/Cargo.lock другая версия, нужна $N (cargo update -p bormotograf)"; exit 1; }
           grep -q "\"bormotograf-native==$N\"" pyproject.toml || { echo "pyproject.toml закрепляет другую версию bormotograf-native, нужна $N"; exit 1; }
-          if [ "$N" = "$GITHUB_REF_NAME" ]; then
-            if curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json"; then
-              echo "bormotograf-native $N уже на PyPI (повтор выпуска) - помощник не собирается"
-              echo "new=false" >> "$GITHUB_OUTPUT"
-            else
-              echo "new=true" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            # помощник не выходит: закреплён прежний, и native/ с его выпуска (метка $N) не менялся
-            if ! git diff --quiet "$N" HEAD -- native ':(exclude)native/README.md'; then
-              echo "native/ изменился после выпуска помощника $N - поставьте ему версию этого выпуска, $GITHUB_REF_NAME:"
-              git diff --stat "$N" HEAD -- native ':(exclude)native/README.md'
+          # на PyPI: сколько пакетов и из какого коммита (аттестация), а не только "версия есть" (#155)
+          read -r FILES COMMIT < <(python3 .github/native_published.py "$N")
+          if [ "$FILES" -gt 0 ]; then
+            # native/ сверяется с коммитом, из которого помощник собран: метку могли перенести
+            git cat-file -e "$COMMIT^{commit}" 2>/dev/null || git fetch -q origin "$COMMIT"
+            if ! git diff --quiet "$COMMIT" HEAD -- native ':(exclude)native/README.md'; then
+              echo "native/ изменился после публикации помощника $N (коммит $COMMIT) - поставьте ему версию этого выпуска, $GITHUB_REF_NAME:"
+              git diff --stat "$COMMIT" HEAD -- native ':(exclude)native/README.md'
               exit 1
             fi
-            curl -sSf -o /dev/null "https://pypi.org/pypi/bormotograf-native/$N/json" || { echo "bormotograf-native $N нет на PyPI"; exit 1; }
+          fi
+          if [ "$FILES" -ge "$NATIVE_FILES" ]; then
+            echo "bormotograf-native $N на PyPI целиком - помощник не собирается"
             echo "new=false" >> "$GITHUB_OUTPUT"
+          elif [ "$N" = "$GITHUB_REF_NAME" ]; then
+            # нет на PyPI или загрузка оборвалась: собрать, недостающие пакеты дозагрузит pypi-native
+            echo "bormotograf-native $N на PyPI: пакетов $FILES из $NATIVE_FILES - собирается"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "закреплён bormotograf-native $N, на PyPI пакетов $FILES из $NATIVE_FILES"
+            exit 1
           fi
       - run: uv build
       # Расширение Claude Desktop: не в dist/ - оттуда всё уходит на PyPI
@@ -120,8 +144,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+        shell: bash
       - run: rustup target add ${{ matrix.rustup }}
-      - run: uvx ${{ matrix.tools }} maturin@1.16.0 build --release --target ${{ matrix.target }} ${{ matrix.zig }} --out ../dist
+      - run: uvx ${{ matrix.tools }} maturin@1.16.0 build --release --locked --target ${{ matrix.target }} ${{ matrix.zig }} --out ../dist
         working-directory: native
       # помощник - из каталога команд в пакет bormotograf_native (#119)
       - run: uv run --no-project python native/build_native.py dist/*.whl
@@ -147,6 +175,8 @@ jobs:
           path: dist/
           merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true  # повтор после оборванной загрузки: дозагрузить недостающие (#155)
 
   # помощник без новой версии пропущен (skipped) - это не сбой
   pypi:
