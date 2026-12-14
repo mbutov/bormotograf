@@ -574,6 +574,10 @@ class Source:
             # образец - голос агента или звук выхода (live, record слушают выход той же машины):
             # голос агента играет на выходе и есть в обоих; без "out" перебивание молча не работало (#131)
             watch = self.aec in ("said", "out") and self.hub.interrupting(self.key)
+            # остаток эха перебивание оценивает по голосу агента: в журнале выхода его может и не
+            # быть (say играет на другом устройстве), и тогда эхо принималось за речь пользователя
+            barge_ref = ref if self.aec == "said" or not watch else \
+                self.hub.said.audio(self.key[2], self.reader.time_of(start), whole)
             for i in range(0, whole, stt.FRAME):
                 end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
@@ -581,7 +585,7 @@ class Source:
                 seg.push(chunk[i:i + stt.FRAME])
                 if watch:
                     self._watch_barge_in(barge, buf[i:i + stt.FRAME], chunk[i:i + stt.FRAME], seg, end_index,
-                                         ref[i:i + stt.FRAME])
+                                         barge_ref[i:i + stt.FRAME])
             buf = buf[whole:]
             # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
             self.safe = self.reader.position - (len(buf) + len(seg.frames) * stt.FRAME) * factor
@@ -1062,7 +1066,10 @@ class Hub:
             source, started, samples, aec, serial = self.phrases.get()
             end = started + len(samples) / stt.RATE
             try:
-                if aec == "said":  # голос агента вычтен: отбросить только его остаток
+                # голос агента вычтен: отбросить только его остаток. И при слушаемом выходе с
+                # перебиванием: иначе фраза, которой пользователь перебил ответ, выбрасывалась вся
+                # вместе со временем воспроизведения (#131)
+                if aec == "said" or (aec == "out" and source.kind == "mic" and self.interrupting(source.key)):
                     if self._agent_voice(source, started, samples):
                         continue
                 elif self.is_playback(started, end, source.key[2]):  # ответ на машине источника (#136)

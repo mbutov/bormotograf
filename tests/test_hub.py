@@ -400,7 +400,8 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("mic", None, None)], self.send)
         self.assertEqual(self.wait_events(), [])
 
-    def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4, out=False):
+    def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4, out=False,
+                   agent_on_out=True):
         """Агент играет agent_s с "речи" с 0.5 с; микрофон слышит её из динамиков (и пользователя).
 
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его.
@@ -416,7 +417,8 @@ class HubTest(unittest.TestCase):
         FakeCapture.signals = {"mic": mic.astype(np.float32)}
         if out:  # голос агента играет на выходе: его пишет и захват выхода
             sound = np.zeros(int(5.0 * stt.RATE), dtype=np.float32)
-            sound[start:start + len(agent)] = agent
+            if agent_on_out:  # иначе say играет на другом устройстве, а слушается этот выход
+                sound[start:start + len(agent)] = agent
             FakeCapture.signals["out"] = sound
             self.hub.subscribe([("out", None, None)], lambda event: None, raw=True)
         self.playback = True  # отметки воспроизведения: агент говорит
@@ -473,14 +475,24 @@ class HubTest(unittest.TestCase):
         """Выход той же машины слушается (live, record): перебивание всё равно работает (#131)."""
         stopped = []
         self.stop_like_server(stopped)
-        self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0, out=True)
+        events = self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0, out=True)
         self.assertEqual(len(stopped), 1, stopped)
+        # и фраза, которой перебили, дошла: отсев по времени воспроизведения её не выбросил
+        self.assertEqual([e["who"] for e in events], ["mic"])
 
     @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
     def test_agent_alone_while_out_listened_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.agent_echo(interrupt=True, agent_s=4.0, out=True)
+        self.assertEqual(stopped, [])
+
+    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    def test_agent_not_on_listened_out_does_not_interrupt_itself(self):
+        """Слушается выход, а say играет на другом устройстве: эхо агента - не перебивание."""
+        stopped = []
+        self.hub.on_interrupt = stopped.append
+        self.agent_echo(interrupt=True, agent_s=4.0, out=True, agent_on_out=False)
         self.assertEqual(stopped, [])
 
     def weak_canceller(self):
