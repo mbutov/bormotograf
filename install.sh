@@ -2,7 +2,7 @@
 # Установка и обновление Бормотографа в Linux и macOS:
 #   curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh
 # Ставит uv (если его нет), утилиту bormo с PyPI и модели (около 320 МБ).
-# Параметры передаются в `bormo setup`, например `sh -s -- --speakers`.
+# Параметры передаются в `bormo setup`, например `sh -s -- --speakers` или `sh -s -- --full` (всё).
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
 # Если каталога команд uv нет в PATH, добавляет его в настройки оболочки
 # (uv tool update-shell); BORMO_NO_MODIFY_PATH=1 - не трогать, только сказать.

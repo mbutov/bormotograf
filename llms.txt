@@ -7,7 +7,8 @@
 > озвучка текста.
 
 Пакет `bormotograf` с PyPI ставить только с согласия пользователя:
-`uv tool install --python 3.13 bormotograf`, затем `bormo setup` (модели).
+`uv tool install --python 3.13 bormotograf`, затем `bormo setup` (модели; `--silero` - и
+Silero с torch, `--full` - всё, около 1.7 ГБ).
 Python 3.13 указан, потому что для новейшего Python нет готовых пакетов
 sherpa-onnx.
 Определённая версия - `bormotograf==0.11.1`.

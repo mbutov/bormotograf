@@ -51,6 +51,9 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 [uv](https://docs.astral.sh/uv/) - сначала его.
 Модели скачиваются один раз, около 320 МБ.
 Где они лежат и сколько занимают - [Модели](#models).
+Всё сразу, с Silero и разметкой по говорящим, около 1.7 ГБ - ключ `--full`:
+`curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh -s -- --full`,
+в Windows - переменная `$env:BORMO_SETUP="--full"` перед командой установки.
 Повторный запуск установщика обновляет утилиту.
 Если каталога команд uv (`uv tool dir --bin`) нет в PATH, установщик добавляет
 его в настройки оболочки (в Windows - в PATH пользователя) командой
@@ -152,6 +155,21 @@ bormo setup               # модели распознавания и синт�
 bormo setup --speakers    # и модель разметки по говорящим, около 27 МБ
 bormo devices             # какие устройства звука видны
 ```
+
+Что скачивает `bormo setup`:
+
+* Без ключей - модель распознавания по умолчанию, детектор речи и голос
+  Piper `dmitri`.
+* `--asr ru` - другая модель распознавания, `--asr all` - обе.
+  Ключ можно повторить.
+* `--voice denis` - голос Piper вместо `dmitri`, `--voice all` - все четыре.
+  Ключ можно повторить, голос Silero (`--voice xenia`) - как `--silero`.
+* `--silero` - синтез Silero: torch (около 800 МБ на диске) и модель на все
+  его голоса (139 МБ).
+  Без этого их ставит первый `say` голосом Silero.
+* `--speakers` - модель разметки по говорящим.
+* `--full` - всё: обе модели распознавания, все голоса Piper, Silero и
+  разметка по говорящим, около 1.7 ГБ.
 
 Модели лежат в общем кэше Hugging Face (`~/.cache/huggingface/hub`),
 подробно - в [Модели](#models).
@@ -877,7 +895,7 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
 | Piper `irina` | синтез, женский голос, только некоммерческое использование | `bormo setup --voice irina` или первый `say --voice irina` | 79 |
 | Piper `ruslan` | синтез, мужской голос, только некоммерческое использование | `bormo setup --voice ruslan` или первый `say --voice ruslan` | 79 |
 | 3D-Speaker CAM++ | отпечатки голосов | `bormo setup --speakers` или первый `transcribe --speakers` | 27 |
-| Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | первый `say --engine silero` | 139 |
+| Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | `bormo setup --silero` или первый `say --engine silero` | 139 |
 
 С Hugging Face модели скачиваются без сжатия,
 размер загрузки равен размеру на диске.
@@ -888,7 +906,9 @@ bormo voices --add "Иванов Иван" я.ogg    # запомнить гол
 * `bormo setup` - около 320 МБ.
 * `bormo setup --speakers` - ещё 27 МБ.
 * Каждый дополнительный голос Piper - 63-79 МБ, все четыре - около 300 МБ.
-* Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`.
+* Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`
+  или `bormo setup --silero`.
+* `bormo setup --full` - всё вместе, около 1.7 ГБ.
 
 В каталоге `bormotograf` лежат ещё:
 

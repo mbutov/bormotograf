@@ -16,7 +16,7 @@ from .stt import threads
 
 SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
 SILERO_RATE = 48000
-SILERO_VOICES = ("xenia", "baya", "kseniya", "aidar", "eugene")
+SILERO_VOICES = models.SILERO_VOICES
 
 
 def chunks(text, limit=600):

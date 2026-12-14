@@ -6,7 +6,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from bormotograf import cli
+from bormotograf import cli, models
 
 
 class Stream(io.StringIO):
@@ -28,6 +28,53 @@ def run(*argv, env=None, stdin=""):
             code = e.code
     return code, out.getvalue(), err.getvalue()
 
+
+
+class SetupTest(unittest.TestCase):
+    """bormo setup по группам (#127): что скачивается, сами загрузки подменены."""
+
+    def setup(self, *argv, env=None):
+        calls = []
+        record = lambda kind: lambda *a: calls.append((kind, *a))
+        with mock.patch("bormotograf.models.gigaam", side_effect=record("asr")), \
+                mock.patch("bormotograf.models.vad", side_effect=record("vad")), \
+                mock.patch("bormotograf.models.voice", side_effect=record("voice")), \
+                mock.patch("bormotograf.models.embedding", side_effect=record("speakers")), \
+                mock.patch("bormotograf.update.ensure_torch", side_effect=record("torch")), \
+                mock.patch("bormotograf.tts.silero_model", side_effect=record("silero")), \
+                mock.patch("bormotograf.models.hf_cache", return_value="hf"), \
+                mock.patch("bormotograf.models.home", return_value="home"):
+            code, _, err = run("setup", *argv, env=env)
+        self.assertEqual(code, 0, err)
+        return calls
+
+    def test_default(self):
+        self.assertEqual(self.setup(), [("asr", None), ("vad",), ("voice", "dmitri")])
+
+    def test_asr_used(self):
+        self.assertEqual(self.setup("--asr", "ru")[0], ("asr", "ru"))
+        self.assertEqual([c for c in self.setup("--asr", "all") if c[0] == "asr"],
+                         [("asr", name) for name in models.ASR])
+
+    def test_voices(self):
+        self.assertEqual(self.setup("--voice", "denis", "--voice", "xenia")[2:],
+                         [("voice", "denis"), ("torch",), ("silero",)])  # голос Silero - как --silero
+        self.assertEqual([c for c in self.setup("--voice", "all") if c[0] == "voice"],
+                         [("voice", name) for name in models.VOICES])
+
+    def test_silero_and_speakers(self):
+        self.assertEqual(self.setup("--silero", "--speakers")[2:],
+                         [("voice", "dmitri"), ("speakers",), ("torch",), ("silero",)])
+
+    def test_full(self):
+        self.assertEqual(self.setup("--full"),
+                         [*(("asr", name) for name in models.ASR), ("vad",),
+                          *(("voice", name) for name in models.VOICES), ("speakers",), ("torch",), ("silero",)])
+
+    def test_unknown_voice_rejected(self):
+        code, _, err = run("setup", "--voice", "никто")
+        self.assertEqual(code, 2)
+        self.assertIn("invalid choice", err)
 
 class SayTest(unittest.TestCase):
     def test_answer_from_background_process(self):

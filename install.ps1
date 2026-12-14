@@ -2,6 +2,7 @@
 #   irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 # Ставит uv (если его нет), утилиту bormo с PyPI и модели (около 320 МБ).
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
+# Ключи bormo setup - переменная BORMO_SETUP, например "--full" (всё) или "--speakers".
 # Если каталога команд uv нет в PATH пользователя, добавляет его
 # (uv tool update-shell); BORMO_NO_MODIFY_PATH=1 - не трогать, только сказать.
 $ErrorActionPreference = "Stop"
@@ -47,7 +48,8 @@ if ($LASTEXITCODE) {
 }
 $env:Path = "$(uv tool dir --bin);$env:Path"
 
-bormo setup
+$setup = @(if ($env:BORMO_SETUP) { -split $env:BORMO_SETUP })
+bormo setup @setup
 if ($LASTEXITCODE) { Say "не удалось скачать модели"; throw "bormo setup: exit code $LASTEXITCODE" }
 # try: при $ErrorActionPreference = "Stop" вывод bormo в stderr прервал бы скрипт
 $version = try { bormo --version 2>$null } catch { $null }

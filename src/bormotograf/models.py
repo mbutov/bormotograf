@@ -158,6 +158,8 @@ VOICES = {
                "мужской, CC BY-NC-SA, основа lessac - только некоммерческое"),
 }
 DEFAULT_VOICE = "dmitri"
+# голоса Silero - одна модель на все (tts.py); здесь, чтобы разбор параметров не загружал синтез
+SILERO_VOICES = ("xenia", "baya", "kseniya", "aidar", "eugene")
 VoiceFiles = namedtuple("VoiceFiles", "model tokens data_dir inference")
 
 

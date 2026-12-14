@@ -51,6 +51,30 @@ def mic_flags(args):
     return flags
 
 
+def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
+    """bormo setup: модели по группам (#127). Скачивается только недостающее.
+
+    Без ключей - модель распознавания (BORMO_ASR или по умолчанию), детектор речи и голос по
+    умолчанию. --voice заменяет голос по умолчанию; голос Silero ставит torch и модель Silero.
+    """
+    asr = list(models.ASR) if full or "all" in (asr or ()) else asr or [None]
+    voices = voices or [models.DEFAULT_VOICE]
+    piper = list(models.VOICES) if full or "all" in voices else [v for v in voices if v in models.VOICES]
+    for name in dict.fromkeys(asr):
+        models.gigaam(name)
+    models.vad()
+    for name in dict.fromkeys(piper):
+        models.voice(name)
+    if speakers or full:
+        models.embedding()
+    if silero or full or any(v in models.SILERO_VOICES for v in voices):
+        from . import update
+        from .tts import silero_model
+
+        update.ensure_torch()
+        silero_model()
+
+
 def main():
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
@@ -62,10 +86,18 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
 
     asr_help = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
-    p = sub.add_parser("setup", help="скачать модели")
-    p.add_argument("--asr", choices=models.ASR, help=asr_help)
-    p.add_argument("--voice", action="append", help="голоса Piper (по умолчанию dmitri), можно несколько")
-    p.add_argument("--speakers", action="store_true", help="и модели разметки по говорящим")
+    p = sub.add_parser("setup", help="скачать модели: распознавание, детектор речи, голос; остальное - ключами")
+    p.add_argument("--asr", action="append", choices=[*models.ASR, "all"],
+                   help=f"{asr_help}; можно несколько, all - все")
+    p.add_argument("--voice", action="append", choices=[*models.VOICES, *models.SILERO_VOICES, "all"],
+                   help=f"голоса (по умолчанию {models.DEFAULT_VOICE}), можно несколько: Piper - "
+                        f"{', '.join(models.VOICES)}, all - все они; голос Silero "
+                        f"({', '.join(models.SILERO_VOICES)}) - как --silero")
+    p.add_argument("--silero", action="store_true",
+                   help="синтез Silero: torch (около 800 МБ на диске) и модель на все его голоса (139 МБ)")
+    p.add_argument("--speakers", action="store_true", help="модель разметки по говорящим (27 МБ)")
+    p.add_argument("--full", action="store_true",
+                   help="всё: все модели распознавания и голоса Piper, Silero, разметка по говорящим")
 
     p = sub.add_parser("update", help="обновить bormo с PyPI")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
@@ -153,7 +185,7 @@ def main():
     sub.add_parser("mcp", help="MCP-сервер для агентов (stdio): say, listen, transcribe, live и др.")
 
     args = parser.parse_args()
-    if getattr(args, "asr", None):
+    if getattr(args, "asr", None) and args.command != "setup":  # у setup - список моделей
         os.environ["BORMO_ASR"] = args.asr
     elif hasattr(args, "asr") and os.environ.get("BORMO_ASR") not in (None, "", *models.ASR):
         # у команд с распознаванием: фоновому процессу негодное имя уходило бы с каждой фразой
@@ -175,12 +207,7 @@ def main():
         sys.exit(update.run(version(), args.target))
     update.notify(version())
     if args.command == "setup":
-        models.gigaam()
-        models.vad()
-        for name in args.voice or [models.DEFAULT_VOICE]:
-            models.voice(name)
-        if args.speakers:
-            models.embedding()
+        setup(args.asr, args.voice, args.silero, args.speakers, args.full)
         print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices
