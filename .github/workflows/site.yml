@@ -1,5 +1,5 @@
 # Сайт документации (GitHub Pages): https://mbutov.github.io/bormotograf/
-# Корень - документация последнего выпуска (метка X.Y.Z), /dev/ - снимок main (#128):
+# Корень - документация последнего выпуска (GitHub Release X.Y.Z), /dev/ - снимок main (#128):
 # пока версия не вышла, установщик и llms.txt на главной описывают то, что ставится с PyPI.
 # Запускается с каждого push в main (обновляет /dev/) и из release.yml после выпуска
 # (обновляет корень). Выкладка - только с ветки main: так разрешает окружение github-pages.
@@ -25,6 +25,8 @@ jobs:
         with:
           version: "0.13.15"
       - name: Сборка - выпуск в корень, main в /dev/
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           URL=https://mbutov.github.io/bormotograf/
           # $1 - каталог исходников, $2 - адрес сайта, $3 - куда положить
@@ -40,7 +42,11 @@ jobs:
               awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$1/$f"; echo
             done > "$3/llms-full.txt"
           }
-          TAG=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+          # последний состоявшийся выпуск - по GitHub Release (его создаёт release.yml после PyPI), а
+          # не по метке: метка есть и у выпуска, который упал на тестах, и её ещё нет на PyPI
+          TAG=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --exclude-drafts --exclude-pre-releases \
+            --json tagName -q '.[].tagName' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          [ -n "$TAG" ] || { echo "нет выпусков X.Y.Z"; exit 1; }
           echo "выпуск: $TAG"
           git worktree add -q "$RUNNER_TEMP/release" "$TAG"
           build "$RUNNER_TEMP/release" "$URL" public
