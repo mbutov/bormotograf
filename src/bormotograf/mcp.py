@@ -591,6 +591,10 @@ class Server:
     # --- инструменты ------------------------------------------------------
 
     def say(self, call, text, voice=None, engine=None, speed=1.0, out=None, mute_mic=False):
+        if not text.strip():  # пустой текст молча не звучал, а ответ был "сказано" (#145)
+            raise ToolError("text пустой")
+        if not 0 < speed <= 10:
+            raise ToolError("speed - больше 0 и до 10")
         args = ["say", "--speed", str(speed)]
         if engine:
             args += ["--engine", engine]

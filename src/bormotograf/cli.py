@@ -1,6 +1,7 @@
 """Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | mcp."""
 
 import argparse
+import contextlib
 import os
 import sys
 
@@ -49,6 +50,30 @@ def mic_flags(args):
     if args.typing:
         flags.append("typing")
     return flags
+
+
+@contextlib.contextmanager
+def _readable(path):
+    """Файл не прочитать - сообщение, а не трассировка (#145)."""
+    try:
+        yield
+    except (OSError, UnicodeDecodeError) as e:
+        raise SystemExit(f"не прочитать {path}: {e}") from None
+    except Exception as e:
+        if type(e).__module__.startswith("av."):  # не звук и не видео: ошибка PyAV
+            raise SystemExit(f"не прочитать {path}: {e}") from None
+        raise
+
+
+def _speed(value):
+    """--speed: число больше нуля; 0 давал тишину с кодом 0, и агент думал, что сказано (#145)."""
+    try:
+        speed = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"нужно число: {value}") from None
+    if not 0 < speed <= 10:
+        raise argparse.ArgumentTypeError(f"скорость - больше 0 и до 10: {value}")
+    return speed
 
 
 def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
@@ -111,7 +136,7 @@ def main():
     p.add_argument("text", nargs="*")
     p.add_argument("--engine", choices=("piper", "silero"), help="по умолчанию - по голосу, без голоса - piper")
     p.add_argument("--voice", help=f"Piper: {', '.join(models.VOICES)}; Silero: xenia, baya, kseniya, aidar, eugene")
-    p.add_argument("--speed", type=float, default=1.0, help="только Piper, 1.0 - обычная")
+    p.add_argument("--speed", type=_speed, default=1.0, help="только Piper, 1.0 - обычная, больше - быстрее")
     p.add_argument("--speaker", help="выход: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="играть на другой машине (Linux)")
     p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
@@ -207,7 +232,11 @@ def main():
         sys.exit(update.run(version(), args.target))
     update.notify(version())
     if args.command == "setup":
-        setup(args.asr, args.voice, args.silero, args.speakers, args.full)
+        try:
+            setup(args.asr, args.voice, args.silero, args.speakers, args.full)
+        except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
+            raise SystemExit(f"не удалось скачать модели: {e}\n"
+                             "проверьте сеть; зеркало Hugging Face - переменная HF_ENDPOINT") from None
         print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices
@@ -287,16 +316,19 @@ def main():
     elif args.command == "speakers":
         from .speakers import show
 
-        show(args.transcript, args.examples)
+        with _readable(args.transcript):
+            show(args.transcript, args.examples)
     elif args.command == "name":
         from .speakers import name
 
-        name(args.transcript, args.pairs)
+        with _readable(args.transcript):
+            name(args.transcript, args.pairs)
     elif args.command == "voices":
         from .speakers import add_voice, list_voices
 
         if args.add:
-            add_voice(*args.add)
+            with _readable(args.add[1]):
+                add_voice(*args.add)
         else:
             list_voices(args.forget)
     elif args.command == "mcp":  # stdout занят протоколом, сообщение о новой версии - в stderr

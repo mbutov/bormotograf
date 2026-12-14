@@ -30,6 +30,27 @@ def run(*argv, env=None, stdin=""):
 
 
 
+class ErrorMessagesTest(unittest.TestCase):
+    """Ошибки входа и сети - сообщением и кодом, а не трассировкой или "сказано" (#145)."""
+
+    def test_speed_must_be_positive(self):
+        for speed in ("0", "-1", "abc"):
+            code, _, err = run("say", "--speed", speed, "текст")
+            self.assertEqual(code, 2, speed)
+            self.assertIn("--speed", err)
+
+    def test_setup_without_network(self):
+        with mock.patch("bormotograf.models.gigaam", side_effect=OSError("нет сети")):
+            code, _, _ = run("setup")
+        self.assertIn("не удалось скачать модели: нет сети", str(code))
+
+    def test_missing_files(self):
+        for argv in (("speakers", "/нет/такого.txt"), ("name", "/нет/такого.txt", "А=Б"),
+                     ("voices", "--add", "Я", "/нет/такого.wav")):
+            code, _, _ = run(*argv)
+            self.assertIn("не прочитать /нет/такого", str(code), argv)
+
+
 class SetupTest(unittest.TestCase):
     """bormo setup по группам (#127): что скачивается, сами загрузки подменены."""
 

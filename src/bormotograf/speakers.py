@@ -334,6 +334,8 @@ def add_voice(person, path):
     from . import transcribe
 
     titles = transcribe.track_titles(path)
+    if not titles:  # без звука decode падал IndexError (#145)
+        raise SystemExit(f"в файле {path} нет звука")
     samples = (transcribe._decode(path, titles.index(transcribe.MIC_TRACK)) if transcribe.MIC_TRACK in titles
                else transcribe.load(path))
     pieces = []

@@ -172,6 +172,11 @@ class McpTest(unittest.TestCase):
         self.assertIn("--num-speakers 2", text)
         self.assertTrue(self.tool("transcribe", files=[str(audio)], num_speakers=2.5)[1])
 
+    def test_say_rejects_empty_text_and_bad_speed(self):
+        """Пустой текст и скорость 0 не звучат: ошибка, а не "сказано" (#145)."""
+        self.assertTrue(self.tool("say", text="  \n")[1])
+        self.assertTrue(self.tool("say", text="да", speed=0)[1])
+
     def test_say_text_via_stdin(self):
         text, error = self.tool("say", text="-v это не ключ", voice="denis")
         self.assertFalse(error)
