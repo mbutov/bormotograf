@@ -437,14 +437,14 @@ class Stream:
         self.used = time.monotonic()
         return self.take()
 
-    def wait_err(self, call, prefix, count, timeout):
-        """Ждать count строк stderr с prefix: процесс сообщил, что готов."""
+    def wait_err(self, call, prefixes, timeout):
+        """Ждать в stderr по строке на каждый из prefixes: процесс сообщил, что готов."""
         deadline = time.monotonic() + timeout
         with self.cond:
             while True:
-                found = [line for line in self.err if line.startswith(prefix)]
-                if len(found) >= count or not self.alive() or time.monotonic() >= deadline:
-                    return found
+                found = [next((line for line in self.err if line.startswith(p)), None) for p in prefixes]
+                if all(found) or not self.alive() or time.monotonic() >= deadline:
+                    return [line for line in found if line]
                 self.cond.wait(0.2)
                 if call.cancelled.is_set():
                     raise Cancelled
@@ -707,7 +707,10 @@ class Server:
                 args += [key, value]
         self.live = Stream(self.spawn(args), "live")
         try:
-            devices = self.live.wait_err(call, "# ", 2, LIVE_START_S)  # live печатает их, загрузив модель
+            # live печатает устройства, загрузив модель; другие строки "# " (HF недоступен,
+            # связь с фоновым процессом) - не они (#143)
+            labels = (them or "собеседник", me or "я")
+            devices = self.live.wait_err(call, [f"# {label}: " for label in labels], LIVE_START_S)
         except Cancelled:  # клиент отменил вызов: не оставлять расшифровку работать без его ведома
             self.live.stop()
             self.live = None

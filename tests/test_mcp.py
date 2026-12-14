@@ -42,6 +42,9 @@ elif cmd == "live":
     if "--mic" in args:
         print("микрофон не найден", file=sys.stderr)
         sys.exit(1)
+    print("# Hugging Face недоступен: нет сети", file=sys.stderr, flush=True)
+    print("# фоновый процесс не запустился", file=sys.stderr, flush=True)
+    time.sleep(0.5)
     print("# собеседник: выход", file=sys.stderr, flush=True)
     print("# я: микрофон", file=sys.stderr, flush=True)
     print("[10:00:00 собеседник] здравствуйте", flush=True)
