@@ -143,6 +143,11 @@ ABBREVIATIONS = [
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа",
           "сентября", "октября", "ноября", "декабря"]
 MONTH_RE = "|".join(MONTHS)
+# месяц в других падежах: в декабре 2026 г., декабрь 2026 - год после него в родительном (#149)
+MONTH_FORMS = [f"{stem}{end}" for stem in ("январ", "феврал", "апрел", "июн", "июл", "сентябр", "октябр", "ноябр",
+                                           "декабр") for end in ("ь", "е", "ю", "ём", "ем")] + \
+              [f"{stem}{end}" for stem in ("март", "август") for end in ("", "е", "у", "ом")] + ["май", "мае", "маю", "маем"]
+ANY_MONTH_RE = "|".join(MONTHS + MONTH_FORMS)
 
 # падеж числа по предлогу перед ним
 PREPOSITION_CASE = {
@@ -150,6 +155,9 @@ PREPOSITION_CASE = {
     "после": "genitive", "кроме": "genitive", "для": "genitive", "у": "genitive", "с": "genitive",
     "со": "genitive", "свыше": "genitive", "более": "genitive", "менее": "genitive",
     "течение": "genitive", "продолжение": "genitive", "вместо": "genitive", "среди": "genitive",
+    # больше 5 минут, старше 18 лет, порядка 5%, нет 1 файла (#147)
+    "больше": "genitive", "меньше": "genitive", "старше": "genitive", "младше": "genitive",
+    "дольше": "genitive", "выше": "genitive", "ниже": "genitive", "порядка": "genitive", "нет": "genitive",
     "к": "dative", "ко": "dative", "согласно": "dative",
     "о": "prepositional", "об": "prepositional", "при": "prepositional",
     "через": "accusative", "за": "accusative", "про": "accusative", "спустя": "accusative",
@@ -284,6 +292,9 @@ def _unit_form(one, case, many):
     head = 1 if len(words) > 1 and re.search(r"(ий|ый)$", words[0]) else 0
     return " ".join([*map(adjective, words[:head]), noun(words[head]), *words[head + 1:]])
 
+
+# средний род после 1: одно место, одно изменение; "раз", "разработчик", "день", "местный" - мужской (#146)
+NEUTER = re.compile(r"(?:мест[оаеу]|окн[оаеу]|сообщени\w*|задани\w*|событи\w*|\w+[нт]и(?:е|ю|ем))\b", re.I)  # не "-ия": линия
 
 FEMININE = re.compile(r"(минут|секунд|недел|задач|ошиб|строк|верси|страниц|копе|штук|тысяч|"
                       r"встреч|запис|причин|проблем|команд|итераци|час(ть|ти|тей)|"
@@ -427,8 +438,19 @@ def _case_after(value, nxt):
 
 
 def _case_before(text, pos):
+    if re.search(r"\bиз-(?:за|под)\s*$", text[:pos], re.I):  # из-за 2 ошибок, а не "за" (#147)
+        return "genitive"
     m = re.search(r"(\w+)\s*$", text[:pos])
     return PREPOSITION_CASE.get(m.group(1).lower(), "nominative") if m else "nominative"
+
+
+def _case_of(text, pos, value):
+    """Падеж числа value в text[pos:]: по слову перед ним; "по 1 рублю" - дательный (#147)."""
+    case = _case_before(text, pos)
+    if case == "nominative" and isinstance(value, int) and value % 10 == 1 and value % 100 != 11 \
+            and re.search(r"\bпо\s*$", text[:pos], re.I):
+        return "dative"
+    return case
 
 
 # Дата в именительном ("сегодня четвёртое декабря") только после этих слов, в
@@ -570,7 +592,7 @@ def _numbers(text):
 
     text = _sub(rf"\b(\d{{1,2}})\s+({MONTH_RE})\b", day_month, text)
     # 1 мая 2026 прошла: год после месяца - и без слова "года"
-    text = _sub(rf"\b({MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
+    text = _sub(rf"\b({ANY_MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
                   lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} года", text)
 
     # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
@@ -585,6 +607,11 @@ def _numbers(text):
         return f"{ordinal(a, case)} - {ordinal(b, case)} {noun}{_sentence_end(text, m.end(), m.group(0))}"
 
     text = _sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(?:гг\.|годах|годов|годы)", years, text)
+    # с 2020 по 2022 год: "с две тысячи двадцатого по две тысячи двадцать второй год" (#149)
+    text = _sub(r"\b(со?)\s+(\d{4})\s+по\s+(\d{4})\s*(?:гг\.|г\.|годы|год)(?!\w)",
+                lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} по "
+                          f"{ordinal(int(m.group(3)))} год{_sentence_end(m.string, m.end(), m.group(0))}", text,
+                flags=re.I)
 
     # годы: 2026 год, в 2026 году, 2026 г.
     def year(m):
@@ -593,7 +620,7 @@ def _numbers(text):
             if not 1000 <= value <= 2199:
                 return m.group(0)  # 500 г. сыра - граммы
             before = text[:m.start()]
-            if re.search(rf"({MONTH_RE})\s*$", before) or _case_before(text, m.start()) == "genitive":
+            if re.search(rf"\b({ANY_MONTH_RE})\s*$", before) or _case_before(text, m.start()) == "genitive":
                 noun = "года"  # 5 мая 2026 г., с 2020 г., до 2022 г.
             elif re.search(r"\b(в|во|к)\s*$", before, re.I):
                 noun = "году"  # в 2026 г., к 2030 г.
@@ -676,6 +703,9 @@ def _numbers(text):
         dot = _sentence_end(text, m.end(), m.group(0))
         return f"{cardinal(a, case, UNITS[key][0])} - {_unit_phrase(b, key, case)}{dot}"
 
+    # 20%-30%, 2 км - 3 км: единица у обоих чисел - как 20-30% (#148)
+    text = _sub(rf"(?<![\w.,-])(\d+)\s*({UNIT_RE})\s*[-–—]\s*(\d+)\s*\2(?=\.|(?![\w/]))", r"\1-\3\2", text,
+                flags=re.I)
     text = _sub(rf"(?<![\w.,-])(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)\s*(?P<unit>{UNIT_RE})(?:\.|(?![\w/]))",
                   lambda m: unit_range(m, m.group("unit").lower()), text, flags=re.I)
     text = _sub(rf"(?P<unit>[{re.escape(CURRENCY_SIGNS)}])\s?(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)(?![\w.,]\d)",
@@ -694,13 +724,15 @@ def _numbers(text):
         sign, raw, unit = m.group(1), m.group(2).replace(" ", "").replace(",", "."), m.group(3)
         key = unit.lower().rstrip(".")
         gender, _one, few, many, frac = UNITS[key]
-        case = _case_before(text, m.start())
         value = float(raw) if "." in raw else int(raw)
+        case = _case_of(text, m.start(), value)
         prefix = "минус " if sign else ""
         dot = _sentence_end(text, m.end(), m.group(0))
         if isinstance(value, float):
             half = value - int(value) == 0.5  # полтора, два с половиной - как "два": белорусских рубля
-            noun = many if case == "genitive" and half and int(value) > 1 else few if half else frac
+            whole = int(value)  # пять с половиной килограммов, два с половиной килограмма (#148)
+            noun = (many if case == "genitive" and whole > 1 else plural(whole, few, few, many) if whole else few) \
+                if half else frac
             return f"{prefix}{_accusative_fraction(fraction(value, gender, case), text[:m.start()])} {noun}{dot}"
         return f"{prefix}{_unit_phrase(value, key, case)}{dot}"
 
@@ -716,9 +748,10 @@ def _numbers(text):
         return f"{cardinal(value, gender='f')} {plural(value, 'секунда', 'секунды', 'секунд')}"
 
     text = _sub(r"(?<![\w.])(\d+(?:[.,]\d+)?)\s*с(?=\s*[.,;:!?)]|\s*$)", seconds, text)
-    # рубли/миллионы после уже прочитанного числа: "два миллиона руб."
-    text = _sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
-                  lambda m: f"{m.group(1)} рублей{_sentence_end(m.string, m.end(), m.group(0))}", text)
+    # единица после уже прочитанного числа: "два миллиона руб.", "десять тысяч км", "сто тысяч $" (#148)
+    text = _sub(rf"(миллион\w*|миллиард\w*|тысяч\w*)\.?\s*({UNIT_RE})(\.|(?![\w/]))",
+                  lambda m: f"{m.group(1)} {UNITS[m.group(2).lower().rstrip('.')][3]}"
+                            f"{_sentence_end(m.string, m.end(), m.group(0))}", text, flags=re.I)
 
     # 04/12/2026 - дата
     text = _sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
@@ -748,7 +781,7 @@ def _numbers(text):
             return _accusative_fraction(words, text[:m.start()])
         if (raw.startswith("0") and len(raw) > 1) or len(raw) > 15:
             return _digit_words(raw)  # код с ведущими нулями, номер счёта - по цифрам
-        case = _case_before(text, m.start())
+        case = _case_of(text, m.start(), value)
         nxt = text[m.end():].lstrip()
         after = _case_after(value, nxt)
         if case == "nominative" or after in ("instrumental", "dative", "prepositional"):
@@ -757,7 +790,9 @@ def _numbers(text):
         if case == "nominative" and re.search(r"\b(в|во|на|о|об|при)\s*$", text[:m.start()]) and noun.endswith("е") \
                 and noun not in COMPARATIVES and value % 10 == 1 and value % 100 != 11:
             case = "prepositional"  # в 1 файле
-        gender = "f" if FEMININE.match(nxt) else ("n" if re.match(r"(дн|мест|окн|сообщени|задани|событи|раз[^в])", nxt) and value % 10 == 1 else "m")
+        gender = "f" if FEMININE.match(nxt) else ("n" if NEUTER.match(nxt) and value % 10 == 1 else "m")
+        if case == "dative" and gender == "m" and value % 10 == 1 and re.search(r"[^у]е$", noun):
+            gender = "f"  # по 1 таблетке
         last, tens = value % 10, value % 100
         if gender == "m" and case in ("nominative", "accusative") and noun not in NOT_NOUN | MASCULINE_A \
                 and not re.search(r"(ому|ему)$|^\w{3,}[аяиеыуо]л[аио]$", noun):  # "написала" - глагол
@@ -1008,15 +1043,71 @@ def _romans(text):
         return f"{ordinal(_roman(m.group(1)), case)} {m.group(2)}"
 
     text = _sub(r"\b([IVXLC]{1,6})\s+(века|веке|веком|веку|век)\b", century, text)
-    # Пётр I, Николай II
-    text = _sub(r"\b([А-ЯЁ][а-яё]+)\s+([IVX]{1,4})\b",
-                  lambda m: f"{m.group(1)} {ordinal(_roman(m.group(2)))}", text)
+
+    # IV квартал, во II полугодии, III этап: порядковое по слову после него (#150)
+    def counted(m):
+        form = _counted_form(m.group(2))
+        return f"{ordinal(_roman(m.group(1)), form[1], form[0])} {m.group(2)}" if form else m.group(0)
+
+    text = _sub(r"\b([IVX]{1,4})\s+([а-яё]+)\b", counted, text, flags=re.I)
+    # глава IV, в разделе II: "глава четвёртая", "в разделе втором"
+    text = _sub(r"\b([А-Яа-яЁё]+)\s+([IVX]{1,4})\b",
+                lambda m: f"{m.group(1)} {ordinal(_roman(m.group(2)), *reversed(_counted_form(m.group(1))))}"
+                if _counted_form(m.group(1)) else m.group(0), text)
+
+    # Пётр I, Николай II, Екатерина II, при Петре I: род и падеж - по окончанию имени (#150);
+    # одна буква X или V - не число: "Мистер X", "Сеть X"
+    def monarch(m):
+        gender, case = _name_form(m.group(1))
+        return f"{m.group(1)} {ordinal(_roman(m.group(2)), case, gender)}"
+
+    text = _sub(r"\b([А-ЯЁ][а-яё]+)\s+(I{1,3}|I?V|VI{1,3}|I?X|XI{1,3}|XI?V|XVI{0,3})\b(?<!\b[XV])", monarch, text)
     return text
+
+
+# слова после римского числа: (основа, род, {окончание: падеж})
+_M = {"": "nominative", "а": "genitive", "у": "dative", "ом": "instrumental", "е": "prepositional"}
+_F = {"а": "nominative", "ы": "genitive", "у": "accusative", "ой": "instrumental", "е": "prepositional"}
+_F_SOFT = {"ь": "nominative", "и": "genitive", "ью": "instrumental"}
+_N = {"е": "nominative", "я": "genitive", "ю": "dative", "ем": "instrumental", "и": "prepositional"}
+ROMAN_NOUNS = [("квартал", "m", _M), ("этап", "m", _M), ("раздел", "m", _M), ("том", "m", _M), ("класс", "m", _M),
+               ("созыв", "m", _M), ("съезд", "m", _M), ("уровн", "m", {"ь": "nominative", "я": "genitive",
+                                                                     "е": "prepositional", "ю": "dative"}),
+               ("глав", "f", _F), ("групп", "f", _F), ("част", "f", _F_SOFT), ("степен", "f", _F_SOFT),
+               ("категори", "f", {"я": "nominative", "и": "genitive", "ю": "accusative", "ей": "instrumental"}),
+               ("полугоди", "n", _N), ("тысячелети", "n", _N)]
+
+
+def _counted_form(word):
+    """(род, падеж) слова из ROMAN_NOUNS или None."""
+    word = word.lower()
+    for stem, gender, endings in ROMAN_NOUNS:
+        if word.startswith(stem) and word[len(stem):] in endings:
+            return gender, endings[word[len(stem):]]
+    return None
+
+
+def _name_form(name):
+    """(род, падеж) имени по окончанию: Пётр, Петра, Петре; Екатерина, Екатерины, Екатерине."""
+    lower = name.lower()
+    feminine = re.search(r"(ин|ет|нн|и|е|в)[аыеуюяй]$|(ин|ет|нн)ой$|и[яиеюй]$", lower) and \
+        not re.search(r"(ил|ав|ей|ор)[аеу]$", lower)
+    if feminine:
+        for ending, case in (("ой", "instrumental"), ("ей", "instrumental"), ("а", "nominative"), ("я", "nominative"),
+                             ("ы", "genitive"), ("у", "accusative"), ("ю", "accusative"), ("е", "prepositional"),
+                             ("и", "genitive")):
+            if lower.endswith(ending):
+                return "f", case
+    for ending, case in (("ом", "instrumental"), ("ем", "instrumental"), ("а", "genitive"), ("я", "genitive"),
+                         ("у", "dative"), ("ю", "dative"), ("е", "prepositional")):
+        if lower.endswith(ending):
+            return "m", case
+    return "m", "nominative"
 
 
 SYMBOLS = [
     (r"\s*(?:->|→|=>|⇒)\s*", ", "), (r"\s*(?:<-|←)\s*", ", "), (r"\s&\s", " и "),
-    (r"(?<=\s)\+(?=\s)", "плюс"), (r"(?<=\s)=(?=\s)", "равно"), (r"[~≈]\s*(?=\d)", "примерно "),
+    (r"(?<=\s)\+(?=\s)", "плюс"), (r"(?<=\s)=(?=\s)", "равно"),
     (r"(?<=\s)×(?=\s)", "на"), (r"\s*\|\s*", ", "), (r"[«»\"“”„]", ""), (r"[()\[\]{}]", ", "),
     (r"[_*#^<>]", " "), (r"\b(\w)/(\w)\b", r"\1 \2"), (r"(?<=\w)/(?=\w)", " или "), (r"\s+", " "), (r"\s+([,.!?;:])", r"\1"),
     (r",(\s*,)+", ","), (r"[,;:]+\s*([,;:.!?])", r"\1"), (r"::+", ":"), (r"^[\s,]+", ""),
@@ -1044,6 +1135,7 @@ def speakable(text):
     text = _sub(r"\b([23])[DdДд]\b", lambda m: cardinal(int(m.group(1))) + " дэ", text)
     text = _sub(r"\b([A-Za-z]+|[А-Яа-яЁё]{2,})-?(\d+)(?=\b|_)", r"\1 \2", text)
     text = _sub(r"\b(\d+)([A-Za-z]{1,4})\b", r"\1 \2", text)
+    text = _sub(r"[~≈]\s*(?=\d)", "примерно ", text)  # до чисел: после них цифр уже нет (#148)
     text = _numbers(text)
     text = _words(text)
     for pattern, words in SYMBOLS:
