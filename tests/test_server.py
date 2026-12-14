@@ -35,11 +35,14 @@ class ServerTest(unittest.TestCase):
             return text, 1
 
         self.playing = threading.Event()
+        self.gate = threading.Event()  # снят - воспроизведение ждёт, пока тест не откроет
+        self.gate.set()
 
         def play(samples, rate, speaker, host, text=None, stop=None):
             if speaker == "нет такого":
                 raise SystemExit("нет устройства нет такого")
             self.playing.set()
+            self.gate.wait(10)
             time.sleep(play_s)
             self.played.append(samples)
             return bool(stop and stop.is_set())
@@ -89,16 +92,18 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(self.thread.is_alive())
 
     def test_cancelled_request_is_not_played(self):
-        self.start(play_s=0.3)
+        """Без пауз (#124): первая играет, пока второй запрос не закрыт, третий - после второго."""
+        self.start()
+        self.gate.clear()
         first = call(self.server, {"cmd": "say", "text": "первая"}, wait=False)
-        time.sleep(0.1)  # первая уже играет
+        self.assertTrue(self.playing.wait(10))
         second = call(self.server, {"cmd": "say", "text": "вторая"}, wait=False)
-        time.sleep(0.05)
         second.close()  # say прервали, пока ждал очереди
+        self.gate.set()
         self.assertEqual(json.loads(first.makefile().readline()), {"ok": True})
         first.close()
-        time.sleep(0.2)
-        self.assertEqual(self.played, ["первая"])
+        self.assertEqual(call(self.server, {"cmd": "say", "text": "третья"}), {"ok": True})  # очередь - по порядку
+        self.assertEqual(self.played, ["первая", "третья"])
 
     def test_interrupted_answer_drops_queued(self):
         """Пользователь перебил агента: ответ обрывается, пришедшие до этого не играются."""
