@@ -33,7 +33,8 @@ class FakeSoundcard:
         return self.speakers[0]
 
     def all_microphones(self, include_loopback=False):
-        return self.mics + (self.loopbacks if include_loopback else [])
+        # как PulseAudio: мониторы выходов - раньше входов
+        return (self.loopbacks if include_loopback else []) + self.mics
 
     def default_microphone(self):
         if self.default_mic is None:
@@ -66,6 +67,17 @@ class DeviceTest(unittest.TestCase):
         self.assertIs(audio.microphone(), mic)
         self.assertIs(audio.microphone("90"), mic)
         self.assertIs(audio.loopback("BlackHole"), blackhole_in)  # звук звонка - вход BlackHole
+
+    def test_mic_by_name_prefers_input_over_monitor(self):
+        """Часть имени, общая у входа и монитора той же карты, - вход, а не звук выхода (#129)."""
+        out = device("alsa_output.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo")
+        monitor = device("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
+                         "Monitor of Built-in Audio Analog Stereo", loopback=True)
+        mic = device("alsa_input.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo")
+        self.use(FakeSoundcard([out], [mic], loopbacks=[monitor], default_mic=mic), platform="linux")
+        for spec in ("Built-in", "analog", "pci"):
+            self.assertIs(audio.microphone(spec), mic, spec)
+        self.assertIs(audio.microphone("monitor"), monitor)  # монитор - когда его и просили
 
     def test_mac_without_microphone(self):
         self.use(FakeSoundcard(MAC_SPEAKERS[:1], []))

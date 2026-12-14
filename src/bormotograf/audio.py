@@ -68,7 +68,13 @@ def _microphone(spec=None):
     spec = spec or os.environ.get("BORMO_MIC")
     mics = sc.all_microphones()
     if spec:
-        return _match(sc.all_microphones(include_loopback=True), spec, "входов")
+        # сначала настоящие входы: PulseAudio отдаёт монитор выхода раньше входа той же карты,
+        # и "--mic Built-in" выбирал звук выхода вместо микрофона (#129); монитор - только по
+        # имени, которое есть лишь у него
+        try:
+            return _match(mics, spec, "входов")
+        except SystemExit:
+            return _match(sc.all_microphones(include_loopback=True), spec, "входов")
     if not mics:
         raise SystemExit("нет микрофона: подключите микрофон или гарнитуру (bormo devices - список входов)")
     out = _id(sc.default_speaker())
