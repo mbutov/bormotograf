@@ -63,6 +63,21 @@ class ChunksTest(unittest.TestCase):
         self.assertEqual(" ".join(parts), text)
         words = " ".join(["слово"] * 300)  # без запятых - по словам
         self.assertTrue(all(len(p) <= 600 for p in tts.chunks(words)))
+        mixed = "Да, " + words + "."  # одна запятая, а за ней длинный кусок - тоже по словам
+        self.assertTrue(all(len(p) <= 600 for p in tts.chunks(mixed)), [len(p) for p in tts.chunks(mixed)])
+        self.assertEqual(" ".join(tts.chunks(mixed)), mixed)
+
+    def test_limit_counts_joining_space(self):
+        import random
+
+        rng = random.Random(1)
+        for _ in range(300):
+            text = " ".join("".join("а" for _ in range(rng.randint(1, 9))) + rng.choice([".", ",", ""])
+                            for _ in range(rng.randint(1, 60)))
+            for limit in (20, 50):
+                parts = tts.chunks(text, limit=limit)
+                self.assertTrue(all(len(p) <= limit for p in parts), (text, limit, parts))
+                self.assertEqual(" ".join(parts), " ".join(text.split()))
 
 
 

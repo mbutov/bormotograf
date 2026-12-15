@@ -19,28 +19,33 @@ SILERO_RATE = 48000
 SILERO_VOICES = models.SILERO_VOICES
 
 
+def _words(text, limit):
+    """Кусок длиннее limit - по словам; слово длиннее limit - как есть."""
+    piece = ""
+    for word in text.split():
+        if piece and len(piece) + 1 + len(word) > limit:
+            yield piece
+            piece = ""
+        piece = f"{piece} {word}".strip()
+    if piece:
+        yield piece
+
+
 def _pieces(text, limit):
-    """Предложения; длиннее limit - по запятым, а без них - по словам (#163)."""
+    """Предложения; длиннее limit - по запятым и точкам с запятой, а что и так длиннее - по словам (#163)."""
     for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
         if len(sentence) <= limit:
             yield sentence
             continue
-        piece = ""
-        for word in re.split(r"(?<=[,;:])\s+|\s+(?=[-–—]\s)", sentence) if "," in sentence or ";" in sentence \
-                else sentence.split():
-            if piece and len(piece) + len(word) + 1 > limit:
-                yield piece
-                piece = ""
-            piece = f"{piece} {word}".strip()
-        if piece:
-            yield piece
+        for part in re.split(r"(?<=[,;:])\s+", sentence):
+            yield from _words(part, limit) if len(part) > limit else [part]
 
 
 def chunks(text, limit=600):
     """Текст по предложениям кусками до limit символов: синтез длинного куска - долгий и памятью."""
     parts, current = [], ""
     for sentence in _pieces(text, limit):
-        if current and len(current) + len(sentence) > limit:
+        if current and len(current) + 1 + len(sentence) > limit:  # +1 - пробел между ними
             parts.append(current)
             current = ""
         current = f"{current} {sentence}".strip()
