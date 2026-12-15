@@ -172,6 +172,12 @@ def _desktop_extension():
     return None
 
 
+def _skill_now():
+    """Версия скилла этой версии утилиты: у скилла своя (выпуска), у пакета между выпусками - .dev0."""
+    source = packaged_skill()
+    return (skill_version(source) if source else None) or _version()
+
+
 def status():
     """Строки: что подключено к агентам."""
     current = _version()
@@ -181,7 +187,7 @@ def status():
         lines.append("скилл bormo в общих каталогах скиллов: нет")
     for folder, real, version in skills:
         where = _short(folder)
-        old = " (старше bormo)" if _parse(version) < _parse(current) else ""
+        old = " (старше этой версии)" if _parse(version) < _parse(_skill_now()) else ""
         link = f" -> {_short(real.parent)}" if real.parent != folder.resolve() else ""
         lines.append(f"скилл: {where}{link}, версия {version or '?'}{old}")
     plugin = _claude_plugin()
@@ -220,9 +226,9 @@ def _run(command, label):
 
 def update():
     """Обновить подключённое: строки итога. Ничего нового не ставит."""
-    current = _version()
     source = packaged_skill()
-    lines = []
+    current = _skill_now()
+    lines, updated = [], False
     for folder, real, version in installed_skills():
         where = _short(folder)
         if source is None:
@@ -240,22 +246,25 @@ def update():
             lines.append(f"скилл {where}: не обновлён: {e}")
             continue
         lines.append(f"скилл {where}: {version or '?'} -> {current} (прежний - {_short(backup)})")
+        updated = True
     plugin = _claude_plugin()
     if plugin:
         claude = shutil.which("claude")
         marketplace = plugin[0].partition("@")[2] or "bormotograf"
         _run([claude, "plugin", "marketplace", "update", marketplace], "каталог плагинов Claude Code")
         lines.append(_run([claude, "plugin", "update", plugin[0]], "плагин Claude Code"))
+        updated = True
     if _gemini_extension():
         gemini = shutil.which("gemini")
         lines.append(_run([gemini, "extensions", "update", NAME], "расширение Gemini CLI") if gemini
                      else "расширение Gemini CLI: обновить - gemini extensions update bormo")
+        updated = True
     desktop = _desktop_extension()
     if desktop and _parse(desktop) < _parse(current):
         lines.append(f"расширение Claude Desktop {desktop}: скачайте новое {MCPB_URL} и откройте его")
-    if lines:
+    if updated:
         lines.append("агент подхватит новый скилл и MCP-сервер в новой сессии")
-    else:
+    if not lines:
         lines.append("к агентам ничего не подключено, обновлять нечего")
     return lines
 
