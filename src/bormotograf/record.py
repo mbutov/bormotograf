@@ -81,8 +81,11 @@ def running():
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if models.pid_alive(pid):
-        return info
-    path.unlink(missing_ok=True)
+        from .stopall import pid_is_bormo
+
+        if pid_is_bormo(pid):
+            return info
+    path.unlink(missing_ok=True)  # запись умерла; номер мог достаться чужому процессу (#140)
     return None
 
 

@@ -43,6 +43,10 @@ class RecordStopRequestTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
+        # "запись" в этих тестах - сам процесс тестов: он не bormo record
+        patcher = mock.patch("bormotograf.stopall.pid_is_bormo", return_value=True)
+        self.is_bormo = patcher.start()
+        self.addCleanup(patcher.stop)
         record.config_path().parent.mkdir(parents=True)
 
     def stop(self, **kw):
@@ -87,6 +91,13 @@ class RecordStopRequestTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("ещё дописывается: встреча.mkv", said)
         record.clear_pid()
+        self.assertFalse(record.pid_path().exists())
+
+    def test_stale_mark_of_other_process_ignored(self):
+        """Запись умерла без уборки, её номер достался чужому процессу: отметка не мешает (#140)."""
+        record.write_pid("встреча.mkv")
+        self.is_bormo.return_value = False
+        self.assertIsNone(record.running())
         self.assertFalse(record.pid_path().exists())
 
     def test_second_recording_refused(self):

@@ -31,8 +31,11 @@ def program(exe):
     return name.removesuffix(".exe")
 
 
-def words(cmdline):
-    """Слова командной строки; в кавычках (Windows) - одним словом, без кавычек."""
+def words(cmdline, exe=""):
+    """Слова командной строки; в кавычках (Windows) - одним словом, без кавычек. Программа exe
+    с пробелами в начале строки (macOS: ps отдаёт путь как есть) - тоже одним словом (#130)."""
+    if " " in exe and cmdline.startswith(exe):
+        cmdline = f'"{exe}"{cmdline[len(exe):]}'
     return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', cmdline)]
 
 
@@ -82,12 +85,12 @@ def is_bormo(exe, cmdline):
     name = program(exe)
     if name in NAMES:
         return True
-    return name.startswith("python") and _bormo_word(exe, words(cmdline)) is not None
+    return name.startswith("python") and _bormo_word(exe, words(cmdline, exe)) is not None
 
 
 def is_mcp(exe, cmdline):
     """bormo mcp: команда mcp - первое слово после программы, а не слово где угодно (`say ... mcp`)."""
-    args = words(cmdline)
+    args = words(cmdline, exe)
     i = _bormo_word(exe, args)
     if i is None:  # программа bormo, а слова не разобрать (путь с пробелами): по слову целиком
         return bool(re.search(r"\smcp(\s|$)", cmdline))
@@ -139,11 +142,32 @@ def _proc():
             stat = (folder / "stat").read_text(errors="replace")
             ppid = int(stat[stat.rindex(")") + 2:].split()[1])  # "pid (имя) состояние ppid ..."
             comm = (folder / "comm").read_text(errors="replace").strip()
-            line = (folder / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
+            args = [a.decode(errors="replace") for a in (folder / "cmdline").read_bytes().split(b"\0") if a]
+            # аргумент с пробелом (путь к Python в "/home/John Smith") - в кавычках, как в Windows (#130)
+            line = " ".join(f'"{a}"' if " " in a else a for a in args)
         except (OSError, ValueError, IndexError):  # процесс вышел, пока читали
             continue
         rows.append((int(entry.name), ppid, comm, line))
     return rows
+
+
+def pid_is_bormo(pid):
+    """Процесс с номером pid - bormo, а не чужой, которому номер достался после умершей записи (#140).
+    Не удалось узнать - считать, что bormo: лучше переспросить, чем затереть идущую запись."""
+    try:
+        if Path("/proc/self/stat").exists():
+            folder = Path("/proc", str(pid))
+            line = (folder / "cmdline").read_bytes().split(b"\0")
+            args = [a.decode(errors="replace") for a in line if a]
+            exe = (folder / "comm").read_text(errors="replace").strip()
+            quoted = " ".join(f'"{a}"' if " " in a else a for a in args)
+            return is_bormo(exe, quoted)
+        for found, _ppid, exe, line in processes():
+            if found == pid:
+                return is_bormo(exe, line)
+        return False
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return True
 
 
 def targets(table, me, spare=()):

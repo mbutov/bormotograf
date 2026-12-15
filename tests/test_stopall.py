@@ -48,6 +48,17 @@ class IsBormoTest(unittest.TestCase):
         ]:
             self.assertFalse(stopall.is_bormo(exe, line), line)
 
+    def test_paths_with_spaces(self):
+        """Путь к Python или к bormo с пробелом: в Linux аргументы в кавычках, в macOS ps - как есть (#130)."""
+        py = "/home/John Smith/.local/share/uv/tools/bormotograf/bin/python"
+        self.assertTrue(stopall.is_bormo("python", f'"{py}" -m bormotograf.supervisor'))
+        self.assertTrue(stopall.is_bormo(py, f"{py} -m bormotograf.cli serve --foreground"))
+        self.assertTrue(stopall.is_bormo("python3", 'python3 "/Users/John Smith/.local/bin/bormo" chat'))
+        self.assertTrue(stopall.is_mcp(py, f"{py} -m bormotograf mcp"))
+
+    def test_pid_is_bormo(self):
+        self.assertFalse(stopall.pid_is_bormo(os.getpid()))  # процесс тестов - не bormo
+
     def test_python_options_before_script(self):
         for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
                      "python3 -I -W ignore -m bormotograf.capture stream",
