@@ -38,8 +38,22 @@ class PlayMarkTest(unittest.TestCase):
             self.assertTrue(talk._is_echo(now - 9, now - 6, "laptop"))
             self.assertFalse(talk._is_echo(now, now + 2, None))
             self.assertTrue(talk._is_echo(now, now + 2, "laptop"))
-            self.assertTrue(talk._is_echo(now - 29, now - 26, None))  # отметка прежней версии - для любой
+            self.assertTrue(talk._is_echo(now - 29, now - 26, None))  # без машины - эта
+            self.assertFalse(talk._is_echo(now - 29, now - 26, "laptop"))
             self.assertTrue(talk._is_echo(now - 9, now - 6))  # машина не задана - любая
+
+    def test_local_mark_readable_by_previous_version(self):
+        """Ответ на этой машине пишется двумя числами: прежняя версия (фоновый процесс, занятый звонком)
+        их читает (#136)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
+                mock.patch.object(talk.audio, "play", return_value=False), \
+                mock.patch("bormotograf.server.trim"):
+            talk.play_marked([0.0] * 100, 100)
+            talk.play_marked([0.0] * 100, 100, host="laptop")
+            lines = (talk._state() / "log").read_text().splitlines()
+            self.assertEqual([len(line.split()) for line in lines], [2, 3])
+            start, end = map(float, lines[0].split())  # разбор прежней версии
+            self.assertLess(start, end)
 
     def test_queue_ticket_of_dead_process_ignored(self):
         """Отметка очереди say от убитого процесса не держит следующие say вечно."""

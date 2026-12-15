@@ -737,6 +737,16 @@ def said_path(target):
     return models.home() / "said" / f"{digest}.json"
 
 
+def _audio_start(started):
+    """Когда началась звуковая дорожка записи (по часам): первое подключение ffmpeg к звуку bormo,
+    а не запуск записи - в Windows и macOS (запрос разрешения) между ними бывают секунды."""
+    if getattr(JournalFeeder, "wall", None):
+        return JournalFeeder.wall
+    if Feeder.started is not None:
+        return time.time() - (time.monotonic() - Feeder.started)
+    return started
+
+
 def save_said(target, started, ended):
     """Когда во время записи звучали подсказки агента (say на этой машине): расшифровка записи
     выбросит их из дорожки собеседников - туда попадает всё, что играет на выходе (#144)."""
@@ -750,7 +760,8 @@ def save_said(target, started, ended):
             with contextlib.suppress(OSError):
                 if file.stat().st_mtime < old:
                     file.unlink()
-    if not intervals:
+    if not intervals:  # прежние отметки того же пути (запись перезаписали) - не этой записи
+        said_path(target).unlink(missing_ok=True)
         return
     folder.mkdir(parents=True, exist_ok=True)
     models.write_json(said_path(target), {"said": [[a - started, b - started] for a, b in intervals]})
@@ -892,7 +903,7 @@ def record(reconfigure=False, out=None):
         target.unlink(missing_ok=True)
     if not target.exists():
         return code or 1
-    save_said(target, started, time.time())
+    save_said(target, _audio_start(started), time.time())
     print(
         f"\nзаписано: {target}\nрасшифровать: bormo transcribe -o {target.stem}.txt {target}"
         "\n  (несколько собеседников - ещё --speakers)",

@@ -177,6 +177,9 @@ class SaidTest(unittest.TestCase):
                                            "", "я", "собеседник", said=record.said_in(target))
             self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])
             self.assertEqual(drop.call_args.args[1], heard)  # отсев эха микрофона - по всему, что звучало
+            # запись по тому же пути перезаписали, подсказок в ней не было: прежние отметки - не её
+            record.save_said(target, now + 1000, now + 1060)
+            self.assertEqual(record.said_in(target), [])
 
 
 
