@@ -227,13 +227,13 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         proc.wait()
         reader.join(1)
         proc.stdout.close()
-        proc.stderr.close()
+        if not reader.is_alive():  # чтение ещё идёт (потомок ssh держит stderr) - close ждал бы его
+            proc.stderr.close()
 
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто
 PLAY_BUFFER_S = 0.2  # и держать в буфере устройства не больше
 SSH_AHEAD_S, SSH_LATENCY_MS = 0.5, 300  # по ssh: писать вперёд не больше и буфер pacat
-SSH_MARK_WAIT_S = 5  # отметки запуска pacat нет столько - темп от запуска ssh
 
 
 SSH_START_MARK = b"bormo-start"  # та машина пишет её, запуская pacat: звук начинается сразу после неё
@@ -285,11 +285,12 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
                 written = i / 2 / rate  # уже ушло на ту машину, с
                 # до отметки звук ещё не начался: темп от запуска ssh отдал бы вперёд ещё и время
                 # подключения (#132) - не больше SSH_AHEAD_S, пока отметки нет
+                # без срока: без отметки и звука нет; ssh вышел, не дав её, - темп от его запуска
                 while written >= SSH_AHEAD_S and not begun.is_set():
                     if stop.wait(PLAY_CHUNK_S):
                         proc.kill()
                         return True
-                    if time.monotonic() - begun.spawned_mono > SSH_MARK_WAIT_S or proc.poll() is not None:
+                    if proc.poll() is not None:
                         begun.mono = begun.spawned_mono
                         begun.set()
                 started = begun.mono if begun.is_set() else time.monotonic()

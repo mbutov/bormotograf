@@ -247,11 +247,35 @@ class SshPlayTest(unittest.TestCase):
 
         self.fake_ssh(f'sleep 1; echo bormo-start; cat > "{self.got}"')
         rate = 16000
-        stop = threading.Event()
+        stop, marked = threading.Event(), []
+
+        def on_start(t):
+            marked.append(time.monotonic())
+            threading.Timer(0.5, stop.set).start()
+
         self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop,
-                                   on_start=lambda t: threading.Timer(0.5, stop.set).start()))
+                                   on_start=on_start))
         sent_s = self.got.stat().st_size / 2 / rate
-        self.assertLess(sent_s, 0.5 + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
+        # граница - от фактического обрыва: таймер на загруженной машине срабатывает позже (#164)
+        self.assertLess(sent_s, time.monotonic() - marked[0] + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
+
+    def test_very_slow_ssh_still_paced_from_mark(self):
+        """ssh подключался 6 с: темп - всё равно от отметки, а не от запуска ssh (#132)."""
+        import numpy as np
+
+        self.fake_ssh(f'sleep 6; echo bormo-start; cat > "{self.got}"')
+        rate = 16000
+        stop, marked = threading.Event(), []
+
+        def on_start(t):
+            marked.append(time.monotonic())
+            threading.Timer(0.5, stop.set).start()
+
+        self.assertTrue(audio.play(np.zeros(rate * 20, dtype=np.float32), rate, host="laptop", stop=stop,
+                                   on_start=on_start))
+        sent_s = self.got.stat().st_size / 2 / rate
+        stopped_after = time.monotonic() - marked[0]
+        self.assertLess(sent_s, stopped_after + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
 
     def test_without_interrupt_start_from_mark_and_errors_reported(self):
         """say --ssh без перебивания: начало образца - тоже по отметке, сбой ssh - понятное сообщение (#132)."""
