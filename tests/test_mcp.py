@@ -176,6 +176,7 @@ class McpTest(unittest.TestCase):
     def test_say_rejects_empty_text_and_bad_speed(self):
         """Пустой текст и скорость 0 не звучат: ошибка, а не "сказано" (#145)."""
         self.assertTrue(self.tool("say", text="  \n")[1])
+        self.assertTrue(self.tool("say", text="🚀 ***")[1])
         self.assertTrue(self.tool("say", text="да", speed=0)[1])
 
     def test_say_text_via_stdin(self):

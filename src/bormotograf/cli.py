@@ -264,7 +264,10 @@ def main():
 
             update.ensure_torch()
             silero_model()
-        if not text.strip():
+        from .speech import speakable
+
+        if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
+            print("say: нечего произносить", file=sys.stderr)
             return
         with server.OutputFile(out) as written:
             answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
