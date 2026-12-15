@@ -109,7 +109,9 @@ class ManTest(unittest.TestCase):
 
     def test_man_path_next_to_program(self):
         with mock.patch.object(sys, "argv", ["/opt/tools/bin/bormo"]), mock.patch.object(sys, "platform", "linux"):
-            self.assertEqual(clihelp.man_path(), Path("/opt/tools/share/man/man1/bormo.1"))
+            # в Windows abspath дописывает букву диска: ожидаемый путь - так же
+            expected = Path(os.path.abspath("/opt/tools")) / "share" / "man" / "man1" / "bormo.1"
+            self.assertEqual(clihelp.man_path(), expected)
         with mock.patch.object(sys, "argv", ["/usr/lib/python3/runner.py"]), mock.patch.object(sys, "platform", "linux"):
             self.assertIsNone(clihelp.man_path())  # не программа bormo: тесты, python -m
         with mock.patch.object(sys, "argv", ["C:/x/Scripts/bormo"]), mock.patch.object(sys, "platform", "win32"):
