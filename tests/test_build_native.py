@@ -15,7 +15,7 @@ SPEC = importlib.util.spec_from_file_location("build_native", Path(__file__).par
 build_native = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_native)
 
-DIST = "bormotograf_native-0.11.0"
+DIST = "bormotograf_native-0.12.0"
 
 
 def wheel(folder, exe="bormotograf"):

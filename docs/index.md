@@ -60,7 +60,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 `uv tool update-shell`, и `bormo` заработает в новом терминале.
 `BORMO_NO_MODIFY_PATH=1` - настройки не трогать, только сказать.
 Определённую версию ставит переменная `BORMO_VERSION`, например
-`BORMO_VERSION=0.11.1` перед `sh` или `$env:BORMO_VERSION="0.11.1"` в Windows.
+`BORMO_VERSION=0.12.0` перед `sh` или `$env:BORMO_VERSION="0.12.0"` в Windows.
 Проверка: `bormo devices` показывает, какие устройства звука видны.
 
 <a id="agents"></a>
