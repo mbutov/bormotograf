@@ -27,6 +27,7 @@ from typing import NamedTuple
 
 DOCS = "https://mbutov.github.io/bormotograf/"
 ISSUES = "https://github.com/mbutov/bormotograf/issues"
+EXAMPLE_COLUMN = 45  # примеры длиннее не выравнивают колонку пояснений
 WIDTH = 78  # ширина справки: не шире, даже в широком терминале - так её легче читать
 SUMMARY = "распознавание и синтез русской речи на своём компьютере, без облака"
 
@@ -295,11 +296,12 @@ def _wrap(text, indent=""):
 
 
 def _examples(examples):
-    width = max(len(cmd) for cmd, _ in examples)
+    """Примеры с пояснениями в одну колонку; длинная команда - пояснение сразу после неё."""
+    width = max((len(cmd) for cmd, _ in examples if len(cmd) <= EXAMPLE_COLUMN), default=0)
     lines = []
     for cmd, note in examples:
-        lines.append(f"  {cmd:<{width}}   # {note}" if note and width <= 50 else f"  {cmd}")
-    return "\n".join(lines)
+        lines.append(f"  {cmd:<{width}}   # {note}" if note else f"  {cmd}")
+    return "\n".join(line.rstrip() for line in lines)
 
 
 def description(name):
