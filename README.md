@@ -125,6 +125,8 @@ bormo stop                                # остановить все проц
 bormo update                              # обновить утилиту
 bormo mcp                                 # MCP-сервер для агентов
 bormo report                              # отчёт для задачи об ошибке
+bormo live --help                         # справка по команде: ключи, примеры
+man bormo                                 # всё сразу (в Windows - bormo man)
 ```
 
 Подробно - в [документации](https://mbutov.github.io/bormotograf/#commands).

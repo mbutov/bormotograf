@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | check | agents | report | mcp."""
+"""Командная строка bormo: разбор ключей и запуск команд. Описания команд, справка и man - clihelp."""
 
 import argparse
 import contextlib
@@ -6,7 +6,7 @@ import os
 import sys
 import traceback
 
-from . import models
+from . import clihelp, models
 
 
 def version():
@@ -125,21 +125,27 @@ def main():
         sys.exit(1)
 
 
-def _main():
-    if sys.platform == "win32":
-        sys.stdout.reconfigure(encoding="utf-8")
-        sys.stderr.reconfigure(encoding="utf-8")
-        # текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(prog="bormo", description="Распознавание и синтез русской речи")
+DEVICE = "УСТРОЙСТВО"  # часть имени или id из bormo devices
+FILE = "ФАЙЛ"
+
+
+def build_parser():
+    """Все команды и ключи; описания и примеры команд - clihelp.COMMANDS."""
+    clihelp.russian()
+    parser = clihelp.Parser(prog="bormo", usage="bormo КОМАНДА [ключи]", description=clihelp.top_description(),
+                                     epilog=clihelp.top_epilog(), formatter_class=clihelp.Formatter)
     parser.add_argument("-V", "--version", action="version", version=f"bormotograf {version()}")
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="КОМАНДА", help=argparse.SUPPRESS)
+
+    def command(name):
+        return sub.add_parser(name, prog=f"bormo {name}", description=clihelp.description(name), epilog=clihelp.epilog(name),
+                              formatter_class=clihelp.Formatter)
 
     asr_help = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
-    p = sub.add_parser("setup", help="скачать модели: распознавание, детектор речи, голос; остальное - ключами")
+    p = command("setup")
     p.add_argument("--asr", action="append", choices=[*models.ASR, "all"],
                    help=f"{asr_help}; можно несколько, all - все")
-    p.add_argument("--voice", action="append", choices=[*models.VOICES, *models.SILERO_VOICES, "all"],
+    p.add_argument("--voice", action="append", metavar="ГОЛОС", choices=[*models.VOICES, *models.SILERO_VOICES, "all"],
                    help=f"голоса (по умолчанию {models.DEFAULT_VOICE}), можно несколько: Piper - "
                         f"{', '.join(models.VOICES)}, all - все они; голос Silero "
                         f"({', '.join(models.SILERO_VOICES)}) ставит Silero, как --silero")
@@ -149,7 +155,7 @@ def _main():
     p.add_argument("--full", action="store_true",
                    help="всё: все модели распознавания и голоса Piper, Silero, разметка по говорящим")
 
-    p = sub.add_parser("update", help="обновить bormo с PyPI")
+    p = command("update")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
     p.add_argument("--no-agents", action="store_true",
                    help="не обновлять подключения к агентам (скилл, плагин Claude Code, расширения)")
@@ -157,44 +163,45 @@ def _main():
                    help="как часто проверять новую версию: 12h, 3d, 2w, 1m (месяц), 0 - не проверять; "
                         "запоминается в ~/.config/bormotograf/config.json, по умолчанию 1d")
 
-    p = sub.add_parser("devices", help="список устройств звука; --mic, --speaker - запомнить свои по умолчанию")
+    p = command("devices")
     # не mic/speaker: им ниже подставляются BORMO_MIC и BORMO_SPEAKER, а запомнить нужно только названное
-    p.add_argument("--mic", dest="set_mic", metavar="ЧАСТЬ_ИМЕНИ", help="запомнить микрофон по умолчанию")
-    p.add_argument("--speaker", dest="set_speaker", metavar="ЧАСТЬ_ИМЕНИ", help="запомнить выход по умолчанию")
+    p.add_argument("--mic", dest="set_mic", metavar=DEVICE, help="запомнить микрофон по умолчанию: часть имени или id")
+    p.add_argument("--speaker", dest="set_speaker", metavar=DEVICE, help="запомнить выход по умолчанию: часть имени или id")
     p.add_argument("--reset", action="store_true", help="забыть запомненные устройства: как в системе")
 
-    p = sub.add_parser("check", help="проверка звука: фраза через динамики, слышно ли её в микрофоне, ваш ответ")
-    p.add_argument("--mic", help="микрофон: часть имени или id")
-    p.add_argument("--speaker", help="выход: часть имени или id")
-    p.add_argument("--seconds", type=float, default=8.0, help="сколько ждать ответа, по умолчанию 8")
+    p = command("check")
+    p.add_argument("--mic", metavar=DEVICE, help="микрофон: часть имени или id")
+    p.add_argument("--speaker", metavar=DEVICE, help="выход: часть имени или id")
+    p.add_argument("--seconds", type=float, default=8.0, metavar="СЕКУНД", help="сколько ждать ответа, по умолчанию 8")
 
-    p = sub.add_parser("say", help="озвучить текст (аргумент или stdin)")
-    p.add_argument("text", nargs="*")
+    p = command("say")
+    p.add_argument("text", nargs="*", metavar="ТЕКСТ", help="что сказать; без него - текст из stdin")
     p.add_argument("--engine", choices=("piper", "silero"), help="по умолчанию - по голосу, без голоса - piper")
-    p.add_argument("--voice", help=f"Piper: {', '.join(models.VOICES)}; Silero: xenia, baya, kseniya, aidar, eugene")
-    p.add_argument("--speed", type=_speed, default=1.0, help="только Piper, 1.0 - обычная, больше - быстрее")
-    p.add_argument("--speaker", help="выход: часть имени или id")
+    p.add_argument("--voice", metavar="ГОЛОС",
+                   help=f"Piper: {', '.join(models.VOICES)}; Silero: {', '.join(models.SILERO_VOICES)}")
+    p.add_argument("--speed", type=_speed, default=1.0, metavar="СКОРОСТЬ",
+                   help="только Piper, 1.0 - обычная, больше - быстрее")
+    p.add_argument("--speaker", metavar=DEVICE, help="выход: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="играть на другой машине (Linux)")
-    p.add_argument("-o", "--out", help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
+    p.add_argument("-o", "--out", metavar=FILE, help="записать в файл вместо воспроизведения: wav, ogg (Opus), mp3, m4a")
     p.add_argument("-n", "--dry-run", action="store_true", help="только напечатать, как текст будет прочитан")
     p.add_argument("--mute-mic", action="store_true",
                    help="выключить микрофон, пока звучит фраза: подсказка на звонке без наушников")
-    p.add_argument("--mic", help="какой микрофон выключать с --mute-mic, по умолчанию тот, что слушает bormo")
+    p.add_argument("--mic", metavar=DEVICE, help="какой микрофон выключать с --mute-mic, по умолчанию тот, что слушает bormo")
 
-    p = sub.add_parser("serve", help="запустить фоновый процесс с моделями (обычно его запускает первая команда: say, chat, live)")
+    p = command("serve")
     p.add_argument("--stop", action="store_true", help="остановить фоновый процесс")
     p.add_argument("--status", action="store_true", help="запущен ли фоновый процесс")
-    p.add_argument("--idle", type=float, help="выйти после стольких минут простоя (по умолчанию 30)")
+    p.add_argument("--idle", type=float, metavar="МИНУТ", help="выйти после стольких минут простоя (по умолчанию 30)")
     p.add_argument("--foreground", action="store_true", help="в этом терминале, до Ctrl+C: для отладки")
 
-    sub.add_parser("stop", help="остановить всё: запись (файл закроется правильно), фоновый процесс, "
-                                "остальные процессы bormo, кроме bormo mcp")
+    command("stop")
 
-    p = sub.add_parser("chat", help="слушать микрофон и печатать фразы (голосовой разговор с агентом)")
+    p = command("chat")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
-    p.add_argument("--mic", help="вход: часть имени или id")
+    p.add_argument("--mic", metavar=DEVICE, help="микрофон: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон другой машины (Linux)")
-    p.add_argument("-o", "--out", help="дописывать фразы ещё и в файл")
+    p.add_argument("-o", "--out", metavar=FILE, help="дописывать фразы ещё и в файл")
     p.add_argument("--interrupt", action="store_true",
                    help="заговорили, пока агент отвечает (say), - ответ обрывается: без наушников")
     p.add_argument("--voice", metavar="ИМЯ",
@@ -203,58 +210,82 @@ def _main():
                    help="печатать в stderr \"# речь\" и \"# тишина\" - начало и конец речи (для MCP listen)")
     mic_options(p)
 
-    p = sub.add_parser("live", help="расшифровка звонка: вы и собеседник")
+    p = command("live")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
-    p.add_argument("--mic", help="ваш микрофон")
-    p.add_argument("--speaker", help="выход, на котором звучит собеседник")
-    p.add_argument("--me", default="я")
-    p.add_argument("--them", default="собеседник")
+    p.add_argument("--mic", metavar=DEVICE, help="ваш микрофон: часть имени или id")
+    p.add_argument("--speaker", metavar=DEVICE, help="выход, на котором звучит собеседник: часть имени или id")
+    p.add_argument("--me", default="я", metavar="ПОДПИСЬ", help="подпись ваших фраз, по умолчанию \"я\"")
+    p.add_argument("--them", default="собеседник", metavar="ПОДПИСЬ",
+                   help="подпись фраз собеседников, по умолчанию \"собеседник\"")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон и звук выхода другой машины (Linux)")
-    p.add_argument("-o", "--out", help="дописывать расшифровку ещё и в файл")
+    p.add_argument("-o", "--out", metavar=FILE, help="дописывать расшифровку ещё и в файл")
     mic_options(p)
 
-    p = sub.add_parser("record", help="записать звонок в файл: звук и экран (Linux, Windows, macOS)")
+    p = command("record")
     p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
     p.add_argument("--stop", action="store_true", help="остановить идущую запись (файл закроется правильно)")
-    p.add_argument("-o", "--out", help="файл записи (по умолчанию call-<дата>-<время>.mkv, только звук - .mka, в каталоге из настроек)")
+    p.add_argument("-o", "--out", metavar=FILE,
+                   help="файл записи (по умолчанию call-<дата>-<время>.mkv, только звук - .mka, в каталоге из настроек)")
 
-    p = sub.add_parser("transcribe", help="распознать файлы")
+    p = command("transcribe")
     p.add_argument("--asr", choices=models.ASR, help=asr_help)
-    p.add_argument("files", nargs="+")
+    p.add_argument("files", nargs="+", metavar=FILE, help="файлы звука или видео")
     p.add_argument("--plain", action="store_true", help="без отметок времени")
     p.add_argument("--speakers", action="store_true", help="разметить по говорящим, знакомых подписать")
-    p.add_argument("--num-speakers", type=int, default=0, help="число говорящих (в записи bormo record - собеседников)")
-    p.add_argument("--me", default="я", help="подпись дорожки микрофона в записи bormo record")
-    p.add_argument("--them", default="собеседник", help="подпись дорожки собеседников без --speakers")
-    p.add_argument("-o", "--out", help="файл расшифровки (с --speakers по умолчанию <запись>.txt рядом с записью, "
+    p.add_argument("--num-speakers", type=int, default=0, metavar="ЧИСЛО",
+                   help="число говорящих (в записи bormo record - собеседников), по умолчанию - определить")
+    p.add_argument("--me", default="я", metavar="ПОДПИСЬ", help="подпись дорожки микрофона в записи bormo record")
+    p.add_argument("--them", default="собеседник", metavar="ПОДПИСЬ", help="подпись дорожки собеседников без --speakers")
+    p.add_argument("-o", "--out", metavar=FILE, help="файл расшифровки (с --speakers по умолчанию <запись>.txt рядом с записью, "
                                          "если он уже есть - <запись>-2.txt)")
 
-    p = sub.add_parser("speakers", help="говорящие расшифровки: число реплик и примеры")
-    p.add_argument("transcript")
-    p.add_argument("--examples", type=int, default=5)
+    p = command("speakers")
+    p.add_argument("transcript", metavar="РАСШИФРОВКА", help="файл расшифровки transcribe --speakers")
+    p.add_argument("--examples", type=int, default=5, metavar="ЧИСЛО", help="реплик каждого говорящего, по умолчанию 5")
 
-    p = sub.add_parser("name", help="подставить имена говорящих и запомнить их голоса")
-    p.add_argument("transcript")
-    p.add_argument("pairs", nargs="+", metavar='"Говорящий N=Имя"')
+    p = command("name")
+    p.add_argument("transcript", metavar="РАСШИФРОВКА", help="файл расшифровки transcribe --speakers")
+    p.add_argument("pairs", nargs="+", metavar='"Говорящий N=Имя"', help="кого как подписать")
 
-    p = sub.add_parser("voices", help="справочник голосов (только имена)")
+    p = command("voices")
     p.add_argument("--forget", metavar="ИМЯ", help="удалить человека из справочника")
     p.add_argument("--add", nargs=2, metavar=("ИМЯ", "ФАЙЛ"),
                    help="запомнить голос по записи, где говорит только этот человек "
                         "(в записи bormo record - дорожка микрофона)")
 
-    p = sub.add_parser("agents", help="что подключено к агентам: скилл, плагин Claude Code, расширения, MCP")
+    p = command("agents")
     p.add_argument("--update", action="store_true",
                    help="обновить подключённое до этой версии bormo (его запускает bormo update)")
 
-    p = sub.add_parser("report", help="отчёт для задачи об ошибке (без текста фраз и звука) или форма улучшения")
-    p.add_argument("-o", "--out", help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
+    p = command("report")
+    p.add_argument("-o", "--out", metavar=FILE, help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
     p.add_argument("--open", action="store_true", help="открыть форму задачи на GitHub в браузере")
     p.add_argument("--idea", action="store_true", help="улучшение: только форма задачи, без отчёта")
 
-    sub.add_parser("mcp", help="MCP-сервер для агентов (stdio): say, listen, transcribe, live и др.")
+    command("mcp")
 
+    p = command("help")
+    p.add_argument("topic", nargs="?", metavar="КОМАНДА", help="команда; без неё - все команды")
+
+    p = command("man")
+    p.add_argument("--roff", action="store_true", help="напечатать исходник страницы (roff)")
+    return parser
+
+
+def _main():
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+        # текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
     args = parser.parse_args()
+    if args.command == "help":
+        sys.exit(clihelp.show_help(parser, args.topic))
+    if args.command == "man":
+        sys.exit(clihelp.show_man(parser, version(), args.roff))
+    if args.command != "mcp":  # страница man - рядом с программой и той же версии, что она
+        clihelp.refresh(parser, version())
     if getattr(args, "asr", None) and args.command != "setup":  # у setup - список моделей
         os.environ["BORMO_ASR"] = args.asr
     elif hasattr(args, "asr") and os.environ.get("BORMO_ASR") not in (None, "", *models.ASR):

@@ -95,7 +95,7 @@ class SetupTest(unittest.TestCase):
     def test_unknown_voice_rejected(self):
         code, _, err = run("setup", "--voice", "никто")
         self.assertEqual(code, 2)
-        self.assertIn("invalid choice", err)
+        self.assertIn("нет такого значения", err)
 
 class SayTest(unittest.TestCase):
     def test_answer_from_background_process(self):
