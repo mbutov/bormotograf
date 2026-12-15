@@ -168,7 +168,8 @@ class DowngradeScriptTest(unittest.TestCase):
     def run_script(self, tmp, with_skill):
         package = Path(tmp) / "site" / "fakepkg"
         package.mkdir(parents=True)
-        (package / "__init__.py").write_text("raise RuntimeError('пакет не импортируется')\n")
+        # кодировка - явно: в Windows по умолчанию cp1252, русский текст в нём не записать
+        (package / "__init__.py").write_text("raise RuntimeError('пакет не импортируется')\n", encoding="utf-8")
         if with_skill:
             (package / "skill").mkdir()
             (package / "skill" / "SKILL.md").write_text("скилл 0.13.0", encoding="utf-8")
