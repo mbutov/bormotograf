@@ -115,7 +115,7 @@ def main():
         _main()
     except (SystemExit, KeyboardInterrupt, BrokenPipeError):  # сообщение пользователю, Ctrl+C, | head
         raise
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - любая непойманная ошибка: в errors.log и подсказка (#166)
         from .report import record_error
 
         path = record_error(sys.argv[1:], e)
