@@ -383,16 +383,21 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
         for start, who, text in labeled:
             line = f"{who}: {text}" if who else text
             lines.append(f"[{stamp(start)}] {line}" if timestamps else line)
+        # сначала файл, потом stdout: читатель stdout может закрыть его раньше (| head), а
+        # распознанное не должно пропасть; не записался файл - текст хотя бы в stdout (#139)
+        failed = None
+        if target:
+            try:
+                target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                print(f"# {path.name} -> {target}", file=sys.stderr, flush=True)
+            except OSError as e:
+                failed = f"не удалось записать {target}: {e}; расшифровка - в выводе выше"
         if len(paths) > 1:
             print(f"== {path}", flush=True)
         for line in lines:
             print(line, flush=True)
-        if target:
-            try:
-                target.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            except OSError as e:  # диск кончился: текст уже в stdout выше
-                raise SystemExit(f"не удалось записать {target}: {e}; расшифровка - в выводе выше") from None
-            print(f"# {path.name} -> {target}", file=sys.stderr, flush=True)
+        if failed:
+            raise SystemExit(failed)
 
 
 def _claim(target):

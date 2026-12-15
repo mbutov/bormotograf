@@ -86,8 +86,13 @@ class TranscribeTest(unittest.TestCase):
     """transcribe(): куда пишется результат и что остаётся при сбое (#139)."""
 
     def setUp(self):
+        import os
+
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(__import__("shutil").rmtree, self.tmp)
+        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.tmp / "models")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.audio = self.tmp / "звонок.wav"
         self.audio.write_bytes(b"")
         for name, value in [("in_server", None), ("lower_priority", None)]:
@@ -115,6 +120,20 @@ class TranscribeTest(unittest.TestCase):
         out = self.tmp / "x.txt"
         text, _ = self.run_transcribe(str(out))
         self.assertEqual(text, "[00:00:01] привет\n")
+        self.assertEqual(out.read_text(encoding="utf-8"), "[00:00:01] привет\n")
+
+    def test_file_written_even_if_stdout_closed(self):
+        """transcribe -o x.txt | head: stdout закрыт раньше конца - файл всё равно записан (#139)."""
+        out = self.tmp / "x.txt"
+
+        class Closed(io.StringIO):
+            def write(self, text):
+                raise BrokenPipeError
+
+        with mock.patch.object(transcribe, "labeled_phrases", return_value=[(1.0, None, "привет")]), \
+                mock.patch("sys.stdout", Closed()), mock.patch("sys.stderr", io.StringIO()), \
+                self.assertRaises(BrokenPipeError):
+            transcribe.transcribe([self.audio], out=str(out))
         self.assertEqual(out.read_text(encoding="utf-8"), "[00:00:01] привет\n")
 
     def test_failed_recognition_leaves_no_empty_file(self):
