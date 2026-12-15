@@ -63,7 +63,14 @@ mute_mic: микрофон выключен на время фразы, поль
 пользователю сообщить об ошибке: report даст файл отчёта и ссылку на форму
 задачи. Пользователю неудобно, чего-то не хватает, что-то медленно -
 предложить улучшение: report с idea=true, текст задачи подготовить из
-разговора. Задачу заводит пользователь сам, агент её не заводит."""
+разговора. Задачу заводит пользователь сам, агент её не заводит.
+Первое подключение (и просьба "проверь звук"): коротко сказать, что умеет
+bormo и как начать ("давай голосом", "расшифровывай звонок", "кто что
+говорил на созвоне", "распознай файл"), предложить проверить звук: devices -
+какие устройства по умолчанию, при нескольких входах спросить, каким
+пользоваться; предупредить "сейчас прозвучит фраза, ответьте: раз, два,
+три"; check; пересказать итог и советы. Выбранные устройства с согласия
+пользователя запомнить: devices с mic или speaker."""
 
 
 REPORT_HINT = ("это ошибка bormo, она записана в журнал ошибок: предложите пользователю сообщить о ней - "
@@ -221,8 +228,26 @@ TOOLS = [
     {
         "name": "devices",
         "title": "Устройства звука",
-        "description": "Микрофоны и выходы звука: имена и id для mic и speaker.",
-        "inputSchema": {"type": "object", "properties": {}},
+        "description": "Микрофоны и выходы звука: имена и id для mic и speaker. С mic или speaker - запомнить "
+                       "их как устройства bormo по умолчанию (по выбору пользователя), reset - забыть.",
+        "inputSchema": {"type": "object", "properties": {
+            "mic": _text("запомнить микрофон по умолчанию: часть имени или id"),
+            "speaker": _text("запомнить выход по умолчанию: часть имени или id"),
+            "reset": _flag("забыть запомненные устройства"),
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+    },
+    {
+        "name": "check",
+        "title": "Проверка звука",
+        "description": "Проверка звука вместе с пользователем: какие микрофон и выход возьмёт bormo, фраза через "
+                       "динамики (\"скажите: раз, два, три\"), слышно ли её в микрофоне (эхо, без наушников), "
+                       "ответ пользователя - текст и громкость, советы. Перед вызовом предупредить пользователя: "
+                       "сейчас прозвучит фраза, ответьте на неё. Около 15 с.",
+        "inputSchema": {"type": "object", "properties": {
+            "mic": _text("микрофон: часть имени или id"),
+            "speaker": _text("выход: часть имени или id"),
+        }},
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
     },
     {
@@ -502,8 +527,8 @@ class Server:
         self.handlers = {"say": self.say, "listen": self.listen, "stop_listening": self.stop_listening,
                          "transcribe": self.transcribe, "speakers": self.speakers, "name": self.name,
                          "live_start": self.live_start, "live_read": self.live_read,
-                         "live_stop": self.live_stop, "devices": self.devices, "voices": self.voices,
-                         "report": self.report}
+                         "live_stop": self.live_stop, "devices": self.devices, "check": self.check,
+                         "voices": self.voices, "report": self.report}
         threading.Thread(target=self._close_idle_mic, daemon=True).start()
 
     # --- протокол ---------------------------------------------------------
@@ -773,8 +798,14 @@ class Server:
         self.live = None
         return "\n".join([*lines, f"# расшифровка остановлена, файл {self.live_out}"])
 
-    def devices(self, call):
-        return call.run("devices").strip()
+    def devices(self, call, mic=None, speaker=None, reset=False):
+        args = [*(["--mic", mic] if mic else []), *(["--speaker", speaker] if speaker else []),
+                *(["--reset"] if reset else [])]
+        return call.run("devices", *args).strip()
+
+    def check(self, call, mic=None, speaker=None):
+        args = [*(["--mic", mic] if mic else []), *(["--speaker", speaker] if speaker else [])]
+        return call.run("check", *args).strip()
 
     def voices(self, call):
         return call.run("voices").strip() or "справочник голосов пуст"

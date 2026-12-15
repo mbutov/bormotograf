@@ -50,9 +50,40 @@ def _match(devices, spec, kind):
     raise SystemExit(f"нет устройства '{spec}' среди {kind}:\n  {names}")
 
 
+def remembered():
+    """Устройства, запомненные `bormo devices --mic/--speaker` (#169): {"mic": ..., "speaker": ...}."""
+    from .update import load_config
+
+    devices = load_config().get("devices")
+    return devices if isinstance(devices, dict) else {}
+
+
+def remember(mic=None, speaker_=None, reset=False):
+    """Запомнить устройства по умолчанию (имя найденного устройства) или забыть их; строки итога."""
+    from .update import load_config, save_config
+
+    config = load_config()
+    devices = {} if reset else dict(config.get("devices") or {})
+    lines = []
+    if mic:
+        devices["mic"] = _microphone(mic).name
+        lines.append(f"микрофон по умолчанию: {devices['mic']}")
+    if speaker_:
+        devices["speaker"] = speaker(speaker_).name
+        lines.append(f"выход по умолчанию: {devices['speaker']}")
+    if devices:
+        config["devices"] = devices
+    else:
+        config.pop("devices", None)
+    save_config(config)
+    if reset:
+        lines.insert(0, "запомненные устройства забыты: по умолчанию - как в системе")
+    return lines
+
+
 def speaker(spec=None):
     sc = _sc()
-    spec = spec or os.environ.get("BORMO_SPEAKER")
+    spec = spec or os.environ.get("BORMO_SPEAKER") or remembered().get("speaker")
     return _match(sc.all_speakers(), spec, "выходов") if spec else sc.default_speaker()
 
 
@@ -65,7 +96,7 @@ def microphone(spec=None):
 
 def _microphone(spec=None):
     sc = _sc()
-    spec = spec or os.environ.get("BORMO_MIC")
+    spec = spec or os.environ.get("BORMO_MIC") or remembered().get("mic")
     mics = sc.all_microphones()
     if spec:
         # сначала настоящие входы: PulseAudio отдаёт монитор выхода раньше входа той же карты,
@@ -369,6 +400,10 @@ def list_devices():
     if not mics:
         print("  нет")
     print(f"По умолчанию: выход '{speaker().name}', вход " + (f"'{microphone().name}'" if mics else "- нет"))
+    saved = remembered()
+    if saved:
+        print("Запомнено (bormo devices --mic/--speaker, забыть - --reset): "
+              + ", ".join(f"{'вход' if k == 'mic' else 'выход'} '{v}'" for k, v in saved.items()))
     if sys.platform == "darwin":
         from . import native
 

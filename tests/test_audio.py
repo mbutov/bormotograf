@@ -55,6 +55,12 @@ class DeviceTest(unittest.TestCase):
         stack.enter_context(mock.patch.dict(audio.os.environ, {}, clear=False))
         audio.os.environ.pop("BORMO_MIC", None)
         audio.os.environ.pop("BORMO_SPEAKER", None)
+        # запомненные устройства (#169) - во временном каталоге настроек, а не у владельца машины
+        import tempfile
+
+        config = tempfile.TemporaryDirectory()
+        stack.callback(config.cleanup)
+        audio.os.environ["XDG_CONFIG_HOME"] = config.name
         # выбор устройства - как в фоновом процессе под Бормотограф.app: без обёртки app_device (test_native)
         audio.os.environ["BORMO_NATIVE_APP"] = "/Applications/Бормотограф.app/Contents/MacOS/bormotograf"
         self.addCleanup(stack.close)
@@ -67,6 +73,24 @@ class DeviceTest(unittest.TestCase):
         self.assertIs(audio.microphone(), mic)
         self.assertIs(audio.microphone("90"), mic)
         self.assertIs(audio.loopback("BlackHole"), blackhole_in)  # звук звонка - вход BlackHole
+
+    def test_remembered_devices(self):
+        """bormo devices --mic/--speaker (#169): запомненное - по умолчанию, переменные и ключи - важнее."""
+        out = device("alsa_output.usb-headset", "Гарнитура")
+        hdmi = device("alsa_output.hdmi", "HDMI")
+        mic = device("alsa_input.usb-headset", "Гарнитура")
+        webcam = device("alsa_input.usb-webcam", "Webcam C310")
+        self.use(FakeSoundcard([out, hdmi], [mic, webcam], default_mic=mic), platform="linux")
+        self.assertEqual(audio.remember("webcam", "hdmi"), ["микрофон по умолчанию: Webcam C310",
+                                                            "выход по умолчанию: HDMI"])
+        self.assertIs(audio._microphone(), webcam)
+        self.assertIs(audio.speaker(), hdmi)
+        self.assertIs(audio._microphone("Гарнитура"), mic)  # ключ важнее
+        with mock.patch.dict(audio.os.environ, {"BORMO_MIC": "Гарнитура"}):
+            self.assertIs(audio._microphone(), mic)  # и переменная
+        audio.remember(reset=True)
+        self.assertIs(audio._microphone(), mic)
+        self.assertEqual(audio.remembered(), {})
 
     def test_mic_by_name_prefers_input_over_monitor(self):
         """Часть имени, общая у входа и монитора той же карты, - вход, а не звук выхода (#129)."""

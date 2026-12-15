@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | agents | report | mcp."""
+"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | check | agents | report | mcp."""
 
 import argparse
 import contextlib
@@ -157,7 +157,16 @@ def _main():
                    help="как часто проверять новую версию: 12h, 3d, 2w, 1m (месяц), 0 - не проверять; "
                         "запоминается в ~/.config/bormotograf/config.json, по умолчанию 1d")
 
-    sub.add_parser("devices", help="список устройств звука")
+    p = sub.add_parser("devices", help="список устройств звука; --mic, --speaker - запомнить свои по умолчанию")
+    # не mic/speaker: им ниже подставляются BORMO_MIC и BORMO_SPEAKER, а запомнить нужно только названное
+    p.add_argument("--mic", dest="set_mic", metavar="ЧАСТЬ_ИМЕНИ", help="запомнить микрофон по умолчанию")
+    p.add_argument("--speaker", dest="set_speaker", metavar="ЧАСТЬ_ИМЕНИ", help="запомнить выход по умолчанию")
+    p.add_argument("--reset", action="store_true", help="забыть запомненные устройства: как в системе")
+
+    p = sub.add_parser("check", help="проверка звука: фраза через динамики, слышно ли её в микрофоне, ваш ответ")
+    p.add_argument("--mic", help="микрофон: часть имени или id")
+    p.add_argument("--speaker", help="выход: часть имени или id")
+    p.add_argument("--seconds", type=float, default=8.0, help="сколько ждать ответа, по умолчанию 8")
 
     p = sub.add_parser("say", help="озвучить текст (аргумент или stdin)")
     p.add_argument("text", nargs="*")
@@ -275,9 +284,19 @@ def _main():
                              "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
         print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
-        from .audio import list_devices
+        from .audio import list_devices, remember
 
-        list_devices()
+        if args.set_mic or args.set_speaker or args.reset:
+            for line in remember(args.set_mic, args.set_speaker, args.reset):
+                print(line)
+        else:
+            list_devices()
+    elif args.command == "check":
+        from .check import run
+
+        if not 1 <= args.seconds <= 60:
+            parser.error("--seconds - от 1 до 60")
+        sys.exit(run(args.mic, args.speaker, args.seconds))
     elif args.command == "say":
         from . import server
         from .tts import resolve
