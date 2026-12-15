@@ -607,8 +607,11 @@ def request_stop(wait_s=STOP_WAIT_S):
         return 1
     stop_path().touch()
     deadline = time.monotonic() + wait_s
+    pid = int(info["pid"])
     while time.monotonic() < deadline:
-        if running() is None:
+        # что это bormo, running() уже проверил: дальше хватит отметки и номера (в Windows проверка
+        # процесса - запуск PowerShell, на каждые 0.2 с её не делать)
+        if not pid_path().exists() or not models.pid_alive(pid):
             print(f"запись остановлена: {info.get('target')}", file=sys.stderr)
             return 0
         time.sleep(0.2)
