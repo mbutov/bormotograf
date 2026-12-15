@@ -166,11 +166,13 @@ COMMANDS = {
         (("bormo stop", ""),),
         "say-server"),
     "agents": Command(
-        "что подключено к агентам: скилл, плагин, расширения",
+        "что подключено к агентам; поставить и обновить скилл",
         "Показывает, что подключено к агентам: копии скилла в общих каталогах скиллов, плагин "
-        "Claude Code, расширения Gemini CLI и Claude Desktop. --update обновляет подключённое до "
-        "этой версии, его запускает bormo update.",
+        "Claude Code, расширения Gemini CLI и Claude Desktop. --install ставит скилл bormo из "
+        "пакета, без сети. --update обновляет подключённое до этой версии, его запускает "
+        "bormo update.",
         (("bormo agents", "что подключено"),
+         ("bormo agents --install", "поставить скилл"),
          ("bormo agents --update", "обновить подключённое")),
         "agents-update"),
     "mcp": Command(

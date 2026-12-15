@@ -932,8 +932,14 @@ bormo даёт ему уши и голос: агент сам запускает
     (Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие):
 
     ```bash
-    npx skills add mbutov/bormotograf -g
+    bormo agents --install                 # bormo уже стоит: скилл из пакета
+    npx skills add mbutov/bormotograf -g   # или так, через Node.js
     ```
+
+    `bormo agents --install` кладёт скилл в общий каталог `~/.agents/skills`
+    (его читают Codex, OpenCode и другие) и, если есть Claude Code, в
+    `~/.claude/skills`.
+    Дальше скилл обновляет `bormo update`.
 
     Агенту без скиллов - строка в `AGENTS.md` (глобальном или проекта):
 
@@ -982,8 +988,9 @@ bormo даёт ему уши и голос: агент сам запускает
 ### Обновление скилла и MCP
 
 ```bash
-bormo agents            # что подключено к агентам и какой версии
-bormo agents --update   # обновить подключённое до этой версии bormo
+bormo agents             # что подключено к агентам и какой версии
+bormo agents --install   # поставить скилл bormo
+bormo agents --update    # обновить подключённое до этой версии bormo
 ```
 
 Скилл bormo лежит в самом пакете: у каждой версии свой, ровно под её
@@ -1006,7 +1013,15 @@ bormo agents --update   # обновить подключённое до это�
   берёт последнюю версию сам.
   Агент подхватит новый скилл и MCP-сервер в новой сессии.
 
-Новых подключений `bormo agents --update` не ставит.
+Новых подключений `bormo agents --update` не ставит, скилл ставит
+`bormo agents --install`:
+
+* в общий каталог `~/.agents/skills`, его читают Codex, OpenCode и другие
+  агенты формата Agent Skills;
+* в `~/.claude/skills`, если есть Claude Code и этот каталог - не ссылка на
+  общий; если стоит плагин bormo для Claude Code, скилл уже даёт он;
+* старую копию обновляет, как `--update`, а свою или новее и чужой скилл с
+  тем же именем не трогает.
 
 <a id="agents-mcp"></a>
 

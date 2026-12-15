@@ -65,9 +65,55 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("старый", backup.read_text(encoding="utf-8"))
         self.assertIn("новой сессии", lines[-1])
 
+    def test_install_shared_and_claude(self):
+        """--install (#175): копия скилла в общий каталог и в каталог Claude Code, повтор ничего не меняет."""
+        (self.home / ".claude").mkdir()
+        with mock.patch.object(agents.shutil, "which", return_value=None):
+            lines = agents.install()
+            for folder in (".agents", ".claude"):
+                skill = self.home / folder / "skills" / "bormo" / "SKILL.md"
+                self.assertIn("новый", skill.read_text(encoding="utf-8"))
+            self.assertEqual(sum(line.startswith("скилл поставлен") for line in lines), 2)
+            self.assertIn("новой сессии", lines[-1])
+            again = agents.install()
+        self.assertTrue(all("обновлять не нужно" in line for line in again), again)
+        self.assertEqual([version for *_, version in agents.installed_skills()], ["0.13.0", "0.13.0"])
+
+    def test_install_updates_old_keeps_foreign(self):
+        old = self.home / ".agents" / "skills" / "bormo" / "SKILL.md"
+        self.write(old, "bormo", "0.10.0", "старый")
+        foreign = self.home / ".claude" / "skills" / "bormo" / "SKILL.md"
+        self.write(foreign, "другой", "0.1.0", "чужой")
+        with mock.patch.object(agents.shutil, "which", return_value=None):
+            lines = agents.install()
+        self.assertIn("новый", old.read_text(encoding="utf-8"))
+        self.assertIn("чужой", foreign.read_text(encoding="utf-8"))
+        self.assertTrue(any("0.10.0 -> 0.13.0" in line for line in lines))
+        self.assertTrue(any("другой скилл" in line for line in lines))
+
+    def test_install_without_claude_or_with_plugin(self):
+        with mock.patch.object(agents.shutil, "which", return_value=None):
+            agents.install()  # Claude Code нет - только общий каталог
+        self.assertFalse((self.home / ".claude").exists())
+        (self.home / ".claude").mkdir()
+        with mock.patch.object(agents.shutil, "which", return_value=None), \
+                mock.patch.object(agents, "_claude_plugin", return_value=("bormo@bormotograf", "0.13.0")):
+            lines = agents.install()
+        self.assertFalse((self.home / ".claude" / "skills" / "bormo").exists())  # скилл даёт плагин
+        self.assertTrue(any("даёт плагин" in line for line in lines))
+
+    @unittest.skipIf(sys.platform == "win32", "ссылки на каталоги")
+    def test_install_claude_link_to_shared_once(self):
+        (self.home / ".agents" / "skills").mkdir(parents=True)
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / "skills").symlink_to(self.home / ".agents" / "skills")
+        with mock.patch.object(agents.shutil, "which", return_value=None):
+            lines = agents.install()
+        self.assertEqual(sum(line.startswith("скилл поставлен") for line in lines), 1)
+
     def test_nothing_connected(self):
         self.assertEqual(agents.update(), ["к агентам ничего не подключено, обновлять нечего"])
-        self.assertIn("скилл bormo в общих каталогах скиллов: нет", agents.status())
+        self.assertIn("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install", agents.status())
 
     def test_desktop_and_plugin_hints(self):
         calls = []

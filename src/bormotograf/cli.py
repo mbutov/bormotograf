@@ -254,8 +254,11 @@ def build_parser():
                         "(в записи bormo record - дорожка микрофона)")
 
     p = command("agents")
-    p.add_argument("--update", action="store_true",
-                   help="обновить подключённое до этой версии bormo (его запускает bormo update)")
+    what = p.add_mutually_exclusive_group()
+    what.add_argument("--install", action="store_true",
+                      help="поставить скилл bormo: в ~/.agents/skills и, если есть Claude Code, в его каталог скиллов")
+    what.add_argument("--update", action="store_true",
+                      help="обновить подключённое до этой версии bormo (его запускает bormo update)")
 
     p = command("report")
     p.add_argument("-o", "--out", metavar=FILE, help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
@@ -423,7 +426,7 @@ def _main():
     elif args.command == "agents":
         from .agents import run
 
-        sys.exit(run(args.update))
+        sys.exit(run(args.update, args.install))
     elif args.command == "report":
         from .report import run
 

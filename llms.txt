@@ -150,9 +150,12 @@ sherpa-onnx.
 выбрать способ для его агента, остальные - запасные. MCP-сервер агент видит
 после новой сессии или перезапуска приложения - сказать об этом пользователю):
 
-- Скилл: `npx skills add mbutov/bormotograf -g` (Claude Code, Codex, OpenCode,
-  Cursor, Gemini CLI и другие).
+- Скилл: `bormo agents --install`, если bormo уже стоит, - копия скилла из
+  пакета в `~/.agents/skills` (Codex, OpenCode и другие) и в каталог скиллов
+  Claude Code, без сети и Node.js. Иначе `npx skills add mbutov/bormotograf -g`
+  (Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие).
   Если утилиты нет, скилл предложит её поставить.
+  Дальше скилл обновляет `bormo update`.
 - Агент без скиллов: строка в `AGENTS.md` (глобальном или проекта) -
   ``Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt``.
 - Агент не умеет читать вывод фоновых процессов: `bormo chat -o chat.txt`,
@@ -286,8 +289,8 @@ devices` - какие устройства по умолчанию, при не�
 - [Подключение к агентам](https://mbutov.github.io/bormotograf/#agents):
   для людей - по одному способу на агента и кнопки установки,
   полный набор - выше, "Подключение к агенту".
-- Скилл для агентов: `npx skills add mbutov/bormotograf -g`
-  (Claude Code, Codex, OpenCode и др.) -
+- Скилл для агентов: `bormo agents --install` или
+  `npx skills add mbutov/bormotograf -g` (Claude Code, Codex, OpenCode и др.) -
   готовый сценарий голосового разговора и расшифровки звонка.
 
 ## Исходный код

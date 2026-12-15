@@ -60,7 +60,8 @@ Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие.
 Если утилиты нет, агент предложит поставить её сам.
 
 ```bash
-npx skills add mbutov/bormotograf -g
+bormo agents --install                 # bormo уже стоит: скилл из пакета
+npx skills add mbutov/bormotograf -g   # или так, через Node.js
 ```
 
 Или одной фразой агенту, он подключит bormo сам:

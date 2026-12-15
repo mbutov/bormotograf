@@ -1,4 +1,5 @@
-"""Подключения bormo к агентам: `bormo agents` и их обновление после `bormo update` (#168).
+"""Подключения bormo к агентам: `bormo agents`, установка скилла (#175) и обновление после
+`bormo update` (#168).
 
 Скилл лежит в самом пакете (skill/SKILL.md, в репозитории - skills/bormo):
 у каждой версии bormo свой скилл, ровно под её ключи. `bormo agents`
@@ -17,6 +18,12 @@ Claude Code, расширение Gemini CLI, расширение Claude Deskto
   пользователь;
 * MCP-сервер `bormo mcp` обновлён вместе с пакетом, подхватит его новая
   сессия агента.
+
+`bormo agents --install` ставит скилл из пакета, без сети и Node.js: в общий
+каталог `~/.agents/skills` (Codex, OpenCode и другие агенты формата Agent
+Skills) и в каталог скиллов Claude Code, если он есть и не ссылка на общий, а
+плагина bormo в Claude Code нет (скилл даёт плагин). Старую копию обновляет,
+как --update, свою или новее и чужой скилл с тем же именем не трогает.
 
 Каталоги скиллов внутри проектов не трогаются: их ведут сами проекты.
 """
@@ -184,7 +191,7 @@ def status():
     lines = [f"bormo {current}"]
     skills = installed_skills()
     if not skills:
-        lines.append("скилл bormo в общих каталогах скиллов: нет")
+        lines.append("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install")
     for folder, real, version in skills:
         where = _short(folder)
         old = " (старше этой версии)" if _parse(version) < _parse(_skill_now()) else ""
@@ -224,29 +231,88 @@ def _run(command, label):
     return f"{label}: обновлён"
 
 
+def _refresh(folder, real, version, source, current):
+    """Одна копия скилла: (строка итога, обновлена ли)."""
+    where = _short(folder)
+    if source is None:
+        return f"скилл {where}: копии скилла в пакете нет, не обновлён", False
+    if _parse(version) >= _parse(current):
+        return f"скилл {where}: версия {version}, обновлять не нужно", False
+    try:
+        backup = _backup(real)
+        tmp = real.with_name(f"SKILL.md.{os.getpid()}.tmp")
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, real)
+    except OSError as e:
+        return f"скилл {where}: не обновлён: {e}", False
+    return f"скилл {where}: {version or '?'} -> {current} (прежний - {_short(backup)})", True
+
+
+def _claude_dir():
+    """Каталог настроек Claude Code, если он здесь есть (или claude в PATH), иначе None."""
+    folder = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude"
+    return folder if folder.is_dir() or shutil.which("claude") else None
+
+
+def install_dirs():
+    """Куда ставить скилл: [(каталог скиллов, почему)]; каталоги-ссылки на один и тот же - один раз."""
+    shared = Path.home() / ".agents" / "skills"
+    found = [(shared, "общий каталог: Codex, OpenCode и другие агенты")]
+    claude = _claude_dir()
+    if claude is not None:
+        skills = claude / "skills"
+        if skills.resolve() != shared.resolve():
+            found.append((skills, "Claude Code"))
+    return found
+
+
+def install():
+    """Поставить скилл из пакета агентам: строки итога."""
+    source = packaged_skill()
+    if source is None:
+        return ["копии скилла в пакете нет: поставить нечего"]
+    current = _skill_now()
+    plugin = _claude_plugin()
+    lines, changed = [], False
+    for folder, why in install_dirs():
+        if why == "Claude Code" and plugin:
+            lines.append(f"Claude Code: скилл даёт плагин {plugin[0]}, в {_short(folder)} не ставлю")
+            continue
+        skill = folder / NAME / "SKILL.md"
+        where = _short(folder / NAME)
+        if skill.is_file():
+            if not _is_ours(skill):
+                lines.append(f"{where}: там другой скилл с именем {NAME}, не трогаю")
+                continue
+            line, updated = _refresh(folder / NAME, skill.resolve(), skill_version(skill), source, current)
+            lines.append(line)
+            changed |= updated
+            continue
+        if (folder / NAME).exists():
+            lines.append(f"{where}: каталог уже есть, но скилла bormo в нём нет - не трогаю")
+            continue
+        try:
+            (folder / NAME).mkdir(parents=True)
+            shutil.copyfile(source, skill)
+        except OSError as e:
+            lines.append(f"{where}: не поставлен: {e}")
+            continue
+        lines.append(f"скилл поставлен: {where} ({why}), версия {current}")
+        changed = True
+    if changed:
+        lines.append("агент подхватит скилл в новой сессии; дальше его обновляет bormo update")
+    return lines
+
+
 def update():
     """Обновить подключённое: строки итога. Ничего нового не ставит."""
     source = packaged_skill()
     current = _skill_now()
     lines, updated = [], False
     for folder, real, version in installed_skills():
-        where = _short(folder)
-        if source is None:
-            lines.append(f"скилл {where}: копии скилла в пакете нет, не обновлён")
-            continue
-        if _parse(version) >= _parse(current):
-            lines.append(f"скилл {where}: версия {version}, обновлять не нужно")
-            continue
-        try:
-            backup = _backup(real)
-            tmp = real.with_name(f"SKILL.md.{os.getpid()}.tmp")
-            shutil.copyfile(source, tmp)
-            os.replace(tmp, real)
-        except OSError as e:
-            lines.append(f"скилл {where}: не обновлён: {e}")
-            continue
-        lines.append(f"скилл {where}: {version or '?'} -> {current} (прежний - {_short(backup)})")
-        updated = True
+        line, refreshed = _refresh(folder, real, version, source, current)
+        lines.append(line)
+        updated |= refreshed
     plugin = _claude_plugin()
     if plugin:
         claude = shutil.which("claude")
@@ -269,7 +335,7 @@ def update():
     return lines
 
 
-def run(do_update=False):
-    for line in (update() if do_update else status()):
+def run(do_update=False, do_install=False):
+    for line in (install() if do_install else update() if do_update else status()):
         print(line)
     return 0
