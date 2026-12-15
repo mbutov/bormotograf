@@ -63,6 +63,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bormotograf"]
 
+# скилл этой версии - в пакете: bormo agents --update обновляет им подключённые копии (#168)
+[tool.hatch.build.targets.wheel.force-include]
+"skills/bormo/SKILL.md" = "bormotograf/skill/SKILL.md"
+
 # Линтер: набор правил ruff по умолчанию (версия закреплена в
 # .github/workflows/test.yml), кроме отключённых ниже.
 # Форматировщик не используется.

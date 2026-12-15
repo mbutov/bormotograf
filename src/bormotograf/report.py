@@ -265,6 +265,10 @@ def build():
         _captured(_devices).strip(),
         "```",
         "",
+        "## Подключения к агентам",
+        "",
+        _captured(_agents, 60).strip(),
+        "",
         "## Модели",
         "",
         _models(),
@@ -284,6 +288,12 @@ def build():
                   str(entry.get("traceback", "")).rstrip(), "```", ""]
     parts += ["", f"## Журнал фонового процесса (последние {LOG_LINES} строк)", "", "```", _log_tail(), "```", ""]
     return redact("\n".join(parts))
+
+
+def _agents():
+    from .agents import status
+
+    print("\n".join(status()))
 
 
 def _devices():

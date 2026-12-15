@@ -1,4 +1,4 @@
-"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | report | mcp."""
+"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | agents | report | mcp."""
 
 import argparse
 import contextlib
@@ -151,6 +151,8 @@ def _main():
 
     p = sub.add_parser("update", help="обновить bormo с PyPI")
     p.add_argument("target", nargs="?", metavar="ВЕРСИЯ", help="определённая версия, по умолчанию последняя")
+    p.add_argument("--no-agents", action="store_true",
+                   help="не обновлять подключения к агентам (скилл, плагин Claude Code, расширения)")
     p.add_argument("--check-period", metavar="СРОК",
                    help="как часто проверять новую версию: 12h, 3d, 2w, 1m (месяц), 0 - не проверять; "
                         "запоминается в ~/.config/bormotograf/config.json, по умолчанию 1d")
@@ -232,6 +234,10 @@ def _main():
                    help="запомнить голос по записи, где говорит только этот человек "
                         "(в записи bormo record - дорожка микрофона)")
 
+    p = sub.add_parser("agents", help="что подключено к агентам: скилл, плагин Claude Code, расширения, MCP")
+    p.add_argument("--update", action="store_true",
+                   help="обновить подключённое до этой версии bormo (его запускает bormo update)")
+
     p = sub.add_parser("report", help="отчёт для задачи об ошибке (без текста фраз и звука) или форма улучшения")
     p.add_argument("-o", "--out", help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
     p.add_argument("--open", action="store_true", help="открыть форму задачи на GitHub в браузере")
@@ -259,7 +265,7 @@ def _main():
             if args.target:
                 parser.error("--check-period - без версии")
             sys.exit(update.set_check_period(args.check_period))
-        sys.exit(update.run(version(), args.target))
+        sys.exit(update.run(version(), args.target, agents=not args.no_agents))
     update.notify(version())
     if args.command == "setup":
         try:
@@ -364,6 +370,10 @@ def _main():
                 add_voice(*args.add)
         else:
             list_voices(args.forget)
+    elif args.command == "agents":
+        from .agents import run
+
+        sys.exit(run(args.update))
     elif args.command == "report":
         from .report import run
 

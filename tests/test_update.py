@@ -116,6 +116,7 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(update, "_uv_tool_install", return_value=True), \
                 mock.patch.object(update, "_torch_installed", return_value=False), \
                 mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(update, "_agents_command", return_value=None), \
                 mock.patch.object(update.sys, "platform", "linux"), \
                 mock.patch("bormotograf.server.stop") as stop, \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \

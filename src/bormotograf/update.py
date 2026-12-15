@@ -270,6 +270,12 @@ if not free:  # uv не смог бы заменить занятые файлы
     sys.exit(1)
 code = subprocess.run(job["command"], stdin=subprocess.DEVNULL).returncode
 print(job["fail"].format(code=code) if code else job["ok"], file=sys.stderr if code else sys.stdout, flush=True)
+if not code and job.get("after"):  # подключения к агентам - новой версией
+    try:
+        subprocess.run(job["after"], stdin=subprocess.DEVNULL, timeout=600)
+    except Exception as e:
+        print("подключения к агентам не обновлены (%s): bormo agents --update" % type(e).__name__,
+              file=sys.stderr, flush=True)
 sys.exit(code)
 """
 
@@ -282,7 +288,7 @@ def _base_python():
     return None
 
 
-def _install_after_exit(uv, command, ok, fail):
+def _install_after_exit(uv, command, ok, fail, after=None):
     """Windows: запустить uv tool install после выхода bormo. False - не вышло."""
     python = _base_python()
     if not python:
@@ -293,15 +299,26 @@ def _install_after_exit(uv, command, ok, fail):
         return False
     busy = (f"{PACKAGE} не обновлён: bormo ещё работает в другом окне (chat, live, record или mcp). "
             f"Закройте его и повторите bormo update")
-    job = {"pid": os.getpid(), "exe": str(exe), "command": command, "ok": ok, "fail": fail, "busy": busy}
+    job = {"pid": os.getpid(), "exe": str(exe), "command": command, "ok": ok, "fail": fail, "busy": busy,
+           "after": after}
     subprocess.Popen([python, "-I", "-c", HELPER, json.dumps(job)], env=_uv_env(uv),
                      stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     return True
 
 
-def run(current, wanted=None):
-    """bormo update [ВЕРСИЯ]: поставить последнюю или указанную версию."""
+def _agents_command(uv):
+    """bormo agents --update новой версии: после установки обновить подключения к агентам (#168)."""
+    try:
+        folder = Path(_uv_output(uv, "tool", "dir", "--bin").strip())
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return [str(folder / ("bormo.exe" if sys.platform == "win32" else "bormo")), "agents", "--update"]
+
+
+def run(current, wanted=None, agents=True):
+    """bormo update [ВЕРСИЯ]: поставить последнюю или указанную версию; agents - и обновить
+    подключения к агентам (скилл, плагин, расширения) командой новой версии."""
     try:
         versions = fetch_versions(FETCH_TIMEOUT_S)
     except Exception as e:  # любая ошибка сети или ответа - сообщение, а не трассировка  # noqa: BLE001
@@ -343,7 +360,8 @@ def run(current, wanted=None):
         command += _torch_args(uv)
     ok = f"готово: {PACKAGE} {target}, что нового - {CHANGES}"
     fail = f"uv завершился с кодом {{code}}, команда: {' '.join(command)}"
-    if sys.platform == "win32" and _install_after_exit(uv, command, ok, fail):
+    after = _agents_command(uv) if agents else None
+    if sys.platform == "win32" and _install_after_exit(uv, command, ok, fail, after):
         print(f"ставлю {PACKAGE} {target} после выхода этой команды, дождитесь строки \"готово\"",
               file=sys.stderr, flush=True)
         return 0
@@ -353,4 +371,15 @@ def run(current, wanted=None):
         print(fail.format(code=code), file=sys.stderr)
         return code
     print(ok)
+    if after:
+        _update_agents(after)
     return 0
+
+
+def _update_agents(command):
+    """Подключения к агентам - уже новой версией bormo: старая не знает её скилла."""
+    try:
+        subprocess.run(command, stdin=subprocess.DEVNULL, env={**os.environ, "BORMO_NO_UPDATE_CHECK": "1"},
+                       timeout=600, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"подключения к агентам не обновлены ({type(e).__name__}): bormo agents --update", file=sys.stderr)

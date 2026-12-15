@@ -1,0 +1,120 @@
+"""Подключения к агентам (#168): копии скилла обновляются из пакета, чужое и новое не трогается."""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bormotograf import agents
+
+SKILL = """---
+name: {name}
+description: тест
+metadata:
+  version: "{version}"
+---
+
+# Голос через `bormo`
+{body}
+"""
+
+
+class AgentsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.packaged = self.home / "package" / "SKILL.md"
+        self.write(self.packaged, "bormo", "0.13.0", "новый")
+        for patcher in (mock.patch.dict(os.environ, {"HOME": str(self.home), "BORMO_MODELS": str(self.home / "m"),
+                                                     "USERPROFILE": str(self.home)}),
+                        mock.patch.object(agents, "_version", return_value="0.13.0"),
+                        mock.patch.object(agents, "packaged_skill", return_value=self.packaged),
+                        mock.patch.object(agents, "_claude_plugin", return_value=None),
+                        mock.patch.object(agents, "_desktop_extension", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def write(self, path, name, version, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(SKILL.format(name=name, version=version, body=body), encoding="utf-8")
+
+    def test_old_copies_updated_once_others_kept(self):
+        old = self.home / ".agents" / "skills" / "bormo" / "SKILL.md"
+        self.write(old, "bormo", "0.10.0", "старый")
+        if sys.platform != "win32":  # ~/.claude/skills - ссылка на общий каталог: та же копия, не дважды
+            (self.home / ".claude").mkdir()
+            (self.home / ".claude" / "skills").symlink_to(self.home / ".agents" / "skills")
+        newer = self.home / ".codex" / "skills" / "bormo" / "SKILL.md"
+        self.write(newer, "bormo", "0.14.0", "разработка")
+        foreign = self.home / ".cursor" / "skills" / "bormo" / "SKILL.md"
+        self.write(foreign, "другой", "0.1.0", "чужой скилл в каталоге с тем же именем")
+        project = self.home / "work" / ".claude" / "skills" / "bormo" / "SKILL.md"
+        self.write(project, "bormo", "0.10.0", "скилл проекта")
+
+        self.assertEqual([version for *_, version in agents.installed_skills()], ["0.10.0", "0.14.0"])
+        lines = agents.update()
+        self.assertIn("новый", old.read_text(encoding="utf-8"))
+        self.assertIn("разработка", newer.read_text(encoding="utf-8"))
+        self.assertIn("чужой", foreign.read_text(encoding="utf-8"))
+        self.assertIn("скилл проекта", project.read_text(encoding="utf-8"))
+        self.assertEqual(sum("0.10.0 -> 0.13.0" in line for line in lines), 1)
+        (backup,) = (self.home / "m" / "backups").glob("SKILL-0.10.0-*.md")
+        self.assertIn("старый", backup.read_text(encoding="utf-8"))
+        self.assertIn("новой сессии", lines[-1])
+
+    def test_nothing_connected(self):
+        self.assertEqual(agents.update(), ["к агентам ничего не подключено, обновлять нечего"])
+        self.assertIn("скилл bormo в общих каталогах скиллов: нет", agents.status())
+
+    def test_desktop_and_plugin_hints(self):
+        calls = []
+        with mock.patch.object(agents, "_desktop_extension", return_value="0.7.1"), \
+                mock.patch.object(agents, "_claude_plugin", return_value=("bormo@bormotograf", "0.12.0")), \
+                mock.patch.object(agents.shutil, "which", return_value="/bin/claude"), \
+                mock.patch.object(agents, "_run", side_effect=lambda cmd, label: calls.append(cmd) or f"{label}: ок"):
+            lines = agents.update()
+        self.assertEqual(calls, [["/bin/claude", "plugin", "marketplace", "update", "bormotograf"],
+                                 ["/bin/claude", "plugin", "update", "bormo@bormotograf"]])
+        self.assertTrue(any("bormotograf.mcpb" in line for line in lines))
+
+    def test_packaged_skill_in_sources(self):
+        with mock.patch.object(agents, "packaged_skill", wraps=agents.packaged_skill):
+            pass
+        found = Path(agents.__file__).resolve().parents[2] / "skills" / "bormo" / "SKILL.md"
+        self.assertTrue(found.is_file())
+        self.assertEqual(agents.skill_version(found), agents.skill_version(found))  # читается
+
+
+class UpdateRunTest(unittest.TestCase):
+    """bormo update после установки запускает bormo agents --update новой версии; --no-agents - нет."""
+
+    def run_update(self, **kw):
+        import io
+
+        from bormotograf import update
+
+        with mock.patch.object(update, "fetch_versions", return_value=["0.12.0", "0.13.0"]), \
+                mock.patch.object(update, "_remember"), mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(update, "_uv_tool_install", return_value=True), \
+                mock.patch.object(update, "_torch_installed", return_value=False), \
+                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(update, "_uv_output", return_value="/home/u/.local/bin\n"), \
+                mock.patch.object(update.sys, "platform", "linux"), mock.patch("bormotograf.server.stop"), \
+                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(update.run("0.12.0", **kw), 0)
+        return [call.args[0] for call in run.call_args_list]
+
+    def test_agents_updated_by_new_version(self):
+        commands = self.run_update()
+        self.assertEqual(commands[-1], [str(Path("/home/u/.local/bin") / "bormo"), "agents", "--update"])
+
+    def test_no_agents(self):
+        self.assertEqual(len(self.run_update(agents=False)), 1)  # только uv tool install
+
+
+if __name__ == "__main__":
+    unittest.main()

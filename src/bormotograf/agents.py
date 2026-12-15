@@ -1,0 +1,266 @@
+"""Подключения bormo к агентам: `bormo agents` и их обновление после `bormo update` (#168).
+
+Скилл лежит в самом пакете (skill/SKILL.md, в репозитории - skills/bormo):
+у каждой версии bormo свой скилл, ровно под её ключи. `bormo agents`
+показывает, что подключено: копии скилла в общих каталогах скиллов, плагин
+Claude Code, расширение Gemini CLI, расширение Claude Desktop.
+
+`bormo agents --update` (его запускает `bormo update` после установки новой
+версии) обновляет то, что уже подключено, и ничего не ставит заново:
+
+* копии скилла (каталог bormo с `name: bormo` в SKILL.md) со старшей
+  `metadata.version` заменяются копией из пакета, прежняя - в backups/
+  каталога bormotograf; более новые (разработка bormo) не трогаются;
+* плагин Claude Code и расширение Gemini - их собственными командами
+  обновления, если `claude` / `gemini` есть, иначе подсказка, что запустить;
+* Claude Desktop - ссылка на новый bormotograf.mcpb: расширение ставит сам
+  пользователь;
+* MCP-сервер `bormo mcp` обновлён вместе с пакетом, подхватит его новая
+  сессия агента.
+
+Каталоги скиллов внутри проектов не трогаются: их ведут сами проекты.
+"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from . import models
+
+NAME = "bormo"
+MCPB_URL = "https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb"
+VERSION = re.compile(r"^\s*version:\s*\"?([0-9][0-9A-Za-z.+-]*)\"?\s*$", re.M)
+SKILL_NAME = re.compile(r"^name:\s*\"?([\w-]+)\"?\s*$", re.M)
+COMMAND_TIMEOUT_S = 180  # обновление плагина или расширения: дольше не ждать
+
+
+def _short(path):
+    """Путь для вывода: домашний каталог - "~", и когда он сам ссылка (/home/u -> /mnt/hdd/home/u)."""
+    text = str(path)
+    for home in sorted({str(Path.home().resolve()), str(Path.home())}, key=len, reverse=True):
+        if text == home or text.startswith(home + os.sep):
+            return "~" + text[len(home):]
+    return text
+
+
+def _version():
+    from .cli import version
+
+    return version()
+
+
+def skill_dirs():
+    """Общие каталоги скиллов агентов (не проектов): где искать копии скилла bormo."""
+    home = Path.home()
+    found = [home / ".agents" / "skills", home / ".claude" / "skills", home / ".config" / "opencode" / "skills",
+             home / ".codex" / "skills", home / ".cursor" / "skills", home / ".gemini" / "skills",
+             home / ".config" / "goose" / "skills", home / ".kiro" / "skills"]
+    for variable in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        if os.environ.get(variable):
+            found.append(Path(os.environ[variable]) / "skills")
+    return found
+
+
+def packaged_skill():
+    """SKILL.md этой версии bormo: в пакете, а в исходниках - skills/bormo/SKILL.md."""
+    inside = Path(__file__).resolve().parent / "skill" / "SKILL.md"
+    if inside.is_file():
+        return inside
+    source = Path(__file__).resolve().parents[2] / "skills" / NAME / "SKILL.md"
+    return source if source.is_file() else None
+
+
+def skill_version(path):
+    """metadata.version из SKILL.md или None."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    head = text.split("\n---", 2)[0] if text.startswith("---") else ""
+    found = VERSION.search(head)
+    return found[1] if found else None
+
+
+def _is_ours(path):
+    try:
+        head = Path(path).read_text(encoding="utf-8").split("\n---", 2)[0]
+    except (OSError, UnicodeDecodeError):
+        return False
+    found = SKILL_NAME.search(head)
+    return bool(found) and found[1] == NAME
+
+
+def installed_skills():
+    """[(каталог, файл SKILL.md после разворота ссылок, версия)] - копии скилла bormo, без повторов."""
+    seen, found = set(), []
+    for folder in skill_dirs():
+        skill = folder / NAME / "SKILL.md"
+        if not skill.is_file() or not _is_ours(skill):
+            continue
+        real = skill.resolve()
+        if real in seen:
+            continue
+        seen.add(real)
+        found.append((folder / NAME, real, skill_version(real)))
+    return found
+
+
+def _parse(version):
+    from .update import parse
+
+    return parse(version or "") or ()
+
+
+def _claude_plugin():
+    """Плагин bormo в Claude Code: (id, версия) или None; claude нет или он не ответил - None."""
+    claude = shutil.which("claude")
+    if not claude:
+        return None
+    try:
+        out = subprocess.run([claude, "plugin", "list", "--json"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=30, check=False).stdout
+        plugins = json.loads(out or "[]")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    for plugin in plugins if isinstance(plugins, list) else []:
+        if not isinstance(plugin, dict):
+            continue
+        ident = str(plugin.get("id") or plugin.get("name") or "")
+        if ident == NAME or ident.startswith(f"{NAME}@"):
+            return ident, plugin.get("version")
+    return None
+
+
+def _gemini_extension():
+    folder = Path.home() / ".gemini" / "extensions" / NAME
+    if not folder.is_dir():
+        return None
+    try:
+        return json.loads((folder / "gemini-extension.json").read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError):
+        return "?"
+
+
+def _desktop_dirs():
+    home = Path.home()
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support" / "Claude"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming")) / "Claude"
+    else:
+        base = home / ".config" / "Claude"
+    return [base / "Claude Extensions"]
+
+
+def _desktop_extension():
+    """Версия расширения Бормотограф в Claude Desktop или None."""
+    for root in _desktop_dirs():
+        if not root.is_dir():
+            continue
+        for manifest in root.glob("*/manifest.json"):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if data.get("name") == "bormotograf":
+                return data.get("version") or "?"
+    return None
+
+
+def status():
+    """Строки: что подключено к агентам."""
+    current = _version()
+    lines = [f"bormo {current}"]
+    skills = installed_skills()
+    if not skills:
+        lines.append("скилл bormo в общих каталогах скиллов: нет")
+    for folder, real, version in skills:
+        where = _short(folder)
+        old = " (старше bormo)" if _parse(version) < _parse(current) else ""
+        link = f" -> {_short(real.parent)}" if real.parent != folder.resolve() else ""
+        lines.append(f"скилл: {where}{link}, версия {version or '?'}{old}")
+    plugin = _claude_plugin()
+    if plugin:
+        lines.append(f"плагин Claude Code: {plugin[0]}, версия {plugin[1] or '?'}")
+    gemini = _gemini_extension()
+    if gemini:
+        lines.append(f"расширение Gemini CLI: версия {gemini}")
+    desktop = _desktop_extension()
+    if desktop:
+        lines.append(f"расширение Claude Desktop: версия {desktop}")
+    lines.append("MCP-сервер: bormo mcp - из этого пакета, uvx bormotograf@latest - последняя версия")
+    return lines
+
+
+def _backup(skill):
+    folder = models.home() / "backups"
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"SKILL-{skill_version(skill) or 'unknown'}-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    shutil.copy2(skill, target)
+    return target
+
+
+def _run(command, label):
+    """Обновление чужой программой: строка итога."""
+    try:
+        done = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=COMMAND_TIMEOUT_S, check=False)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"{label}: не обновился ({type(e).__name__}), обновить вручную: {' '.join(map(str, command))}"
+    if done.returncode:
+        tail = (done.stderr or done.stdout).strip().splitlines()[-1:] or [f"код {done.returncode}"]
+        return f"{label}: не обновился ({tail[0]}), обновить вручную: {' '.join(map(str, command))}"
+    return f"{label}: обновлён"
+
+
+def update():
+    """Обновить подключённое: строки итога. Ничего нового не ставит."""
+    current = _version()
+    source = packaged_skill()
+    lines = []
+    for folder, real, version in installed_skills():
+        where = _short(folder)
+        if source is None:
+            lines.append(f"скилл {where}: копии скилла в пакете нет, не обновлён")
+            continue
+        if _parse(version) >= _parse(current):
+            lines.append(f"скилл {where}: версия {version}, обновлять не нужно")
+            continue
+        try:
+            backup = _backup(real)
+            tmp = real.with_name(f"SKILL.md.{os.getpid()}.tmp")
+            shutil.copyfile(source, tmp)
+            os.replace(tmp, real)
+        except OSError as e:
+            lines.append(f"скилл {where}: не обновлён: {e}")
+            continue
+        lines.append(f"скилл {where}: {version or '?'} -> {current} (прежний - {_short(backup)})")
+    plugin = _claude_plugin()
+    if plugin:
+        claude = shutil.which("claude")
+        marketplace = plugin[0].partition("@")[2] or "bormotograf"
+        _run([claude, "plugin", "marketplace", "update", marketplace], "каталог плагинов Claude Code")
+        lines.append(_run([claude, "plugin", "update", plugin[0]], "плагин Claude Code"))
+    if _gemini_extension():
+        gemini = shutil.which("gemini")
+        lines.append(_run([gemini, "extensions", "update", NAME], "расширение Gemini CLI") if gemini
+                     else "расширение Gemini CLI: обновить - gemini extensions update bormo")
+    desktop = _desktop_extension()
+    if desktop and _parse(desktop) < _parse(current):
+        lines.append(f"расширение Claude Desktop {desktop}: скачайте новое {MCPB_URL} и откройте его")
+    if lines:
+        lines.append("агент подхватит новый скилл и MCP-сервер в новой сессии")
+    else:
+        lines.append("к агентам ничего не подключено, обновлять нечего")
+    return lines
+
+
+def run(do_update=False):
+    for line in (update() if do_update else status()):
+        print(line)
+    return 0
