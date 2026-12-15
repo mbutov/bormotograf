@@ -111,6 +111,23 @@ class AgentsTest(unittest.TestCase):
             lines = agents.install()
         self.assertEqual(sum(line.startswith("скилл поставлен") for line in lines), 1)
 
+    def test_newer_copies_skip_development(self):
+        """Откат (#176): заменяются выпущенные копии новее цели, а не разработка."""
+        released = self.home / ".agents" / "skills" / "bormo" / "SKILL.md"
+        self.write(released, "bormo", "0.14.0", "выпуск")
+        dev = self.home / ".codex" / "skills" / "bormo" / "SKILL.md"
+        self.write(dev, "bormo", "0.15.0.dev0", "разработка")
+        repo = self.home / "src" / "bormo"
+        (repo / ".git").mkdir(parents=True)
+        self.write(repo / "skills" / "bormo" / "SKILL.md", "bormo", "0.15.0", "из репозитория")
+        if sys.platform != "win32":
+            (self.home / ".cursor" / "skills").mkdir(parents=True)
+            (self.home / ".cursor" / "skills" / "bormo").symlink_to(repo / "skills" / "bormo")
+        (self.home / ".git").mkdir()  # домашний каталог - репозиторий настроек: не разработка bormo
+        found = agents.newer_copies("0.13.0")
+        self.assertEqual([version for *_, version in found], ["0.14.0"])
+        self.assertEqual(agents.newer_copies("0.14.0"), [])
+
     def test_nothing_connected(self):
         self.assertEqual(agents.update(), ["к агентам ничего не подключено, обновлять нечего"])
         self.assertIn("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install", agents.status())

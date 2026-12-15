@@ -117,6 +117,27 @@ def installed_skills():
     return found
 
 
+def is_development(real, version):
+    """Скилл, который разрабатывают: версия .dev или копия лежит в git-репозитории (ниже домашнего
+    каталога: сам домашний каталог бывает репозиторием настроек)."""
+    if "dev" in (version or ""):
+        return True
+    home = Path.home().resolve()
+    for parent in Path(real).resolve().parents:
+        if parent == home:
+            break
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+def newer_copies(target):
+    """Копии скилла новее версии target, кроме разработки: [(как показать, файл, версия)] -
+    их заменяет откат `bormo update ВЕРСИЯ` (#176)."""
+    return [(_short(folder), str(real), version) for folder, real, version in installed_skills()
+            if _parse(version) > _parse(target) and not is_development(real, version)]
+
+
 def _parse(version):
     from .update import parse
 

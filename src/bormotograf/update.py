@@ -270,9 +270,9 @@ if not free:  # uv не смог бы заменить занятые файлы
     sys.exit(1)
 code = subprocess.run(job["command"], stdin=subprocess.DEVNULL).returncode
 print(job["fail"].format(code=code) if code else job["ok"], file=sys.stderr if code else sys.stdout, flush=True)
-if not code and job.get("after"):  # подключения к агентам - новой версией
+for after in (job.get("after") or []) if not code else []:  # подключения к агентам - новой версией
     try:
-        subprocess.run(job["after"], stdin=subprocess.DEVNULL, timeout=600)
+        subprocess.run(after, stdin=subprocess.DEVNULL, timeout=600)
     except Exception as e:
         print("подключения к агентам не обновлены (%s): bormo agents --update" % type(e).__name__,
               file=sys.stderr, flush=True)
@@ -305,6 +305,62 @@ def _install_after_exit(uv, command, ok, fail, after=None):
                      stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     return True
+
+
+# Откат на старую версию (#176): копии скилла новее неё заменяет скилл из только что поставленного
+# пакета. Делает это не поставленная версия (её `agents --update` более новых копий не трогает, а
+# поправить её нельзя), а этот скрипт на Python окружения bormotograf, только стандартной
+# библиотекой: пакет к этому времени уже старый.
+DOWNGRADE = r"""
+import importlib.util, json, os, shutil, sys, time
+sys.stdout.reconfigure(encoding="utf-8")
+job = json.loads(sys.argv[1])
+skill = None
+spec = importlib.util.find_spec(job["package"])
+for folder in (spec.submodule_search_locations or []) if spec else []:
+    if os.path.isfile(os.path.join(folder, "skill", "SKILL.md")):
+        skill = os.path.join(folder, "skill", "SKILL.md")
+        break
+for where, path, version in job["copies"]:
+    if skill is None:
+        print("скилл %s: версия %s новее bormo %s, а в его пакете скилла нет - вернуть версию: bormo update"
+              % (where, version, job["target"]), flush=True)
+        continue
+    try:
+        os.makedirs(job["backups"], exist_ok=True)
+        name = "SKILL-%s-%s.md" % (version, time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(path, os.path.join(job["backups"], name))
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        shutil.copyfile(skill, tmp)
+        os.replace(tmp, path)
+        print("скилл %s: %s -> %s (прежний - %s)" % (where, version, job["target"],
+                                                     os.path.join(job["backups_shown"], name)), flush=True)
+    except OSError as e:
+        print("скилл %s: не заменён: %s" % (where, e), flush=True)
+"""
+
+
+def _tool_python(uv):
+    """Python окружения bormotograf, которое ставит uv tool install, или None."""
+    try:
+        folder = Path(_uv_output(uv, "tool", "dir").strip()) / PACKAGE
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return str(folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
+
+
+def _downgrade_command(uv, target):
+    """Откат: команда, которая после установки заменит копии скилла новее target, или None."""
+    from . import agents
+
+    copies = agents.newer_copies(target)
+    python = _tool_python(uv) if copies else None
+    if not python:
+        return None
+    backups = models.home() / "backups"
+    job = {"package": PACKAGE, "target": target, "copies": copies, "backups": str(backups),
+           "backups_shown": agents._short(backups)}
+    return [python, "-I", "-c", DOWNGRADE, json.dumps(job, ensure_ascii=False)]
 
 
 def _agents_command(uv):
@@ -360,7 +416,9 @@ def run(current, wanted=None, agents=True):
         command += _torch_args(uv)
     ok = f"готово: {PACKAGE} {target}, что нового - {CHANGES}"
     fail = f"uv завершился с кодом {{code}}, команда: {' '.join(command)}"
-    after = _agents_command(uv) if agents else None
+    # откат: копии скилла запоминаются до установки - потом в пакете уже старый код
+    downgrade = _downgrade_command(uv, target) if agents and parse(target) < parse(current) else None
+    after = [command for command in (_agents_command(uv) if agents else None, downgrade) if command]
     if sys.platform == "win32" and _install_after_exit(uv, command, ok, fail, after):
         print(f"ставлю {PACKAGE} {target} после выхода этой команды, дождитесь строки \"готово\"",
               file=sys.stderr, flush=True)
@@ -370,9 +428,9 @@ def run(current, wanted=None, agents=True):
     if code:
         print(fail.format(code=code), file=sys.stderr)
         return code
-    print(ok)
-    if after:
-        _update_agents(after)
+    print(ok, flush=True)  # до вывода подключений к агентам: они пишут сами, мимо буфера
+    for step in after:
+        _update_agents(step)
     return 0
 
 

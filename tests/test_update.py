@@ -1,8 +1,14 @@
 """Проверка версии: сравнение номеров, выпуски PyPI, напоминание."""
 
 import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from unittest import mock
 
 from bormotograf import update
@@ -129,6 +135,66 @@ class RunTest(unittest.TestCase):
         # список версий заново - и у помощника, он закреплён точной версией (#156)
         self.assertEqual([command[i + 1] for i, a in enumerate(command) if a == "--refresh-package"],
                          ["bormotograf", "bormotograf-native"])
+
+
+    def test_downgrade_replaces_newer_skill_after_install(self):
+        """Откат (#176): после установки - agents --update новой версии и замена копий скилла новее неё."""
+        with mock.patch.object(update, "fetch_versions", return_value=["0.13.0", "0.14.0"]), \
+                mock.patch.object(update, "_remember"), \
+                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(update, "_uv_tool_install", return_value=True), \
+                mock.patch.object(update, "_torch_installed", return_value=False), \
+                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(update, "_agents_command", return_value=["bormo", "agents", "--update"]), \
+                mock.patch.object(update, "_downgrade_command", return_value=["python", "откат"]) as downgrade, \
+                mock.patch.object(update, "_update_agents") as after, \
+                mock.patch.object(update.sys, "platform", "linux"), \
+                mock.patch("bormotograf.server.stop"), \
+                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)), \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(update.run("0.14.0", "0.13.0"), 0)
+            downgrade.assert_called_once_with("/bin/uv", "0.13.0")
+            self.assertEqual([c.args[0] for c in after.call_args_list],
+                             [["bormo", "agents", "--update"], ["python", "откат"]])
+            after.reset_mock()
+            downgrade.reset_mock()
+            self.assertEqual(update.run("0.13.0"), 0)  # обновление, не откат: копии не заменяются
+            downgrade.assert_not_called()
+
+
+class DowngradeScriptTest(unittest.TestCase):
+    """Скрипт отката скилла: только стандартная библиотека, скилл - из поставленного пакета (#176)."""
+
+    def run_script(self, tmp, with_skill):
+        package = Path(tmp) / "site" / "fakepkg"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("raise RuntimeError('пакет не импортируется')\n")
+        if with_skill:
+            (package / "skill").mkdir()
+            (package / "skill" / "SKILL.md").write_text("скилл 0.13.0", encoding="utf-8")
+        copy = Path(tmp) / "skills" / "bormo" / "SKILL.md"
+        copy.parent.mkdir(parents=True)
+        copy.write_text("скилл 0.14.0", encoding="utf-8")
+        job = {"package": "fakepkg", "target": "0.13.0", "copies": [["~/skills/bormo", str(copy), "0.14.0"]],
+               "backups": str(Path(tmp) / "backups"), "backups_shown": "~/backups"}
+        out = subprocess.run([sys.executable, "-c", update.DOWNGRADE, json.dumps(job)], capture_output=True,
+                             text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": str(Path(tmp) / "site")},
+                             check=True).stdout
+        return copy, out
+
+    def test_replaces_and_backs_up(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy, out = self.run_script(tmp, with_skill=True)
+            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.13.0")
+            (backup,) = (Path(tmp) / "backups").glob("SKILL-0.14.0-*.md")
+            self.assertEqual(backup.read_text(encoding="utf-8"), "скилл 0.14.0")
+            self.assertIn("0.14.0 -> 0.13.0", out)
+
+    def test_no_skill_in_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy, out = self.run_script(tmp, with_skill=False)
+            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.14.0")
+            self.assertIn("скилла нет", out)
 
 
 if __name__ == "__main__":
