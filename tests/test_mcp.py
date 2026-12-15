@@ -46,8 +46,10 @@ elif cmd == "live":
     print("# Hugging Face недоступен: нет сети", file=sys.stderr, flush=True)
     print("# фоновый процесс не запустился", file=sys.stderr, flush=True)
     time.sleep(0.5)
-    print("# собеседник: выход", file=sys.stderr, flush=True)
-    print("# я: микрофон", file=sys.stderr, flush=True)
+    me = args[args.index("--me") + 1] if "--me" in args else "я"
+    them = args[args.index("--them") + 1] if "--them" in args else "собеседник"
+    print(f"# {them}: выход", file=sys.stderr, flush=True)
+    print(f"# {me}: микрофон", file=sys.stderr, flush=True)
     print("[10:00:00 собеседник] здравствуйте", flush=True)
     time.sleep(60)
 elif cmd == "transcribe":
@@ -303,6 +305,15 @@ class McpTest(unittest.TestCase):
         self.assertIn("расшифровка остановлена", text)
         self.assertTrue(text.endswith(".txt"))
         self.assertTrue(os.path.dirname(text.split("файл ")[1]).startswith(self.dir.name))
+
+    def test_live_start_with_own_labels(self):
+        """--me и --them: live_start ждёт строки устройств с этими подписями (#143)."""
+        started = time.monotonic()
+        text, error = self.tool("live_start", me="Максим", them="Клиент")
+        self.assertFalse(error, text)
+        self.assertEqual(text.splitlines()[1:], ["# Клиент: выход", "# Максим: микрофон"])
+        self.assertLess(time.monotonic() - started, 10)  # не до срока LIVE_START_S
+        self.tool("live_stop")
 
     def test_cancelled_live_start_stops_live(self):
         """Клиент отменил live_start, пока расшифровка запускается: bormo live не остаётся работать."""
