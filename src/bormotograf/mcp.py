@@ -57,7 +57,17 @@ mute_mic: микрофон выключен на время фразы, поль
 Во время звонка listen не работает: управлять агентом - текстом.
 Файлы (аудио, видео, голосовые): transcribe, пути - абсолютные.
 С разметкой по говорящим: transcribe speakers=true, затем speakers
-показывает реплики, name подставляет имена и запоминает голоса."""
+показывает реплики, name подставляет имена и запоминает голоса.
+Обратная связь: инструмент bormo вернул ошибку, которой не ждали (трассировка,
+"ошибка bormo записана"), или ведёт себя не так, как описано, - предложить
+пользователю сообщить об ошибке: report даст файл отчёта и ссылку на форму
+задачи. Пользователю неудобно, чего-то не хватает, что-то медленно -
+предложить улучшение: report с idea=true, текст задачи подготовить из
+разговора. Задачу заводит пользователь сам, агент её не заводит."""
+
+
+REPORT_HINT = ("это ошибка bormo, она записана в журнал ошибок: предложите пользователю сообщить о ней - "
+               "инструмент report даст файл отчёта и ссылку на форму задачи")
 
 
 class ToolError(Exception):
@@ -221,6 +231,18 @@ TOOLS = [
         "description": "Имена людей, чьи голоса запомнены для разметки по говорящим.",
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "report",
+        "title": "Сообщить об ошибке или улучшении",
+        "description": "Ошибка bormo: отчёт для задачи в файл (версии, устройства, журнал ошибок; без текста "
+                       "фраз и звука) и ссылка на форму задачи на GitHub. idea=true - улучшение: только ссылка "
+                       "на форму. Ничего не отправляет: задачу заводит пользователь сам, файл отчёта "
+                       "прикладывает к ней.",
+        "inputSchema": {"type": "object", "properties": {
+            "idea": _flag("улучшение, а не ошибка: отчёт не нужен"),
+        }},
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
     },
 ]
 
@@ -480,7 +502,8 @@ class Server:
         self.handlers = {"say": self.say, "listen": self.listen, "stop_listening": self.stop_listening,
                          "transcribe": self.transcribe, "speakers": self.speakers, "name": self.name,
                          "live_start": self.live_start, "live_read": self.live_read,
-                         "live_stop": self.live_stop, "devices": self.devices, "voices": self.voices}
+                         "live_stop": self.live_stop, "devices": self.devices, "voices": self.voices,
+                         "report": self.report}
         threading.Thread(target=self._close_idle_mic, daemon=True).start()
 
     # --- протокол ---------------------------------------------------------
@@ -568,8 +591,13 @@ class Server:
             return
         except ToolError as e:
             text, error = str(e), True
+            if "ошибка bormo записана" in text:  # команда упала: предложить сообщить (#166)
+                text += f"\n{REPORT_HINT}"
         except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
-            text, error = f"{type(e).__name__}: {e}", True
+            from .report import record_error
+
+            record_error(["mcp", name], e)
+            text, error = f"{type(e).__name__}: {e}\n{REPORT_HINT}", True
         finally:
             self.calls.pop(id_, None)
         if not call.cancelled.is_set():
@@ -750,6 +778,9 @@ class Server:
 
     def voices(self, call):
         return call.run("voices").strip() or "справочник голосов пуст"
+
+    def report(self, call, idea=False):
+        return call.run("report", *(["--idea"] if idea else [])).strip()
 
 
 def serve():

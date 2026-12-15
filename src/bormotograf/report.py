@@ -1,0 +1,339 @@
+"""Обратная связь: `bormo report` и журнал ошибок errors.log (#166).
+
+Ошибка команды, которую bormo не ждал (не сообщение SystemExit), пишется в
+errors.log в каталоге bormotograf: время, версия, система, команда без текста
+и трассировка, последние ERRORS_KEEP. В терминале - куда записана и как
+сообщить.
+
+`bormo report` собирает отчёт для задачи в один файл Markdown: версии,
+модели, фоновый процесс, устройства, переменные BORMO_*, последние ошибки и
+конец журнала фонового процесса. Сам ничего не отправляет: --open открывает
+форму задачи на GitHub, файл прикладывает пользователь. --idea - форма
+улучшения, без отчёта.
+
+В отчёт не попадают текст фраз и ответов, звук, расшифровки, отпечатки
+голосов и ключ фонового процесса; домашний каталог - "~", машины --ssh и
+адреса user@host - "<host>", имя пользователя - "<user>".
+"""
+
+import contextlib
+import getpass
+import io
+import json
+import os
+import platform
+import re
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+from datetime import datetime
+from pathlib import Path
+
+from . import models
+
+REPO = "https://github.com/mbutov/bormotograf"
+ERRORS_KEEP = 20  # столько последних ошибок хранить в errors.log
+LOG_LINES = 200  # столько последних строк журнала фонового процесса - в отчёт
+DEVICES_WAIT_S = 15  # список устройств: дольше не ждать (зависший звуковой сервер)
+URL_BODY_MAX = 6000  # сводка в адресе формы задачи: длиннее браузеры и GitHub не примут
+# значения этих ключей - в журнал ошибок как есть, остальных - "<...>" (имена, пути, машины)
+SAFE_OPTIONS = {"--asr", "--engine", "--speed", "--mic-gain", "--num-speakers", "--idle", "--examples",
+                "--check-period"}
+# строки журнала фонового процесса с текстом фраз (отладка BORMO_DEBUG): после метки - текст
+TEXT_MARKERS = ("отброшена: ", "подписчикам: ")
+
+
+def errors_path():
+    return models.home() / "errors.log"
+
+
+def _platform():
+    return f"{platform.system()} {platform.release()} {platform.machine()}, Python {platform.python_version()}"
+
+
+def _version():
+    from .cli import version
+
+    return version()
+
+
+def command_line(argv):
+    """Команда без текста и личного: `bormo say <текст> --voice dmitri`, файлы - "<файл .mp3>"."""
+    if not argv:
+        return "bormo"
+    words, i = ["bormo"], 0
+    args = list(argv)
+    command = args[0] if args and not args[0].startswith("-") else None
+    while i < len(args):
+        word = args[i]
+        if i == 0 and command:
+            words.append(word)
+        elif word.startswith("-"):
+            name, eq, value = word.partition("=")
+            words.append(name if not eq else f"{name}={value if name in SAFE_OPTIONS else '<...>'}")
+            takes = not eq and i + 1 < len(args) and not args[i + 1].startswith("-")
+            if takes and _has_value(command, name):
+                i += 1
+                words.append(args[i] if name in SAFE_OPTIONS else "<...>")
+        elif command == "say":
+            words.append("<текст>")
+        else:
+            suffix = Path(word).suffix
+            words.append(f"<файл {suffix}>" if suffix else "<...>")
+        i += 1
+    return " ".join(words)
+
+
+def _has_value(command, option):
+    """У ключа есть значение (а не флаг): по разбору командной строки самого bormo."""
+    flags = {"--plain", "--speakers", "--full", "--silero", "--stop", "--status", "--foreground", "--setup",
+             "--interrupt", "--speech-events", "--raw-mic", "--typing", "--mute-mic", "-n", "--dry-run",
+             "--open", "--idea", "-h", "--help", "-V", "--version"}
+    return option not in flags
+
+
+def record_error(argv, exc=None):
+    """Записать непойманную ошибку в errors.log; путь или None (записать не удалось - не мешать выходу)."""
+    try:
+        text = "".join(traceback.format_exception(exc)) if exc else traceback.format_exc()
+        entry = {"time": datetime.now().isoformat(timespec="seconds"), "version": _version(),
+                 "platform": _platform(), "command": command_line(argv), "traceback": redact(text)}
+        path = errors_path()
+        entries = _errors()[-(ERRORS_KEEP - 1):] + [entry]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entries), encoding="utf-8")
+        os.replace(tmp, path)
+        return path
+    except Exception:  # noqa: BLE001 - журнал ошибок не должен сам ронять команду
+        return None
+
+
+def _errors():
+    try:
+        lines = errors_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    found = []
+    for line in lines:
+        with contextlib.suppress(ValueError):
+            found.append(json.loads(line))
+    return found
+
+
+def redact(text):
+    """Убрать личное: домашний каталог, имя пользователя, машины, текст фраз."""
+    home = str(Path.home())
+    for variant in {home, home.replace("\\", "/"), home.replace("/", "\\")}:
+        if len(variant) > 1:
+            text = text.replace(variant, "~")
+    text = re.sub(r"\b[\w.-]+@[\w.-]+\b", "<host>", text)
+    text = re.sub(r"(# ssh )[^\s:]+:", r"\1<host>:", text)
+    with contextlib.suppress(Exception):
+        user = getpass.getuser()
+        if len(user) > 2:
+            text = re.sub(rf"(?<![\w]){re.escape(user)}(?![\w])", "<user>", text)
+    lines = []
+    for line in text.splitlines():
+        for marker in TEXT_MARKERS:
+            if marker in line:
+                line = line[:line.index(marker) + len(marker)] + "<текст>"
+        lines.append(line)
+    return "\n".join(lines) + ("\n" if text.endswith("\n") else "")
+
+
+def _captured(func, wait_s=DEVICES_WAIT_S):
+    """Вывод func() (stdout и stderr) или причина, почему его нет; дольше wait_s не ждать."""
+    out = io.StringIO()
+    result = {}
+
+    def run():
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                func()
+        except BaseException as e:  # noqa: BLE001 - в отчёт и сбой: он сам по себе важен
+            result["error"] = f"{type(e).__name__}: {e}"
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(wait_s)
+    if thread.is_alive():
+        return f"не ответило за {wait_s} с\n{out.getvalue()}"
+    return out.getvalue() + (f"ошибка: {result['error']}\n" if "error" in result else "")
+
+
+def _size(path):
+    """Размер файлов каталога в байтах; ссылки кэша HF - по файлам, на которые указывают."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for name in files:
+            with contextlib.suppress(OSError):
+                total += os.stat(os.path.join(root, name)).st_size
+    return total
+
+
+def _models():
+    """Модели bormo в кэше HF и содержимое каталога bormotograf; чужие модели кэша не показываются."""
+    known = [(f"распознавание {name}", model) for name, model in models.ASR.items()]
+    known += [(f"голос {name}", entry[0]) for name, entry in models.VOICES.items()]
+    known += [("словарь espeak", models.ESPEAK), ("отпечатки голосов", models.EMBEDDING)]
+    lines = []
+    for label, model in known:
+        try:
+            path = models._cached(model)
+        except Exception as e:  # noqa: BLE001 - отчёт собирается и при сломанном кэше
+            lines.append(f"* {label}: ошибка проверки {type(e).__name__}: {e}")
+            continue
+        lines.append(f"* {label}: {'есть' if path else 'нет'} в кэше HF")
+    with contextlib.suppress(OSError):
+        for entry in sorted(models.home().iterdir()):
+            if entry.name in ("voices", "said", "server.json"):  # биометрия, отметки записей, ключ
+                lines.append(f"* {entry.name}{'/' if entry.is_dir() else ''} в каталоге bormotograf (не показывается)")
+                continue
+            size = _size(entry) if entry.is_dir() else entry.stat().st_size
+            lines.append(f"* {entry.name}{'/' if entry.is_dir() else ''} в каталоге bormotograf: {size / 1e6:.1f} МБ")
+    return "\n".join(lines) or "нет"
+
+
+def _packages():
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as installed
+
+    found = []
+    for name in ("bormotograf-native", "sherpa-onnx", "av", "soundcard", "livekit", "huggingface-hub", "torch"):
+        try:
+            found.append(f"{name} {installed(name)}")
+        except PackageNotFoundError:
+            pass
+    return ", ".join(found)
+
+
+def _install():
+    exe = Path(sys.executable).as_posix()
+    if "/uv/tools/" in exe:
+        return "uv tool"
+    if "/.venv/" in exe or os.environ.get("VIRTUAL_ENV"):
+        return "окружение разработки"
+    return "другая"
+
+
+def _log_tail():
+    from .server import _log_path
+
+    try:
+        with open(_log_path(), "rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(log.tell() - (256 << 10), 0))
+            lines = log.read().decode("utf-8", "replace").splitlines()[-LOG_LINES:]
+    except OSError:
+        return "журнала нет"
+    return "\n".join(lines)
+
+
+def build():
+    """Текст отчёта (Markdown), уже без личного."""
+    from . import server
+
+    env = [f"* {k}={v}" for k, v in sorted(os.environ.items())
+           if k.startswith(("BORMO_", "HF_HUB_OFFLINE", "HF_ENDPOINT")) and "TOKEN" not in k]
+    errors = _errors()
+    parts = [
+        "# Отчёт bormo",
+        "",
+        f"Собран {datetime.now():%Y-%m-%d %H:%M}.",
+        "Без текста фраз, звука, расшифровок и отпечатков голосов.",
+        "Перед отправкой просмотрите: имена устройств бывают личными, их можно заменить.",
+        "",
+        "## Версии",
+        "",
+        f"* bormotograf {_version()}",
+        f"* {_platform()}",
+        f"* установка: {_install()}",
+        f"* пакеты: {_packages()}",
+        "",
+        "## Фоновый процесс",
+        "",
+        "```",
+        _captured(server.status, 10).strip(),
+        "```",
+        "",
+        "## Устройства",
+        "",
+        "```",
+        _captured(_devices).strip(),
+        "```",
+        "",
+        "## Модели",
+        "",
+        _models(),
+        "",
+        "## Переменные",
+        "",
+        "\n".join(env) or "нет",
+        "",
+        f"## Последние ошибки ({len(errors)})",
+        "",
+    ]
+    if not errors:
+        parts.append("нет")
+    for entry in errors[-5:]:
+        parts += [f"### {entry.get('time')}: {entry.get('command')}", "",
+                  f"bormotograf {entry.get('version')}, {entry.get('platform')}", "", "```",
+                  str(entry.get("traceback", "")).rstrip(), "```", ""]
+    parts += ["", f"## Журнал фонового процесса (последние {LOG_LINES} строк)", "", "```", _log_tail(), "```", ""]
+    return redact("\n".join(parts))
+
+
+def _devices():
+    from .audio import list_devices
+
+    list_devices()
+
+
+def issue_url(kind="bug", summary=""):
+    """Форма новой задачи на GitHub; summary - в поле окружения (коротко: адрес не резиновый)."""
+    query = {"template": "bug.yml" if kind == "bug" else "enhancement.yml"}
+    if summary:
+        query["environment"] = summary[:URL_BODY_MAX]
+    return f"{REPO}/issues/new?{urllib.parse.urlencode(query)}"
+
+
+def _summary():
+    errors = _errors()
+    lines = [f"bormotograf {_version()}, {_platform()}, установка: {_install()}"]
+    if errors:
+        last = errors[-1]
+        tail = str(last.get("traceback", "")).strip().splitlines()[-1:] or [""]
+        lines.append(f"последняя ошибка {last.get('time')}: {last.get('command')} - {tail[0]}")
+    return redact("\n".join(lines))
+
+
+def run(out=None, open_form=False, idea=False):
+    """bormo report: файл отчёта, путь и что дальше; --idea - только форма улучшения."""
+    if idea:
+        url = issue_url("enhancement")
+        print(f"улучшение - форма задачи: {url}")
+        print("опишите, что хотите сделать, как это делается сейчас и что мешает")
+        _open(url, open_form)
+        return 0
+    text = build()
+    path = Path(out) if out else models.home() / "reports" / f"report-{time.strftime('%Y%m%d-%H%M%S')}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    url = issue_url("bug", _summary())
+    print(f"отчёт: {path}")
+    print("просмотрите его: текста фраз, звука и расшифровок там нет, но имена устройств бывают личными")
+    print(f"ошибка - форма задачи (приложите файл отчёта): {url}")
+    _open(url, open_form)
+    return 0
+
+
+def _open(url, open_form):
+    if not open_form:
+        return
+    import webbrowser
+
+    if not webbrowser.open(url):
+        print("браузер не открылся: откройте ссылку выше сами", file=sys.stderr)

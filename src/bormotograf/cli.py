@@ -1,9 +1,10 @@
-"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | mcp."""
+"""Командная строка: bormo setup | update | devices | say | serve | stop | chat | live | record | transcribe | speakers | name | voices | report | mcp."""
 
 import argparse
 import contextlib
 import os
 import sys
+import traceback
 
 from . import models
 
@@ -109,6 +110,22 @@ def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
 
 
 def main():
+    """bormo: непойманная ошибка - в errors.log и подсказка, как сообщить (#166)."""
+    try:
+        _main()
+    except (SystemExit, KeyboardInterrupt, BrokenPipeError):  # сообщение пользователю, Ctrl+C, | head
+        raise
+    except Exception as e:
+        from .report import record_error
+
+        path = record_error(sys.argv[1:], e)
+        traceback.print_exc()
+        where = f" в {path}" if path else ""
+        print(f"\nошибка bormo записана{where}; сообщить разработчику - bormo report", file=sys.stderr)
+        sys.exit(1)
+
+
+def _main():
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
@@ -214,6 +231,11 @@ def main():
     p.add_argument("--add", nargs=2, metavar=("ИМЯ", "ФАЙЛ"),
                    help="запомнить голос по записи, где говорит только этот человек "
                         "(в записи bormo record - дорожка микрофона)")
+
+    p = sub.add_parser("report", help="отчёт для задачи об ошибке (без текста фраз и звука) или форма улучшения")
+    p.add_argument("-o", "--out", help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
+    p.add_argument("--open", action="store_true", help="открыть форму задачи на GitHub в браузере")
+    p.add_argument("--idea", action="store_true", help="улучшение: только форма задачи, без отчёта")
 
     sub.add_parser("mcp", help="MCP-сервер для агентов (stdio): say, listen, transcribe, live и др.")
 
@@ -342,6 +364,10 @@ def main():
                 add_voice(*args.add)
         else:
             list_voices(args.forget)
+    elif args.command == "report":
+        from .report import run
+
+        sys.exit(run(args.out, args.open, args.idea))
     elif args.command == "mcp":  # stdout занят протоколом, сообщение о новой версии - в stderr
         from .mcp import serve
 

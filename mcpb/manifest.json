@@ -74,6 +74,10 @@
     {
       "name": "voices",
       "description": "Голоса из справочника"
+    },
+    {
+      "name": "report",
+      "description": "Отчёт об ошибке и ссылка на форму задачи"
     }
   ],
   "keywords": [

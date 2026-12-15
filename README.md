@@ -124,6 +124,7 @@ bormo record                              # запись звонка: звук 
 bormo stop                                # остановить все процессы bormo
 bormo update                              # обновить утилиту
 bormo mcp                                 # MCP-сервер для агентов
+bormo report                              # отчёт для задачи об ошибке
 ```
 
 Подробно - в [документации](https://mbutov.github.io/bormotograf/#commands).
@@ -160,6 +161,13 @@ bormo mcp                                 # MCP-сервер для агенто
 
 Подробно -
 [запись и агент вместе](https://mbutov.github.io/bormotograf/#record-agent).
+
+## Ошибки и пожелания
+
+Задачи на GitHub: <https://github.com/mbutov/bormotograf/issues/new/choose>.
+К ошибке приложите отчёт `bormo report`: в нём версии, устройства и журнал
+ошибок, без текста фраз и звука.
+Подробно - в [документации](https://mbutov.github.io/bormotograf/#feedback).
 
 ## Лицензия
 

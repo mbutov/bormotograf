@@ -1,0 +1,37 @@
+name: Ошибка
+description: bormo упал, ведёт себя не так, как описано, или не работает на вашей системе
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Отчёт для задачи собирает `bormo report`: версии, устройства, модели, последние ошибки и конец
+        журнала фонового процесса. Текста фраз, звука, расшифровок и отпечатков голосов в нём нет.
+        Команда печатает путь к файлу отчёта: просмотрите его и приложите к задаче (перетащите в поле ниже).
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось
+      description: Что вы делали (команда целиком), что ожидали и что получили.
+      placeholder: |
+        bormo live --speaker BlackHole
+        ожидал фразы собеседника, а вывод пустой
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      description: Если ошибка повторяется - шаги. Если была один раз - так и напишите.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Версия и система
+      description: Подставляется сама, если форму открыл `bormo report --open`.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Отчёт bormo report
+      description: Приложите файл отчёта (перетащите его сюда) или вставьте его текст.

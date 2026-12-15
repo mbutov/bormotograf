@@ -1,0 +1,24 @@
+name: Улучшение
+description: чего-то не хватает, что-то неудобно или медленно
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Что хотите сделать
+      description: Задача целиком, а не только недостающий ключ.
+      placeholder: расшифровывать звонки в Telegram на ноутбуке, а распознавать на рабочем компьютере
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: Как это делается сейчас и что мешает
+      description: Обходной путь, если он есть, и чем он неудобен.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Как могло бы быть
+      description: Если есть идея, как это сделать.
