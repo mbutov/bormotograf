@@ -174,7 +174,7 @@ bormo update 0.1.0    # или определённую
   слышно ли вас.
 * `setup`, `devices`, `update`, `serve`, `stop` - модели, устройства звука,
   обновление, фоновый процесс и остановка всего.
-* `mcp` - MCP-сервер для агентов, см. [MCP](#agents-mcp);
+* `mcp` - MCP-сервер для агентов, см. [Подключение MCP](#agents-mcp);
   `report` - отчёт для задачи об ошибке, см. [Обратная связь](#feedback).
 
 Четыре команды распознавания отличаются тем, что они слушают и когда:
@@ -897,25 +897,46 @@ bormo даёт ему уши и голос: агент сам запускает
   --speakers` и предлагает имена говорящих.
 * "Распознай этот файл", "озвучь": `transcribe` и `say`.
 
-Чтобы агент знал, как это делать, его нужно один раз подключить к bormo: скилл,
-расширение или MCP-сервер, см. ниже.
+Чтобы агент знал, как это делать, его нужно один раз подключить к bormo:
+скилл, если агент сам запускает команды, или MCP-сервер, если он работает
+через инструменты, см. ниже.
 Дальше сценарий начинается обычной просьбой в окне агента: примеры - в
 начале каждого сценария.
 Точные слова не важны, агент понимает и другие формулировки.
+Как обновлять подключённое - в конце раздела.
 
 <a id="agents"></a>
 <a id="agents-skill"></a>
 <a id="agents-md"></a>
 
-### Подключение к агентам
+### Подключение скилла
 
-Любому агенту - одной фразой, он подключит bormo сам:
+Скилл учит агента пользоваться `bormo` из командной строки: Claude Code,
+Codex, OpenCode, Cursor, Gemini CLI и другие агенты формата Agent Skills.
+Если утилиты нет, агент со скиллом предложит поставить её сам.
+
+Как начать - написать агенту, он подключит скилл сам:
 
 ```text
-Подключи Бормотограф по https://mbutov.github.io/bormotograf/llms.txt
+Подключи Бормотограф как скилл по https://mbutov.github.io/bormotograf/llms.txt
 ```
 
-Или готовой командой для своего агента:
+Или командой:
+
+=== "bormo уже стоит"
+
+    ```bash
+    bormo agents --install
+    ```
+
+    Скилл берётся из пакета, без сети:
+
+    * в общий каталог `~/.agents/skills`, его читают Codex, OpenCode и
+      другие агенты формата Agent Skills;
+    * в `~/.claude/skills`, если есть Claude Code и этот каталог - не ссылка
+      на общий; если стоит плагин bormo для Claude Code, скилл уже даёт он;
+    * старую копию команда обновляет, а свою или новее и чужой скилл с тем
+      же именем не трогает.
 
 === "Claude Code"
 
@@ -923,39 +944,51 @@ bormo даёт ему уши и голос: агент сам запускает
     claude plugin install bormo --marketplace mbutov/bormotograf
     ```
 
-=== "Скилл: Codex, OpenCode и другие"
-
-    Скилл учит агента пользоваться `bormo` из командной строки
-    (Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие):
-
-    ```bash
-    bormo agents --install                 # bormo уже стоит: скилл из пакета
-    npx skills add mbutov/bormotograf -g   # или так, через Node.js
-    ```
-
-    `bormo agents --install` кладёт скилл в общий каталог `~/.agents/skills`
-    (его читают Codex, OpenCode и другие) и, если есть Claude Code, в
-    `~/.claude/skills`.
-    Дальше скилл обновляет `bormo update`.
-
-    Агенту без скиллов - строка в `AGENTS.md` (глобальном или проекта):
-
-    ```text
-    Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt
-    ```
-
-    MCP-сервер для Codex, OpenCode, Windsurf - в [MCP](#agents-mcp).
-
-=== "Claude Desktop"
-
-    Скачайте [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb),
-    откройте его и нажмите Install.
+    Плагин подключает и скилл, и MCP-сервер.
 
 === "Gemini CLI"
 
     ```bash
     gemini extensions install https://github.com/mbutov/bormotograf
     ```
+
+    Расширение подключает и скилл, и MCP-сервер.
+
+=== "Node.js"
+
+    ```bash
+    npx skills add mbutov/bormotograf -g
+    ```
+
+Агенту без скиллов - строка в `AGENTS.md` (глобальном или проекта):
+
+```text
+Голос: утилита `bormo`, описание для агента - https://mbutov.github.io/bormotograf/llms.txt
+```
+
+<a id="agents-mcp"></a>
+
+### Подключение MCP
+
+Агенту с поддержкой MCP bormo подключается как MCP-сервер, тогда ему не
+нужны ни скилл, ни командная строка: Claude Desktop, Cursor, VS Code, LM
+Studio, Goose, Kiro, Windsurf, а также Codex и OpenCode.
+
+Как начать - написать агенту, который сам запускает команды, он подключит
+MCP-сервер сам:
+
+```text
+Подключи Бормотограф как MCP-сервер по https://mbutov.github.io/bormotograf/llms.txt
+```
+
+Затем начните новую сессию или перезапустите приложение.
+
+Или кнопкой и файлом для своего приложения:
+
+=== "Claude Desktop"
+
+    Скачайте [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb),
+    откройте его и нажмите Install.
 
 === "Cursor"
 
@@ -977,67 +1010,6 @@ bormo даёт ему уши и голос: агент сам запускает
 
     [![Add to Kiro](https://kiro.dev/images/add-to-kiro.svg)](https://kiro.dev/launch/mcp/add?name=bormo&config=%7B%22command%22%3A%22uvx%22%2C%22args%22%3A%5B%22--python%22%2C%223.13%22%2C%22bormotograf%40latest%22%2C%22mcp%22%5D%7D)
 
-Дальше сценарий начинается обычной просьбой в окне агента, примеры - в
-начале каждого сценария ниже.
-
-<a id="agents-update"></a>
-
-### Обновление скилла и MCP
-
-```bash
-bormo agents             # что подключено к агентам и какой версии
-bormo agents --install   # поставить скилл bormo
-bormo agents --update    # обновить подключённое до этой версии bormo
-```
-
-Скилл bormo лежит в самом пакете: у каждой версии свой, ровно под её
-команды и ключи.
-`bormo update` после установки новой версии сам запускает
-`bormo agents --update`:
-
-* Копии скилла в общих каталогах скиллов (`~/.agents/skills`,
-  `~/.claude/skills`, `~/.config/opencode/skills`, `~/.codex/skills` и др.)
-  заменяются скиллом новой версии.
-  Прежний сохраняется в каталоге `bormotograf` (`backups/`).
-  Более новую копию (вы разрабатываете bormo) и каталоги скиллов внутри
-  проектов команда не трогает.
-* Откат на старую версию (`bormo update 0.13.0`) заменяет и более новые
-  копии скилла скиллом этой версии, прежний - тоже в `backups/`.
-  Не трогает только скилл, который разрабатывают: версия `.dev` или копия
-  в git-репозитории.
-* Плагин Claude Code и расширение Gemini CLI обновляются их собственными
-  командами (`claude plugin update`, `gemini extensions update`).
-  Если этих программ нет, bormo печатает, что запустить.
-* Расширение Claude Desktop bormo обновить не может: он печатает ссылку на
-  новый `bormotograf.mcpb`, откройте его.
-* MCP-сервер `bormo mcp` обновился вместе с пакетом, `uvx bormotograf@latest`
-  берёт последнюю версию сам.
-  Агент подхватит новый скилл и MCP-сервер в новой сессии.
-
-Новых подключений `bormo agents --update` не ставит, скилл ставит
-`bormo agents --install`:
-
-* в общий каталог `~/.agents/skills`, его читают Codex, OpenCode и другие
-  агенты формата Agent Skills;
-* в `~/.claude/skills`, если есть Claude Code и этот каталог - не ссылка на
-  общий; если стоит плагин bormo для Claude Code, скилл уже даёт он;
-* старую копию обновляет, как `--update`, а свою или новее и чужой скилл с
-  тем же именем не трогает.
-
-<a id="agents-mcp"></a>
-
-### MCP
-
-Агенту с поддержкой MCP bormo подключается как MCP-сервер,
-тогда ему не нужны ни скилл, ни командная строка.
-Кнопки и расширения выше делают именно это.
-Агент, который сам запускает команды, подключит его по фразе:
-
-```text
-Подключи Бормотограф как MCP-сервер по https://mbutov.github.io/bormotograf/llms.txt
-```
-
-Затем начните новую сессию или перезапустите приложение.
 Или вручную - в настройки MCP агента:
 
 ```json
@@ -1048,6 +1020,8 @@ bormo agents --update    # обновить подключённое до это
 аргументы `["--python", "3.13", "bormotograf@latest", "mcp"]`.
 Если приложение не находит `bormo`, укажите полный путь из `which bormo`
 (Windows - `where bormo`).
+Плагин Claude Code и расширение Gemini CLI из
+[Подключения скилла](#agents-skill) подключают MCP-сервер сами.
 
 Инструменты: `say`, `listen`, `stop_listening`, `transcribe`, `speakers`,
 `name`, `live_start`, `live_read`, `live_stop`, `devices`, `check`, `voices`,
@@ -1223,6 +1197,55 @@ PipeWire и Windows отдают один микрофон и один выхо�
 имена по содержанию разговора: по обращениям по имени (на обращение отвечает
 следующий говорящий), по представлениям и по тому, кто ведёт встречу.
 Подставляет их командой `bormo name` только с вашего согласия.
+
+<a id="agents-update"></a>
+
+### Обновление скилла и MCP
+
+Как начать - написать агенту:
+
+```text
+обнови bormo
+что из bormo у меня подключено и какой версии?
+```
+
+Агент сам сообщает о новой версии, когда bormo пишет о ней, и обновляет
+только с вашего согласия.
+Или командой:
+
+```bash
+bormo update             # новая версия bormo и всё подключённое к агентам
+bormo agents             # что подключено к агентам и какой версии
+bormo agents --install   # поставить скилл bormo
+bormo agents --update    # обновить подключённое до этой версии bormo
+```
+
+Скилл bormo лежит в самом пакете: у каждой версии свой, ровно под её
+команды и ключи.
+`bormo update` после установки новой версии сам запускает
+`bormo agents --update`:
+
+* Копии скилла в общих каталогах скиллов (`~/.agents/skills`,
+  `~/.claude/skills`, `~/.config/opencode/skills`, `~/.codex/skills` и др.)
+  заменяются скиллом новой версии.
+  Прежний сохраняется в каталоге `bormotograf` (`backups/`).
+  Более новую копию (вы разрабатываете bormo) и каталоги скиллов внутри
+  проектов команда не трогает.
+* Откат на старую версию (`bormo update 0.13.0`) заменяет и более новые
+  копии скилла скиллом этой версии, прежний - тоже в `backups/`.
+  Не трогает только скилл, который разрабатывают: версия `.dev` или копия
+  в git-репозитории.
+* Плагин Claude Code и расширение Gemini CLI обновляются их собственными
+  командами (`claude plugin update`, `gemini extensions update`).
+  Если этих программ нет, bormo печатает, что запустить.
+* Расширение Claude Desktop bormo обновить не может: он печатает ссылку на
+  новый `bormotograf.mcpb`, откройте его.
+* MCP-сервер `bormo mcp` обновился вместе с пакетом, `uvx bormotograf@latest`
+  берёт последнюю версию сам.
+  Агент подхватит новый скилл и MCP-сервер в новой сессии.
+
+Новых подключений `bormo agents --update` не ставит, скилл ставит
+`bormo agents --install`, см. [Подключение скилла](#agents-skill).
 
 <a id="models"></a>
 
