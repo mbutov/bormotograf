@@ -484,6 +484,9 @@ def espeak_data():
     # запасной каталог - home()/espeak-ng-data из архива, а не home()/<имя модели>, как у _from_hf:
     # без этой проверки HF спрашивался при каждой загрузке голоса, пауза на час не действовала (#142)
     archived = home() / "espeak-ng-data"
+    cached = _cached(ESPEAK)  # словарь в кэше HF - он, даже когда HF недоступен
+    if cached:
+        return cached / "espeak-ng-data"
     if _hf_down_recently() and archived.is_dir() and all((archived / x).exists() for x in REQUIRED_IN["espeak-ng-data"]):
         return archived
     path = _from_hf(ESPEAK)
