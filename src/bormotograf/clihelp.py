@@ -166,15 +166,18 @@ COMMANDS = {
         (("bormo stop", ""),),
         "say-server"),
     "agents": Command(
-        "что подключено к агентам; поставить и обновить скилл",
-        "Показывает, что подключено к агентам: копии скилла в общих каталогах скиллов, плагин "
-        "Claude Code, расширения Gemini CLI и Claude Desktop. --install ставит скилл bormo из "
-        "пакета, без сети. --update обновляет подключённое до этой версии, его запускает "
-        "bormo update.",
+        "подключение к агентам: скилл, MCP-сервер, обновление",
+        "Показывает, что подключено к агентам: копии скилла в общих каталогах скиллов, MCP-сервер "
+        "в настройках агентов, плагин Claude Code, расширения Gemini CLI и Claude Desktop. "
+        "--install-skill ставит скилл bormo из пакета, без сети. --install-mcp регистрирует "
+        "MCP-сервер bormo в агентах: командой самого агента или правкой его настроек, прежние - в "
+        "backups/. --update обновляет подключённое до этой версии, его запускает bormo update.",
         (("bormo agents", "что подключено"),
-         ("bormo agents --install", "поставить скилл"),
+         ("bormo agents --install-skill", "поставить скилл"),
+         ("bormo agents --install-mcp", "MCP во все найденные агенты без скилла"),
+         ("bormo agents --install-mcp claude-desktop cursor", "MCP в названные"),
          ("bormo agents --update", "обновить подключённое")),
-        "agents-update"),
+        "agents"),
     "mcp": Command(
         "MCP-сервер для агентов (stdio)",
         "MCP-сервер для агентов по stdio: инструменты say, listen, transcribe, live и др. Его "

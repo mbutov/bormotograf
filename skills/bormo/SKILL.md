@@ -215,8 +215,11 @@ macOS 12.3+ - ffmpeg не нужен, нужно разрешение на за�
 после него сказать пользователю, что новый скилл и MCP-сервер агент
 подхватит в новой сессии.
 Пользователь просит подключить bormo и к другим агентам - `bormo agents
---install`: скилл в `~/.agents/skills` (Codex, OpenCode и другие) и в
-каталог скиллов Claude Code; `bormo agents` - что уже подключено.
+--install-skill`: скилл в `~/.agents/skills` (Codex, OpenCode и другие) и в
+каталог скиллов Claude Code. Приложениям без командной строки (Claude
+Desktop, Cursor, VS Code) - MCP-сервер: `bormo agents --install-mcp АГЕНТ`
+(claude-desktop, cursor, vscode и др.), агенту со скиллом MCP не нужен.
+`bormo agents` - что уже подключено.
 
 ## Ошибки и пожелания
 

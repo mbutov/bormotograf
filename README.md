@@ -60,7 +60,7 @@ Claude Code, Codex, OpenCode, Cursor, Gemini CLI и другие.
 Если утилиты нет, агент предложит поставить её сам.
 
 ```bash
-bormo agents --install                 # bormo уже стоит: скилл из пакета
+bormo agents --install-skill           # bormo уже стоит: скилл из пакета
 npx skills add mbutov/bormotograf -g   # или так, через Node.js
 ```
 
@@ -84,6 +84,9 @@ MCP-сервер даёт агенту инструменты `say`, `listen`, `
 
 Или готовым способом для своего агента:
 
+* bormo уже стоит: `bormo agents --install-mcp` регистрирует MCP-сервер в
+  найденных агентах (Claude Code, Codex, Gemini CLI, OpenCode, VS Code,
+  Claude Desktop, Cursor).
 * Claude Desktop: скачать
   [bormotograf.mcpb](https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb),
   открыть, Install (uv расширение поставит само).

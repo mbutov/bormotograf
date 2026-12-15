@@ -926,7 +926,7 @@ Codex, OpenCode, Cursor, Gemini CLI и другие агенты формата 
 === "bormo уже стоит"
 
     ```bash
-    bormo agents --install
+    bormo agents --install-skill
     ```
 
     Скилл берётся из пакета, без сети:
@@ -983,7 +983,31 @@ MCP-сервер сам:
 
 Затем начните новую сессию или перезапустите приложение.
 
-Или кнопкой и файлом для своего приложения:
+Или командой и кнопкой для своего приложения:
+
+=== "bormo уже стоит"
+
+    ```bash
+    bormo agents --install-mcp                         # во все найденные агенты
+    bormo agents --install-mcp claude-desktop cursor   # в названные
+    ```
+
+    Агенты: `claude-code`, `codex`, `gemini`, `opencode`, `vscode`,
+    `claude-desktop`, `cursor`.
+
+    * Регистрируется `bormo mcp` с полным путём к bormo: приложения
+      запускаются не из терминала и могут не видеть его `PATH`.
+    * Claude Code, Codex, Gemini CLI, OpenCode и VS Code - их собственной
+      командой (`claude mcp add`, `codex mcp add`, `code --add-mcp` и др.).
+    * Claude Desktop и Cursor - правкой их файла настроек, прежний файл
+      сохраняется в каталоге `bormotograf` (`backups/`).
+      Файл, который не читается как JSON, bormo не трогает и печатает, что
+      добавить.
+    * Где bormo уже зарегистрирован или его даёт плагин Claude Code,
+      расширение Gemini CLI или Claude Desktop, ничего не меняется.
+    * Без названий агентов MCP не ставится туда, где уже стоит скилл bormo:
+      два описания одного и того же агенту ни к чему.
+      Названному агенту MCP ставится и при скилле.
 
 === "Claude Desktop"
 
@@ -1216,8 +1240,9 @@ PipeWire и Windows отдают один микрофон и один выхо�
 ```bash
 bormo update             # новая версия bormo и всё подключённое к агентам
 bormo agents             # что подключено к агентам и какой версии
-bormo agents --install   # поставить скилл bormo
-bormo agents --update    # обновить подключённое до этой версии bormo
+bormo agents --install-skill   # поставить скилл bormo
+bormo agents --install-mcp     # зарегистрировать MCP-сервер в агентах
+bormo agents --update          # обновить подключённое до этой версии bormo
 ```
 
 Скилл bormo лежит в самом пакете: у каждой версии свой, ровно под её
@@ -1244,8 +1269,11 @@ bormo agents --update    # обновить подключённое до это
   берёт последнюю версию сам.
   Агент подхватит новый скилл и MCP-сервер в новой сессии.
 
-Новых подключений `bormo agents --update` не ставит, скилл ставит
-`bormo agents --install`, см. [Подключение скилла](#agents-skill).
+Новых подключений `bormo agents --update` не ставит: скилл ставит
+`bormo agents --install-skill` (см. [Подключение скилла](#agents-skill)),
+MCP-сервер - `bormo agents --install-mcp` (см. [Подключение MCP](#agents-mcp)).
+Обновлять регистрацию MCP-сервера не нужно: она запускает `bormo mcp`, а это
+уже новая версия.
 
 <a id="models"></a>
 

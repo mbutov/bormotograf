@@ -1,5 +1,5 @@
-"""Подключения bormo к агентам: `bormo agents`, установка скилла (#175) и обновление после
-`bormo update` (#168).
+"""Подключения bormo к агентам: `bormo agents`, установка скилла (#175, `--install-skill`) и
+обновление после `bormo update` (#168). MCP-сервер в настройках агентов - mcpsetup.py.
 
 Скилл лежит в самом пакете (skill/SKILL.md, в репозитории - skills/bormo):
 у каждой версии bormo свой скилл, ровно под её ключи. `bormo agents`
@@ -19,7 +19,7 @@ Claude Code, расширение Gemini CLI, расширение Claude Deskto
 * MCP-сервер `bormo mcp` обновлён вместе с пакетом, подхватит его новая
   сессия агента.
 
-`bormo agents --install` ставит скилл из пакета, без сети и Node.js: в общий
+`bormo agents --install-skill` ставит скилл из пакета, без сети и Node.js: в общий
 каталог `~/.agents/skills` (Codex, OpenCode и другие агенты формата Agent
 Skills) и в каталог скиллов Claude Code, если он есть и не ссылка на общий, а
 плагина bormo в Claude Code нет (скилл даёт плагин). Старую копию обновляет,
@@ -212,7 +212,7 @@ def status():
     lines = [f"bormo {current}"]
     skills = installed_skills()
     if not skills:
-        lines.append("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install")
+        lines.append("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install-skill")
     for folder, real, version in skills:
         where = _short(folder)
         old = " (старше этой версии)" if _parse(version) < _parse(_skill_now()) else ""
@@ -227,7 +227,11 @@ def status():
     desktop = _desktop_extension()
     if desktop:
         lines.append(f"расширение Claude Desktop: версия {desktop}")
-    lines.append("MCP-сервер: bormo mcp - из этого пакета, uvx bormotograf@latest - последняя версия")
+    from . import mcpsetup
+
+    lines += mcpsetup.status()
+    lines.append("MCP-сервер: bormo mcp - из этого пакета, uvx bormotograf@latest - последняя версия; "
+                 "зарегистрировать в агентах - bormo agents --install-mcp")
     return lines
 
 
@@ -356,7 +360,14 @@ def update():
     return lines
 
 
-def run(do_update=False, do_install=False):
-    for line in (install() if do_install else update() if do_update else status()):
+def run(do_update=False, install_skill=False, install_mcp=None):
+    """install_mcp - None (не ставить) или список агентов ([] - все найденные)."""
+    if install_mcp is not None:
+        from . import mcpsetup
+
+        lines = mcpsetup.install(install_mcp)
+    else:
+        lines = install() if install_skill else update() if do_update else status()
+    for line in lines:
         print(line)
     return 0

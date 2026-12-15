@@ -9,10 +9,14 @@ description: "Что нового в каждой версии Бормотог�
 
 ## 0.14.0
 
-* `bormo agents --install` ставит скилл bormo из пакета, без сети и
+* `bormo agents --install-skill` ставит скилл bormo из пакета, без сети и
   Node.js: в общий каталог `~/.agents/skills` и, если есть Claude Code, в
   `~/.claude/skills`.
   Дальше его обновляет `bormo update`.
+* `bormo agents --install-mcp [АГЕНТ ...]` регистрирует MCP-сервер bormo в
+  агентах: Claude Code, Codex, Gemini CLI, OpenCode, VS Code - их командами,
+  Claude Desktop и Cursor - правкой их настроек.
+  `bormo agents` показывает, где он зарегистрирован.
 * Откат `bormo update ВЕРСИЯ` на более старую версию возвращает и скилл
   этой версии: раньше у агентов оставался скилл новой, с ключами, которых
   у утилиты нет.

@@ -6,7 +6,7 @@ import os
 import sys
 import traceback
 
-from . import clihelp, models
+from . import clihelp, mcpsetup, models
 
 
 def version():
@@ -255,8 +255,11 @@ def build_parser():
 
     p = command("agents")
     what = p.add_mutually_exclusive_group()
-    what.add_argument("--install", action="store_true",
+    what.add_argument("--install-skill", action="store_true",
                       help="поставить скилл bormo: в ~/.agents/skills и, если есть Claude Code, в его каталог скиллов")
+    what.add_argument("--install-mcp", nargs="*", choices=list(mcpsetup.AGENTS), metavar="АГЕНТ",
+                      help="зарегистрировать MCP-сервер bormo в агентах: названных или во всех найденных, кроме тех, "
+                           f"где уже есть скилл; агенты - {', '.join(mcpsetup.AGENTS)}")
     what.add_argument("--update", action="store_true",
                       help="обновить подключённое до этой версии bormo (его запускает bormo update)")
 
@@ -426,7 +429,7 @@ def _main():
     elif args.command == "agents":
         from .agents import run
 
-        sys.exit(run(args.update, args.install))
+        sys.exit(run(args.update, args.install_skill, args.install_mcp))
     elif args.command == "report":
         from .report import run
 

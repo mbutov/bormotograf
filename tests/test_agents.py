@@ -130,7 +130,7 @@ class AgentsTest(unittest.TestCase):
 
     def test_nothing_connected(self):
         self.assertEqual(agents.update(), ["к агентам ничего не подключено, обновлять нечего"])
-        self.assertIn("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install", agents.status())
+        self.assertIn("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install-skill", agents.status())
 
     def test_desktop_and_plugin_hints(self):
         calls = []
