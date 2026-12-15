@@ -691,7 +691,8 @@ class Server:
 
         try:
             if not speakers.is_transcript(path):
-                raise ToolError(f"{path} - не расшифровка bormo (строки \"[ЧЧ:ММ:СС] Говорящий: текст\")")
+                raise ToolError(f"{path} - не расшифровка bormo (строки \"[ЧЧ:ММ:СС] Говорящий: текст\"); "
+                                "расшифровку без отметок времени (--plain) пользователь правит сам: bormo name")
         except (OSError, UnicodeDecodeError) as e:
             raise ToolError(f"не прочитать {path}: {e}") from None
         out = call.run("name", "--", str(_path(transcript)), *pairs).strip()  # метка с "-" - не ключ

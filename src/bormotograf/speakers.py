@@ -258,6 +258,7 @@ def show(path, examples=5):
             print(f"   {item[:200]}")
 
 
+STAMPED = re.compile(r"^\[\d{2}:\d{2}:\d{2}(?: [^\]]+)?\] ")  # строка расшифровки: [ЧЧ:ММ:СС] или [ЧЧ:ММ:СС кто]
 LABEL = re.compile(r"[^:\[\]\r\n]{1,60}")  # метка говорящего в строке расшифровки: до ": ", без скобок
 
 
@@ -267,10 +268,13 @@ def is_transcript(path):
     Для MCP name: правка на месте не должна достаться любому текстовому файлу (#138).
     """
     path = Path(path)
-    if _record_path(record_key(path)).exists():
+    # отпечатки - только этой расшифровки (точный ключ): запасной поиск _record_path по одному имени
+    # признал бы расшифровкой и чужой файл с тем же именем (#138)
+    if (models.voices() / "records" / f"{record_key(path)}.json").exists():
         return True
-    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return bool(lines) and all(LINE.match(line) for line in lines)
+    lines = [line for line in path.read_text(encoding="utf-8-sig").splitlines()
+             if line.strip() and not line.startswith("== ")]  # "== путь" - заголовок файла при нескольких
+    return bool(lines) and all(STAMPED.match(line) for line in lines)
 
 
 def name(path, pairs):

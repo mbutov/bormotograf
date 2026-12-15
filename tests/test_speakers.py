@@ -46,11 +46,28 @@ class SpeakersTest(unittest.TestCase):
     def test_is_transcript(self):
         folder = Path(self.tmp.name)
         cases = {"звонок.txt": ("[00:00:01] Говорящий 1: привет\n\n[00:01:02] да\n", True),
+                 "bom.txt": ("\ufeff[00:00:01] Говорящий 1: привет\n", True),
+                 "live.txt": ("[10:00:00 собеседник] здравствуйте\n", True),
+                 "два.txt": ("== a.mkv\n[00:00:01] привет\n== b.mkv\n[00:00:02] да\n", True),
                  "config.yaml": ("name: prod\ncurrent-context: prod\n", False),
+                 "статья.md": ("[1] Иванов: статья\n", False),
                  "пустой.txt": ("", False)}
         for file, (text, expected) in cases.items():
             (folder / file).write_text(text, encoding="utf-8")
             self.assertEqual(speakers.is_transcript(folder / file), expected, file)
+
+    def test_voices_of_same_named_record_do_not_count(self):
+        """Отпечатки расшифровки calls/meeting.txt не делают расшифровкой project/meeting.md (#138)."""
+        folder = Path(self.tmp.name)
+        (folder / "calls").mkdir()
+        (folder / "project").mkdir()
+        real = folder / "calls" / "meeting.txt"
+        records = models.voices() / "records"
+        records.mkdir()
+        (records / f"{speakers.record_key(real)}.json").write_text("{}", encoding="utf-8")
+        other = folder / "project" / "meeting.md"
+        other.write_text("current-context: prod\n", encoding="utf-8")
+        self.assertFalse(speakers.is_transcript(other))
 
     def test_record_named_reference_keeps_reference(self):
         """Запись reference.wav: её отпечатки не затирают справочник голосов (reference.json)."""
