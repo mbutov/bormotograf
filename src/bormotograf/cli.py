@@ -54,11 +54,17 @@ def mic_flags(args):
 
 @contextlib.contextmanager
 def _readable(path):
-    """Файл не прочитать - сообщение, а не трассировка (#145)."""
+    """Файл не прочитать - сообщение, а не трассировка (#145).
+
+    Ошибка самого файла (нет его, нет прав, не текст) - "не прочитать" или "не записать"; другие
+    ошибки ввода-вывода команды (сеть при загрузке модели) - как есть, с их текстом."""
     try:
         yield
     except (OSError, UnicodeDecodeError) as e:
-        raise SystemExit(f"не прочитать {path}: {e}") from None
+        if getattr(e, "filename", None) not in (None, str(path)) and not isinstance(e, UnicodeDecodeError):
+            raise SystemExit(f"{e}") from None
+        what = "не записать" if isinstance(e, PermissionError) and os.path.isfile(path) else "не прочитать"
+        raise SystemExit(f"{what} {path}: {e}") from None
     except Exception as e:
         if type(e).__module__.startswith("av."):  # не звук и не видео: ошибка PyAV
             raise SystemExit(f"не прочитать {path}: {e}") from None
@@ -236,7 +242,7 @@ def main():
             setup(args.asr, args.voice, args.silero, args.speakers, args.full)
         except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
             raise SystemExit(f"не удалось скачать модели: {e}\n"
-                             "проверьте сеть; зеркало Hugging Face - переменная HF_ENDPOINT") from None
+                             "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
         print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices
