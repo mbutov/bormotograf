@@ -61,7 +61,9 @@ def _readable(path):
     try:
         yield
     except (OSError, UnicodeDecodeError) as e:
-        if getattr(e, "filename", None) not in (None, str(path)) and not isinstance(e, UnicodeDecodeError):
+        filename = getattr(e, "filename", None)
+        same = filename is None or os.path.normcase(os.path.abspath(filename)) == os.path.normcase(os.path.abspath(path))
+        if not same and not isinstance(e, UnicodeDecodeError):  # не этот файл: сеть, модель - своим текстом
             raise SystemExit(f"{e}") from None
         what = "не записать" if isinstance(e, PermissionError) and os.path.isfile(path) else "не прочитать"
         raise SystemExit(f"{what} {path}: {e}") from None
