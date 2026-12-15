@@ -508,7 +508,7 @@ class TruncatedEventTest(unittest.TestCase):
 class StopTest(unittest.TestCase):
     """serve --stop ждёт выхода процесса, а не "перестал отвечать" (#135)."""
 
-    def stop(self, exits_on):
+    def stop(self, exits_on, supervisor=True):
         from unittest import mock
 
         from bormotograf import server
@@ -519,7 +519,7 @@ class StopTest(unittest.TestCase):
             state["calls"].append(cmd)
             if exits_on == "supervisor":
                 state["alive"] = False
-            return {"ok": True}
+            return {"ok": True} if supervisor else None
 
         with mock.patch.object(server, "_read_info", return_value={"pid": 123, "port": 1, "key": "k"}), \
                 mock.patch.object(server, "_alive", return_value=True), \
@@ -527,9 +527,10 @@ class StopTest(unittest.TestCase):
                 mock.patch.object(server.models, "pid_alive", side_effect=lambda pid: state["alive"]), \
                 mock.patch.object(server, "_supervisor_call", side_effect=supervisor_call), \
                 mock.patch.object(server, "_supervisor_alive", return_value=False), \
-                mock.patch.object(server, "STOP_WAIT_S", 0.3), mock.patch.object(server.time, "sleep"), \
+                mock.patch.object(server, "STOP_WAIT_S", 0.3), mock.patch.object(server.os, "kill") as kill, \
                 mock.patch("sys.stderr", io.StringIO()) as err:
             code = server.stop()
+        self.kills = kill.call_args_list  # сигнал - только подменный: номер 123 - чей-то настоящий
         return code, state["calls"], err.getvalue()
 
     def test_still_playing_is_stopped_by_supervisor(self):
@@ -537,6 +538,15 @@ class StopTest(unittest.TestCase):
         self.assertEqual((code, calls), (0, ["stop"]))
         self.assertIn("доигрывает", said)
         self.assertIn("остановлен", said)
+
+    def test_without_supervisor_terminated_itself(self):
+        """Сторожа нет: доигрывающий процесс останавливает сама команда - SIGTERM."""
+        import signal
+
+        code, calls, _ = self.stop(exits_on=None, supervisor=False)
+        self.assertEqual(calls, ["stop"])
+        self.assertEqual([c.args for c in self.kills], [(123, signal.SIGTERM)])
+        self.assertEqual(code, 1)
 
     def test_not_exited_reported(self):
         code, _, said = self.stop(exits_on=None)
