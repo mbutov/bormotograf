@@ -576,8 +576,9 @@ class Source:
             watch = self.aec in ("said", "out") and self.hub.interrupting(self.key)
             # остаток эха перебивание оценивает по голосу агента: в журнале выхода его может и не
             # быть (say играет на другом устройстве), и тогда эхо принималось за речь пользователя
-            barge_ref = ref if self.aec == "said" or not watch else \
-                self.hub.said.audio(self.key[2], self.reader.time_of(start), whole)
+            if watch:
+                barge_ref = ref if self.aec == "said" else \
+                    self.hub.said.audio(self.key[2], self.reader.time_of(start), whole)
             for i in range(0, whole, stt.FRAME):
                 end_index = start + (i + stt.FRAME) * factor
                 seg.clock = lambda idx=end_index: self.reader.time_of(idx)
