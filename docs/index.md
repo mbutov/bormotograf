@@ -32,7 +32,7 @@ description: "Бормотограф (bormo) - распознавание и с�
 Демо, 3,5 минуты: вымышленный агент Знайка по ссылке на llms.txt ставит Бормотограф,
 потом отвечает голосом на вопросы о задачах проекта.
 
-<video controls preload="none" poster="assets/demo-poster.webp" width="1024" height="768"
+<video controls preload="none" poster="assets/writer.webp" width="1024" height="768"
        style="width: 100%; height: auto">
   <source src="assets/demo.mp4" type="video/mp4">
   <a href="assets/demo.mp4">Демо-ролик (mp4)</a>
