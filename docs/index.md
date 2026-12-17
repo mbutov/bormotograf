@@ -533,7 +533,7 @@ winget install Gyan.FFmpeg
 
 <a id="record-macos"></a>
 
-#### macOS: запись
+#### macOS
 
 ffmpeg в macOS 12.3 и новее не нужен.
 Экран пишет помощник `bormotograf` через ScreenCaptureKit,
