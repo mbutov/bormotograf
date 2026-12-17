@@ -29,7 +29,14 @@ description: "Бормотограф (bormo) - распознавание и с�
 Модели, библиотеки, проверенные варианты и похожие проекты -
 [Источники](sources.md).
 
-![Писатель-коротышка диктует в бормотограф и печатает на машинке](assets/writer.webp){loading="lazy"}
+Демо, 3,5 минуты: вымышленный агент Знайка по ссылке на llms.txt ставит Бормотограф,
+потом отвечает голосом на вопросы о задачах проекта.
+
+<video controls preload="none" poster="assets/demo-poster.webp" width="1024" height="768"
+       style="width: 100%; height: auto">
+  <source src="assets/demo.mp4" type="video/mp4">
+  <a href="assets/demo.mp4">Демо-ролик (mp4)</a>
+</video>
 
 <a id="install"></a>
 
