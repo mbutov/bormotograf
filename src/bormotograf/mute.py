@@ -118,10 +118,15 @@ def forget(key):
         if key not in data:
             return
         data.pop(key)
-        if data:
-            models.write_json(_state(), data)
-        else:
-            _state().unlink(missing_ok=True)
+        _save(data)
+
+
+def _save(data):
+    """Записать отметку (под STATE_LOCK): пустая - файла нет."""
+    if data:
+        models.write_json(_state(), data)
+    else:
+        _state().unlink(missing_ok=True)
 
 
 def active():
@@ -129,20 +134,46 @@ def active():
     return any(not key.startswith("volume:") for key in _load())
 
 
+def _run_restore(command):
+    """Выполнить команду из отметки: None - вернула (код 0), иначе - что пошло не так."""
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=10, check=False, **NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    if done.returncode == 0:
+        return None
+    lines = (done.stderr or b"").decode(errors="replace").strip().splitlines()
+    return f"код {done.returncode}" + (f": {lines[-1]}" if lines else "")
+
+
 def restore_all():
-    """Вернуть все микрофоны, выключенные нами, и их громкость (--mic-gain system) после сбоя."""
-    path = _state()
+    """Вернуть все микрофоны, выключенные нами, и их громкость (--mic-gain system) после сбоя.
+
+    Из отметки уходит только то, что вернулось (команда с кодом 0), остальное
+    ждёт следующей попытки: ноутбук для --ssh выключен, PulseAudio ещё не
+    поднялся. Команды идут без STATE_LOCK (каждая - до 10 с), а отметка
+    перечитывается под ним: записи, добавленные remember() за это время, не
+    пропадают. Возвращает, сколько вернули.
+    """
     with STATE_LOCK:
         data = _load()
-    if not data:
+    restored = {}
+    for key, command in data.items():
+        problem = _run_restore(command)
+        if problem is None:
+            restored[key] = command
+        else:
+            print(f"# не удалось вернуть микрофон ({key}), отметка осталась до следующей попытки: {problem}",
+                  file=sys.stderr, flush=True)
+    if not restored:
         return 0
-    for command in data.values():
-        try:
-            subprocess.run(command, capture_output=True, timeout=10, check=False, **NO_WINDOW)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    path.unlink(missing_ok=True)
-    return len(data)
+    with STATE_LOCK:
+        data = _load()
+        for key, command in restored.items():
+            if data.get(key) == command:  # remember() за это время записал другую команду - её оставить
+                data.pop(key)
+        _save(data)
+    return len(restored)
 
 
 class Muted:

@@ -1,5 +1,6 @@
 """Микрофон выключен на время подсказки: подменный pactl, возврат после сбоя."""
 
+import json
 import os
 import stat
 import sys
@@ -8,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import models, mute, supervisor
+from bormotograf import models, mute, supervisor, sysmute
 
 PACTL = """#!/bin/sh
 # подменный pactl: состояние микрофона в файле; ответ, как у настоящего, переведён по локали
@@ -147,6 +148,133 @@ class NativeMuteTest(unittest.TestCase):
         with mute.Muted(notify=lambda key, command: self.fail("не трогали - сторожу нечего сообщать")):
             pass
         self.assertTrue(self.state["dev"])
+
+
+class RestoreAllTest(unittest.TestCase):
+    """Возврат по отметке после сбоя: из muted.json уходит только то, что вернулось."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        for patcher in (mock.patch.dict(os.environ, {"BORMO_MODELS": self.tmp.name}), mock.patch("sys.stderr")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def marks(self):
+        path = models.home() / "muted.json"
+        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+    def command(self, code, name="done"):
+        flag = Path(self.tmp.name) / name
+        script = f"import pathlib; pathlib.Path({str(flag)!r}).write_text('on'); raise SystemExit({code})"
+        return [sys.executable, "-c", script]
+
+    def test_failed_command_keeps_mark(self):
+        """ssh к выключенному ноутбуку (код 255), нет pactl: отметка остаётся до следующей попытки."""
+        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(255))
+        mute.remember("local:gone", ["/nonexistent/pactl", "set-source-mute", "gone", "0"])
+        mute.remember("local:headset", self.command(0))
+        self.assertEqual(mute.restore_all(), 1)
+        self.assertEqual(self.marks(), {"laptop:@DEFAULT_SOURCE@", "local:gone"})
+        self.assertTrue((Path(self.tmp.name) / "done").exists())
+
+    def test_success_removes_mark(self):
+        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(255))
+        self.assertEqual(mute.restore_all(), 0)
+        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(0))  # ноутбук включили
+        self.assertEqual(mute.restore_all(), 1)
+        self.assertFalse((models.home() / "muted.json").exists())
+        self.assertEqual(mute.restore_all(), 0)
+
+    def test_concurrent_remember_not_lost(self):
+        """Пока идут команды, remember() добавил отметку или сменил команду: они остаются."""
+        mute.remember("local:headset", self.command(0))
+        mute.remember("volume:local:headset", self.command(0, "volume"))
+        real = mute.subprocess.run
+
+        def run(command, **kwargs):
+            if command == self.command(0, "volume"):
+                mute.remember("laptop:@DEFAULT_SOURCE@", self.command(0, "laptop"))
+                mute.remember("volume:local:headset", self.command(0, "volume2"))
+            return real(command, **kwargs)
+
+        with mock.patch.object(mute.subprocess, "run", side_effect=run):
+            self.assertEqual(mute.restore_all(), 2)
+        self.assertEqual(self.marks(), {"laptop:@DEFAULT_SOURCE@", "volume:local:headset"})
+
+
+# подменный CoreAudio для `python -m bormotograf.sysmute`: процесс считает себя macOS, а вместо
+# библиотеки системы - состояние входов в файле; на устройствах из "broken" запись не проходит
+FAKE_COREAUDIO = r"""
+import ctypes, json, os, sys, types
+
+STATE = os.environ["BORMO_FAKE_COREAUDIO"]
+sys.platform = "darwin"
+
+
+def _name(address):
+    return address._obj.selector.to_bytes(4, "big").decode()
+
+
+def _has(device, address):
+    return int(address._obj.element == 0)
+
+
+def _get(device, address, qualifier_size, qualifier, size, value):
+    with open(STATE, encoding="utf-8") as file:
+        value._obj.value = json.load(file)[str(device)][_name(address)]
+    return 0
+
+
+def _set(device, address, qualifier_size, qualifier, size, value):
+    with open(STATE, encoding="utf-8") as file:
+        state = json.load(file)
+    if device in state["broken"]:
+        return 560947818  # kAudioHardwareBadObjectError
+    state[str(device)][_name(address)] = value._obj.value
+    with open(STATE, "w", encoding="utf-8") as file:
+        json.dump(state, file)
+    return 0
+
+
+LIB = types.SimpleNamespace(AudioObjectHasProperty=_has, AudioObjectGetPropertyData=_get,
+                            AudioObjectSetPropertyData=_set)
+_cdll = ctypes.CDLL
+ctypes.CDLL = lambda path, *args, **kwargs: LIB if "CoreAudio" in path else _cdll(path, *args, **kwargs)
+"""
+
+
+class NativeRestoreTest(unittest.TestCase):
+    """Windows и macOS: сторож выполняет `python -m bormotograf.sysmute unmute|volume` - настоящим процессом,
+    с подменённым API системы (CoreAudio), без звуковых устройств."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        site = Path(self.tmp.name) / "site"
+        site.mkdir()
+        (site / "sitecustomize.py").write_text(FAKE_COREAUDIO, encoding="utf-8")
+        self.coreaudio = Path(self.tmp.name) / "coreaudio.json"
+        self.coreaudio.write_text(json.dumps({"42": {"mute": 1, "volm": 0.9}, "13": {"mute": 1},
+                                              "broken": [13]}), encoding="utf-8")
+        for patcher in (mock.patch.dict(os.environ, {"BORMO_MODELS": self.tmp.name,
+                                                     "BORMO_FAKE_COREAUDIO": str(self.coreaudio),
+                                                     "PYTHONPATH": os.pathsep.join([str(site), *sys.path])}),
+                        mock.patch("sys.stderr")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_restore_runs_sysmute(self):
+        mute.remember("local:42", sysmute.unmute_command("42"))
+        mute.remember("volume:local:42", sysmute.volume_command("42", 0.4))
+        mute.remember("local:13", sysmute.unmute_command("13"))  # CoreAudio отказал: отметка остаётся
+        self.assertEqual(mute.restore_all(), 2)
+        state = json.loads(self.coreaudio.read_text(encoding="utf-8"))
+        self.assertEqual(state["42"]["mute"], 0)
+        self.assertAlmostEqual(state["42"]["volm"], 0.4, places=4)
+        self.assertEqual(state["13"]["mute"], 1)
+        self.assertEqual(set(json.loads((models.home() / "muted.json").read_text(encoding="utf-8"))),
+                         {"local:13"})
 
 
 # рабочий выключает "микрофон" и падает: сторож должен вернуть его
