@@ -35,6 +35,10 @@ PREVIEW_LINES, PREVIEW_CHARS = 40, 4000
 SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events, как talk.SPEECH_MARKS
 PROGRESS_S = 5
 LIVE_START_S = 30
+# devices и check кончаются за секунды (check - около 15 с), дольше - зависли: звук или фоновый процесс.
+# check ждёт и распознавания, а при первом запуске фоновый процесс может скачивать модель
+DEVICES_S = 60
+CHECK_S = 300
 
 INSTRUCTIONS = """\
 Бормотограф: русская речь на компьютере пользователя, без облака.
@@ -386,8 +390,13 @@ class Call:
                           "params": {"progressToken": self.token, "progress": self.ticks,
                                      "message": message}})
 
-    def run(self, *args, text=None):
-        """`bormo ...` до конца: stdout или ToolError с концом stderr."""
+    def run(self, *args, text=None, timeout=None):
+        """`bormo ...` до конца: stdout или ToolError с концом stderr.
+
+        timeout - для команд, которые должны кончиться быстро: клиент продлевает ожидание по
+        уведомлениям о ходе, а они идут и от зависшего процесса. По сроку процесс снимается,
+        агент получает ошибку. Без срока - transcribe: длинный файл - не зависание.
+        """
         proc = self.server.spawn(args, stdin=subprocess.PIPE if text is not None else subprocess.DEVNULL)
         self.procs.append(proc)
         if self.cancelled.is_set():
@@ -400,7 +409,15 @@ class Call:
 
         threading.Thread(target=ticker, daemon=True).start()
         try:
-            out, err = proc.communicate(text)
+            out, err = proc.communicate(text, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            if self.cancelled.is_set():
+                raise Cancelled from None
+            raise ToolError(f"bormo {args[0]} не закончил за {timeout:g} с, процесс остановлен: "
+                            f"не отвечает звук или фоновый процесс bormo. Повторить или запустить "
+                            f"в терминале: bormo {args[0]}") from None
         finally:
             done.set()
         if self.cancelled.is_set():
@@ -849,11 +866,11 @@ class Server:
     def devices(self, call, mic=None, speaker=None, reset=False):
         args = [*(["--mic", mic] if mic else []), *(["--speaker", speaker] if speaker else []),
                 *(["--reset"] if reset else [])]
-        return call.run("devices", *args).strip()
+        return call.run("devices", *args, timeout=DEVICES_S).strip()
 
     def check(self, call, mic=None, speaker=None):
         args = [*(["--mic", mic] if mic else []), *(["--speaker", speaker] if speaker else [])]
-        return call.run("check", *args).strip()
+        return call.run("check", *args, timeout=CHECK_S).strip()
 
     def voices(self, call):
         return call.run("voices").strip() or "справочник голосов пуст"

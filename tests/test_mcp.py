@@ -8,6 +8,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from bormotograf import mcp
 
@@ -65,6 +66,8 @@ elif cmd == "transcribe":
             print(f"[00:{i // 60:02d}:{i % 60:02d}] Анна: фраза {i}")
         sys.exit(0)
     print("[00:00:01] " + " ".join(args[1:]))
+elif cmd == "devices" and "зависло" in args:
+    time.sleep(60)
 else:
     print(cmd)
 '''
@@ -402,6 +405,21 @@ class McpTest(unittest.TestCase):
         result = self.answer(listen)["result"]
         self.assertFalse(result["isError"], result)
         self.assertIn("микрофон закрыт", result["content"][0]["text"])
+
+    def test_hung_devices_stopped_by_timeout(self):
+        """Зависший devices: по сроку процесс снят, агент получает ошибку, а не ждёт вечно (#203)."""
+        procs, spawn = [], self.server.spawn
+
+        def fake_spawn(args, **kwargs):
+            procs.append(spawn(args, **kwargs))
+            return procs[-1]
+
+        self.server.spawn = fake_spawn
+        with mock.patch.object(mcp, "DEVICES_S", 0.5):
+            text, error = self.tool("devices", mic="зависло")
+        self.assertTrue(error)
+        self.assertIn("не закончил за 0.5 с", text)
+        self.assertIsNotNone(procs[0].poll())
 
 
 class ContendedLock:
