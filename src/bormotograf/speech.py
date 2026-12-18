@@ -553,18 +553,29 @@ def _accusative_fraction(words, before):
     return words
 
 
-def _numbers(text):
+def _codes_and_signs(text):
+    """Номера карт и телефоны, плюс и равно между числами."""
     text = _sub(CARD, lambda m: ", ".join(_digit_words(m.group(i)) for i in (1, 3, 4, 5)), text)
     text = _sub(PHONE, _phone, text)
     # +5%, 2+2=4: знаки между числами - словами (плюс перед телефоном уже прочитан)
     text = _sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
     text = _sub(r"(?<=\d)\s?\+\s?(?=\d)", " плюс ", text)
     text = _sub(r"(?<=\d)\s?=\s?(?=\d)", " равно ", text)
+    return text
+
+
+def _scaled_units(text):
+    """Единица после разряда: 10 тыс. км, 5 млн руб."""
     # 10 тыс. км, 5 млн руб, 100 тыс. $: единица после разряда - во множественном (#148); только сразу
     # после цифр с разрядом: "Тысяча г. Москвы", "тысячам пользователей" - не трогать
     text = _sub(rf"(?<=\d)(\s*(?:тыс|млн|млрд)\.?)\s*({UNIT_RE})(\.|(?![\w/]))",
                 lambda m: f"{m.group(1)} {UNITS[m.group(2).lower().rstrip('.')][3]}"
                           f"{_sentence_end(m.string, m.end(), m.group(0))}", text, flags=re.I)
+    return text
+
+
+def _durations(text):
+    """Длительность 1:30:00."""
     # 1:30:00 - длительность
     def duration(m):
         h, mi, sec = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -576,10 +587,20 @@ def _numbers(text):
         return " ".join(parts) or "ноль секунд"
 
     text = _sub(r"\b(\d{1,2}):(\d{2}):(\d{2})\b", duration, text)
+    return text
+
+
+def _iso_dates(text):
+    """Дата 2026-12-31."""
     # 2026-12-31
     text = _sub(r"\b(\d{4})-(\d{2})-(\d{2})\b",
                   lambda m: _date(int(m.group(3)), int(m.group(2)), int(m.group(1)), _date_case(text, m.start()))
                   if 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(3)) <= 31 else m.group(0), text)
+    return text
+
+
+def _dot_times(text):
+    """Время через точку: с 9.00 до 18.00."""
     # с 9.00 до 18.00: время, если минуты не могут быть месяцем
     text = _sub(r"\b(с|до|в|к|от|после|около|по)(\s+)(\d{1,2})\.(\d{2})\b(?!\.\d)",
                   lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}:{m.group(4)}"
@@ -588,6 +609,11 @@ def _numbers(text):
                   and not re.match(r"\s*(?:раз|%)", m.string[m.end():]) and not UNIT_AFTER.match(m.string[m.end():])
                   else m.group(0),
                   text, flags=re.I)
+    return text
+
+
+def _short_cases(text):
+    """Падеж по окончанию: 2-х, 5-ти, 7-мя."""
     # 2-х, 5-ти, 7-ми - родительный (предложный), 7-мя, 5-тью - творительный
     def short_case(m):
         value, end = int(m.group(1)), m.group(2)
@@ -597,6 +623,11 @@ def _numbers(text):
         return cardinal(value, case, "f" if FEMININE.match(text[m.end():].lstrip()) else "m")
 
     text = _sub(r"\b(\d+)-(х|ти|ми|и|мя|тью|ью|мью)\b", short_case, text)
+    return text
+
+
+def _dotted_dates(text):
+    """Даты 04.12.2026, 04.12."""
     # даты: 04.12.2026, 04.12
     def date(m):
         if not m.group(3) and DOTTED_BEFORE.search(text[:m.start()]):
@@ -613,7 +644,11 @@ def _numbers(text):
         return _date(day, month, year, _date_case(text, m.start())) + tail
 
     text = _sub(r"\b(\d{1,2})\.(\d{2})(?:\.(\d{4}|\d{2}))?(?!\.?\d)(\s*г\.)?", date, text)
+    return text
 
+
+def _days_of_month(text):
+    """День месяца и диапазоны дней: 4 декабря, 4-10 декабря, с 1 по 5 декабря."""
     # 4-10 декабря: "с четвёртого по десятое декабря"
     def day_range(m):
         a, b = int(m.group(1)), int(m.group(2))
@@ -636,7 +671,11 @@ def _numbers(text):
     # 1 мая 2026 прошла: год после месяца - и без слова "года"
     text = _sub(rf"\b({MONTH_RE})\s+(\d{{4}})\b(?!\s*(?:г\.|год))",
                   lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} года", text, flags=re.I)
+    return text
 
+
+def _month_years(text):
+    """Год после месяца: в марте 2026."""
     def month_year(m):  # в марте 2026, декабрь 2026 (#149); "в марте 1500 заявок" - не год
         value, nxt = int(m.group(2)), m.string[m.end():]
         noun = (re.findall(r"^\s*([а-яё]+)", nxt.lower()) or [""])[0]
@@ -647,7 +686,11 @@ def _numbers(text):
 
     text = _sub(rf"\b({'|'.join(MONTH_FORMS)})\s+(\d{{4}})\b(?![-\w])(?!\s*(?:г\.|год))", month_year, text,
                 flags=re.I)
+    return text
 
+
+def _years(text):
+    """Годы и их диапазоны: 2026 год, в 2026 г., 2020-2022 гг."""
     # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
     def years(m):
         a, b = int(m.group(1)), int(m.group(2))
@@ -686,7 +729,11 @@ def _numbers(text):
         return f"{ordinal(value, case)} {noun}"
 
     text = _sub(r"\b(\d{3,4})\s*(году|годом|годе|года|год|г\.)(?!\w)", year, text)
+    return text
 
+
+def _clock(text):
+    """Время 10:30."""
     # время 10:30
     def clock(m):
         h, mi = int(m.group(1)), int(m.group(2))
@@ -704,11 +751,19 @@ def _numbers(text):
         return f"{cardinal(h)} {'ноль ' if mi < 10 else ''}{cardinal(mi, gender='f')}"
 
     text = _sub(r"\b(\d{1,2}):(\d{2})\b", clock, text)
+    return text
 
+
+def _versions(text):
+    """Версии 0.3.0, v1.2."""
     # версии 0.3.0, v1.2
     text = _sub(r"\bv?(\d+(?:\.\d+){2,})\b",
                   lambda m: " точка ".join(cardinal(int(x)) for x in m.group(1).split(".")), text)
+    return text
 
+
+def _ordinal_suffixes(text):
+    """Порядковые с окончанием: 1-й, 2-я, 5-го."""
     # порядковые с окончанием: 1-й, 2-я, 3-е, 5-го, 10-м
     endings = {"й": ("nominative", "m"), "ый": ("nominative", "m"), "ой": ("genitive", "f"),
                "я": ("nominative", "f"), "ая": ("nominative", "f"), "е": ("nominative", "n"),
@@ -727,7 +782,11 @@ def _numbers(text):
         return ordinal(int(m.group(1)), case, gender)
 
     text = _sub(r"\b(\d+)-(ого|ому|ый|ой|ая|ое|ую|ых|ые|го|му|й|я|е|м|ом|ю|х)\b", ordinal_suffix, text)
+    return text
 
+
+def _compounds(text):
+    """Слитные слова с числом: 15-секундный, 3-дневный."""
     # 15-секундный, 3-дневный: число в родительном, слитно
     def compound(m):
         value = int(m.group(1))
@@ -738,7 +797,11 @@ def _numbers(text):
 
     text = _sub(r"\b(\d+)-([а-яё]{4,}(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ого|ему|ому|ым|им|ую|юю)|лети(?:е|я|ю|ем))\b",
                 compound, text)
+    return text
 
+
+def _ranges(text):
+    """Диапазоны: 2-5 минут, 10-15%, $5-10."""
     # диапазоны 2-5 минут: "от двух до пяти минут"
     def num_range(m):
         a, b = int(m.group(1)), int(m.group(2))
@@ -766,14 +829,22 @@ def _numbers(text):
     text = _sub(rf"(?P<unit>[{re.escape(CURRENCY_SIGNS)}])\s?(?P<a>\d+)\s*[-–—]\s*(?P<b>\d+)(?![\w.,]\d)",
                   lambda m: unit_range(m, m.group("unit")), text)
     text = _sub(r"(?<![\w.,-])(\d+)\s*[-–—]\s*(\d+)(?![\w.,]\d)", num_range, text)
+    return text
 
+
+def _currency_signs(text):
+    """Знак валюты перед числом: $20, $5 млн."""
     # $5 млн - пять миллионов долларов, $20 - двадцать долларов
     signs = f"[{re.escape(CURRENCY_SIGNS)}]"
     text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)\s*(тыс|млн|млрд)\.?(?!\w)",
                   lambda m: f"{m.group(2)} {m.group(3)}. {UNITS[m.group(1)][3]}"
                             f"{_sentence_end(m.string, m.end(), m.group(0))}", text)
     text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)", r"\2 \1", text)
+    return text
 
+
+def _with_units(text):
+    """Числа с единицами: 15%, 1500 руб., 2,5 млн руб., -5°C."""
     # числа с единицами: 15%, 1500 руб., 2,5 млн руб., -5°C
     def with_unit(m):
         sign, raw, unit = m.group(1), m.group(2).replace(" ", "").replace(",", "."), m.group(3)
@@ -807,7 +878,11 @@ def _numbers(text):
 
     text = _sub(rf"(?<![\w.])([-−])?((?:\d{{1,3}}(?:[  ]\d{{3}})+|\d+)(?:[.,]\d+)?)\s*({UNIT_RE})(?:\.|(?![\w/]))",
                   with_unit, text, flags=re.I)
+    return text
 
+
+def _seconds_and_rubles(text):
+    """Секунды в конце фразы и рубли после прочитанного разряда."""
     # "с" - секунды только в конце фразы: "0.25 с", но не "40 с Кириллом"
     def seconds(m):
         raw = m.group(1).replace(",", ".")
@@ -821,7 +896,11 @@ def _numbers(text):
     # рубли после уже прочитанного числа: "два миллиона руб."
     text = _sub(r"(миллион\w*|миллиард\w*|тысяч\w*)\s+(руб|р)\.(?!\w)",
                   lambda m: f"{m.group(1)} рублей{_sentence_end(m.string, m.end(), m.group(0))}", text)
+    return text
 
+
+def _slashes_and_signs(text):
+    """Через косую черту (даты, дроби, 24/7), плюс и минус перед числом."""
     # 04/12/2026 - дата
     text = _sub(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b",
                   lambda m: _date(int(m.group(1)), int(m.group(2)), int(m.group(3)), _date_case(text, m.start()))
@@ -834,7 +913,11 @@ def _numbers(text):
     text = _sub(r"(?<![\w\d])\+(?=\d)", "плюс ", text)
     # минус перед числом
     text = _sub(r"(?<![\w\d])[-−](\d)", r"минус \1", text)
+    return text
 
+
+def _plain_numbers(text):
+    """Остальные числа: согласование с предлогом и родом следующего слова."""
     # остальные числа: согласование с предлогом и родом следующего слова
     def number(m):
         raw = m.group(0).replace(" ", "").replace(" ", "").replace(",", ".")
@@ -873,6 +956,20 @@ def _numbers(text):
         return cardinal(value, case, gender)
 
     text = _sub(r"(?<![\w.])\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?(?![\d])|(?<![\w])\d+(?:[.,]\d+)?", number, text)
+    return text
+
+
+# шаги по порядку: каждый читает текст, который оставили предыдущие
+NUMBER_STEPS = (_codes_and_signs, _scaled_units, _durations, _iso_dates,
+                _dot_times, _short_cases, _dotted_dates, _days_of_month,
+                _month_years, _years, _clock, _versions,
+                _ordinal_suffixes, _compounds, _ranges, _currency_signs,
+                _with_units, _seconds_and_rubles, _slashes_and_signs, _plain_numbers)
+
+
+def _numbers(text):
+    for step in NUMBER_STEPS:
+        text = step(text)
     return text
 
 
