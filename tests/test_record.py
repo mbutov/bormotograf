@@ -229,5 +229,51 @@ class RecordDirTest(unittest.TestCase):
         self.assertEqual(record.Path(folder).resolve(), (self.home / "rec").resolve())  # macOS: /var - ссылка
 
 
+class WaylandCommandTest(unittest.TestCase):
+    def test_portal_screens_from_channels(self):
+        """Wayland: экраны - каналы y4m от GStreamer со временем по часам, нечётный размер - обрезка."""
+        from unittest import mock
+
+        settings = {**record.DEFAULTS, "mic": None, "speaker": None, "video": "wayland"}
+        screens_in = [("экран 1", 1920, 1080, 0, 0, "/tmp/x/screen0.y4m"),
+                      ("экран 2", 1025, 769, 1920, 0, "/tmp/x/screen1.y4m")]
+        with mock.patch.object(record, "input_queue", return_value=[]):
+            cmd, videos, sounds = record.command(settings, "out.mkv", screens_in=screens_in)
+        self.assertEqual(videos, [s[:5] for s in screens_in])
+        self.assertEqual(sounds, [])
+        self.assertEqual(cmd.count("yuv4mpegpipe"), 2)
+        self.assertEqual(cmd.count("-use_wallclock_as_timestamps"), 2)
+        self.assertNotIn("x11grab", cmd)
+        graph = cmd[cmd.index("-filter_complex") + 1]
+        self.assertEqual(graph, "[1:v]crop=1024:768:0:0[v1]")
+        maps = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-map"]
+        self.assertEqual(maps, ["0:v", "[v1]"])
+
+    def test_crop_and_mix_share_one_graph(self):
+        """Обрезка экрана и общая дорожка - в одном -filter_complex: второй ffmpeg не принял бы."""
+        from unittest import mock
+
+        settings = {**record.DEFAULTS, "video": "wayland"}
+        sounds = [(record.MIC_TRACK, None, "mic"), (record.THEM_TRACK, None, "out")]
+        feeders = [mock.Mock(url=lambda: "tcp://127.0.0.1:1"), mock.Mock(url=lambda: "tcp://127.0.0.1:2")]
+        with mock.patch.object(record, "input_queue", return_value=[]), \
+                mock.patch.object(record, "audio_inputs", return_value=sounds):
+            cmd, _, _ = record.command(settings, "out.mkv", feeders, [("экран", 1025, 768, 0, 0, "/tmp/x/s.y4m")])
+        self.assertEqual(cmd.count("-filter_complex"), 1)
+        self.assertEqual(cmd[cmd.index("-filter_complex") + 1],
+                         "[0:v]crop=1024:768:0:0[v0];[1:a][2:a]amix=inputs=2:normalize=0[all]")
+
+    def test_x11_settings_refused_in_wayland(self):
+        from unittest import mock
+
+        settings = {**record.DEFAULTS, "video": "desktop"}
+        with mock.patch.object(record, "WINDOWS", False), mock.patch.object(record, "MACOS", False), \
+                mock.patch.object(record.wayland, "session", return_value=True), \
+                mock.patch.object(record.wayland, "problem", return_value=None), \
+                self.assertRaises(SystemExit) as e:
+            record.video_inputs(settings)
+        self.assertIn("--setup", str(e.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,8 @@ dependencies = [
     # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)
     "truststore>=0.10",
     "livekit>=1.0",
+    # D-Bus без сборки (чистый Python): экран в Wayland - через портал рабочего стола
+    "jeepney>=0.8 ; sys_platform == 'linux'",
     # нативный помощник на Rust (native/): звук выхода в macOS без BlackHole и другое; версия - та же (#104)
     "bormotograf-native==0.12.0",
 ]

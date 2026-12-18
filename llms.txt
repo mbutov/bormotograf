@@ -86,7 +86,8 @@ sherpa-onnx.
   фоновый процесс, остальные процессы bormo пользователя, кроме `bormo mcp`.
 - `bormo live -o файл` - расшифровка звонка: `[ЧЧ:ММ:СС я|собеседник] текст`.
 - `bormo record` - запись звонка в файл
-  (Linux - нужны ffmpeg и xrandr, Windows - ffmpeg,
+  (Linux - нужны ffmpeg и xrandr, в Wayland вместо xrandr - GStreamer
+  с PipeWire, Windows - ffmpeg,
   `winget install Gyan.FFmpeg`, macOS 12.3+ - ffmpeg не нужен, нужно
   разрешение на запись экрана для приложения "Бормотограф"):
   дорожки "микрофон", "собеседники", по желанию "вместе".
@@ -104,7 +105,8 @@ sherpa-onnx.
   (или `q`, Ctrl+C, в Linux и macOS - сигнал TERM), файл закрывается правильно.
   `--stop` ждёт конца записи и пишет в stderr "запись остановлена: <файл>";
   без идущей записи - "запись не идёт", код 1.
-  В Wayland пишет только звук.
+  В Wayland экраны выбирают в окне системы при первой записи, дальше выбор
+  запоминается; без GStreamer с PipeWire - только звук.
   Подробно: <https://mbutov.github.io/bormotograf/#record>
 - `bormo transcribe файл...` - аудио/видео
   (ogg, m4a, mp3, wav, mp4, mkv)

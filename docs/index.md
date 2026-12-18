@@ -506,11 +506,27 @@ bormo record --stop     # остановить идущую запись из д
 
 #### Linux
 
-Нужны пакеты `ffmpeg` и `xrandr`
+Нужен пакет `ffmpeg`.
+Звук берётся из PulseAudio или PipeWire (`pipewire-pulse`).
+
+Экран в сеансе X11 пишется напрямую, нужен ещё `xrandr`
 (в Arch - `xorg-xrandr`, в Debian и Ubuntu - `x11-xserver-utils`).
-Звук берётся из PulseAudio или PipeWire (`pipewire-pulse`), экран - через X11.
-В сеансе Wayland `bormo record` пишет только звук,
-экран там записывают OBS Studio или `wf-recorder` (Sway, Hyprland).
+
+В сеансе Wayland программа сама экран снять не может: его отдаёт система
+после того, как вы выберете экраны в её окне
+(портал рабочего стола, `xdg-desktop-portal`).
+Нужен GStreamer с PipeWire: в Debian и Ubuntu - пакеты `gstreamer1.0-tools`
+и `gstreamer1.0-pipewire`, в Arch - `gstreamer` и `gst-plugin-pipewire`,
+в Fedora - `gstreamer1-plugins-base-tools` и `pipewire-gstreamer`.
+
+* В настройках (`bormo record --setup`) - вариант "экраны, которые
+  выберете в окне системы".
+* Окно выбора появляется при первой записи, каждый выбранный экран -
+  отдельная видеодорожка.
+* Дальше система помнит выбор, и запись начинается без окна.
+  Выбрать заново - `bormo record --setup`.
+* Курсор пишется в кадре, если портал это умеет (GNOME, KDE).
+* Проверено в GNOME 46 на Wayland (Ubuntu 24.04).
 
 <a id="record-windows"></a>
 

@@ -10,6 +10,8 @@
 уменьшенный не читается.
 
 Пишет системный ffmpeg: экран в Linux - x11grab, в Windows - gdigrab. В
+сеансе Wayland экран отдаёт портал рабочего стола, кадры читает GStreamer
+(wayland.py). В
 macOS 12.3+ ffmpeg не нужен (#113): экран пишет нативный помощник
 (ScreenCaptureKit), файл - сам bormo через PyAV (avrecord.py); в более старой
 macOS - ffmpeg с avfoundation. Экраны в macOS пишутся по одному: склеить
@@ -38,12 +40,13 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
-from . import audio, models, native
+from . import audio, models, native, wayland
 from .transcribe import MIC_TRACK, MIX_TRACK, THEM_TRACK
 
 AUTO = "auto"
@@ -204,8 +207,10 @@ def desktop(found):
 def can_capture_screen():
     if WINDOWS or MACOS:
         return None
-    if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
-        return "экран пишется только в сеансе X11 (в Wayland - OBS Studio или wf-recorder)"
+    if wayland.session():
+        return wayland.problem()
+    if not os.environ.get("DISPLAY"):
+        return "нет графического сеанса (DISPLAY)"
     if not shutil.which("xrandr"):
         return "нет xrandr: поставьте пакет xorg-xrandr (Arch) или x11-xserver-utils (Debian, Ubuntu)"
     return None
@@ -283,9 +288,16 @@ def setup(previous):
     )
 
     problem = can_capture_screen()
+    settings.pop("portal_token", None)  # экраны в Wayland - выбрать заново
     if problem:
         print(f"\nЭкран: {problem}. Пишется только звук.")
         settings["video"] = "none"
+    elif not (WINDOWS or MACOS) and wayland.session():
+        settings["video"] = choose("Видео:", [
+            ("none", "только звук"),
+            ("wayland", "экраны, которые выберете в окне системы (Wayland), каждый - отдельной дорожкой"),
+        ], previous["video"] if previous["video"] in ("none", "wayland") else "wayland")
+        settings["screens"] = []
     else:
         found = screens()
         width, height, _, _ = desktop(found)
@@ -307,13 +319,13 @@ def setup(previous):
             settings["video"], settings["screens"] = "screens", [s[0] for s in found]
         else:
             settings["video"], settings["screens"] = video, []
-        if settings["video"] != "none":
-            while True:
-                answer = ask("\nКадров в секунду (для показа экрана хватает 15)", settings["fps"])
-                if answer.isdigit() and 1 <= int(answer) <= 120:
-                    settings["fps"] = int(answer)
-                    break
-                print("  нужно число от 1 до 120")
+    if settings["video"] != "none":
+        while True:
+            answer = ask("\nКадров в секунду (для показа экрана хватает 15)", settings["fps"])
+            if answer.isdigit() and 1 <= int(answer) <= 120:
+                settings["fps"] = int(answer)
+                break
+            print("  нужно число от 1 до 120")
 
     settings["dir"] = ask_dir(settings.get("dir"))
     if not (settings["mic"] or settings["speaker"] or settings["video"] != "none"):
@@ -331,11 +343,13 @@ def setup(previous):
 
 def video_inputs(settings):
     """Экраны для записи: [(подпись, ширина, высота, x, y)] в настоящем разрешении."""
-    if settings["video"] == "none":
+    if settings["video"] in ("none", "wayland"):  # в Wayland экраны даёт портал при записи
         return []
     problem = can_capture_screen()
     if problem:
         raise SystemExit(problem)
+    if not (WINDOWS or MACOS) and wayland.session():  # x11grab в Wayland пишет пустоту
+        raise SystemExit("сеанс Wayland, а экраны в настройках - для X11: bormo record --setup")
     found = screens()
     if not found:
         raise SystemExit("не найдено ни одного экрана" + (" (дисплей спит?)" if MACOS else "")
@@ -538,15 +552,24 @@ def hold_sources(settings):
     return conn, {labels[kind]: Path(path) for kind, path in paths.items()}
 
 
-def command(settings, target, feeders=None):
-    """Команда ffmpeg; feeders - [Feeder или JournalFeeder] для звуковых входов (иначе Linux - pulse)."""
-    videos = video_inputs(settings)
+def command(settings, target, feeders=None, screens_in=None):
+    """Команда ffmpeg; feeders - [Feeder или JournalFeeder] для звуковых входов (иначе Linux - pulse).
+
+    screens_in - Wayland: [(подпись, ширина, высота, x, y, канал y4m)] от портала.
+    """
+    videos = [s[:5] for s in screens_in] if screens_in else video_inputs(settings)
     sounds = audio_inputs(settings)
     queue = input_queue()
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n"]
-    for name, w, h, x, y in videos:
+    filters = []
+    for i, (name, w, h, x, y) in enumerate(videos):
         size = f"{w // 2 * 2}x{h // 2 * 2}"  # x264 с yuv420p требует чётных размеров: теряется не больше пикселя
-        if WINDOWS:
+        if screens_in:
+            # время кадра - по часам: GStreamer отдаёт кадры, когда они есть, дорожки не расходятся
+            cmd += queue + ["-use_wallclock_as_timestamps", "1", "-f", "yuv4mpegpipe", "-i", str(screens_in[i][5])]
+            if w % 2 or h % 2:
+                filters.append(f"[{i}:v]crop={w // 2 * 2}:{h // 2 * 2}:0:0[v{i}]")
+        elif WINDOWS:
             cmd += queue + ["-f", "gdigrab", "-framerate", str(settings["fps"]), "-offset_x", str(x),
                             "-offset_y", str(y), "-video_size", size, "-i", "desktop"]
         elif MACOS:
@@ -563,16 +586,18 @@ def command(settings, target, feeders=None):
             cmd += queue + ["-f", "pulse", "-channels", "1", "-i", device.id]
     maps, titles = [], []
     for i, video in enumerate(videos):
-        maps += ["-map", f"{i}:v"]
+        maps += ["-map", f"[v{i}]" if any(f.endswith(f"[v{i}]") for f in filters) else f"{i}:v"]
         titles += [f"-metadata:s:v:{i}", f"title={video[0]}"]
     for i, sound in enumerate(sounds):
         maps += ["-map", f"{len(videos) + i}:a"]
         titles += [f"-metadata:s:a:{i}", f"title={sound[0]}"]
     if settings["mix"] and len(sounds) == 2:
         a, b = len(videos), len(videos) + 1
-        cmd += ["-filter_complex", f"[{a}:a][{b}:a]amix=inputs=2:normalize=0[all]"]
+        filters.append(f"[{a}:a][{b}:a]amix=inputs=2:normalize=0[all]")
         maps += ["-map", "[all]"]
         titles += [f"-metadata:s:a:{len(sounds)}", f"title={MIX_TRACK}"]
+    if filters:
+        cmd += ["-filter_complex", ";".join(filters)]
     cmd += maps + titles
     if videos:
         cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(settings["crf"]), "-pix_fmt", "yuv420p"]
@@ -776,6 +801,57 @@ def said_in(record_path):
         return []
 
 
+def open_screens(settings, keep_token):
+    """Wayland: экраны от портала (в первый раз - окно выбора). Новый ключ портала - в
+    настройки: прежний одноразовый. -> (портал, [(подпись, ширина, высота, x, y, канал)], каталог)"""
+    if not wayland.session():
+        raise SystemExit("в настройках экран через портал Wayland, а сеанс не Wayland: bormo record --setup")
+    problem = wayland.problem()
+    if problem:
+        raise SystemExit(problem)
+    if not settings.get("portal_token"):
+        print("Выберите экраны для записи в окне системы.", file=sys.stderr, flush=True)
+    try:
+        portal = wayland.Portal().open(settings.get("portal_token"))
+    except wayland.PortalError as e:
+        raise SystemExit(f"экран не получен: {e}") from e
+    if portal.token and keep_token:
+        settings["portal_token"] = portal.token
+        with contextlib.suppress(OSError, ValueError):
+            path = config_path()
+            saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {**settings}
+            saved["portal_token"] = portal.token
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    channels = tempfile.mkdtemp(prefix="bormo-record-")
+    screens_in = [(f"экран {i + 1}" if len(portal.streams) > 1 else "экран", w, h, x, y, wayland.fifo(channels, i))
+                  for i, (_node, w, h, x, y) in enumerate(portal.streams)]
+    return portal, screens_in, channels
+
+
+def watch_grabber(grab, channel, proc):
+    """GStreamer упал - остановить запись: иначе ffmpeg ждал бы его кадров вечно."""
+    code = grab.wait()
+    # -SIGPIPE - ffmpeg закрыл канал: запись и так заканчивается
+    if code and code != -signal.SIGPIPE and proc.poll() is None:
+        print(f"\nэкран: GStreamer завершился с кодом {code}, запись останавливается", file=sys.stderr, flush=True)
+        with contextlib.suppress(OSError):  # ffmpeg ещё открывает канал - дать ему конец файла
+            os.close(os.open(channel, os.O_WRONLY | os.O_NONBLOCK))
+        stop_path().touch()
+
+
+def close_screens(portal, grabbers, channels):
+    """Wayland: остановить GStreamer, закрыть сеанс портала, убрать каналы."""
+    for grab in grabbers:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            grab.terminate()
+            grab.wait(timeout=5)
+    if portal:
+        portal.close()
+    if channels:
+        shutil.rmtree(channels, ignore_errors=True)
+
+
 def record(reconfigure=False, out=None):
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
@@ -852,8 +928,15 @@ def record(reconfigure=False, out=None):
         hold_conn = None
         # Windows и macOS: ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
         feeders = [Feeder(device, sink) for (_, device, _), sink in zip(sounds, sinks)] if WINDOWS or MACOS else []
+    portal, grabbers, screens_in, channels = None, [], None, None
     if not use_av:
-        cmd, videos, sounds = command(settings, target, feeders)
+        if settings["video"] == "wayland":
+            portal, screens_in, channels = open_screens(settings, saved is not None or path.exists())
+        try:
+            cmd, videos, sounds = command(settings, target, feeders, screens_in)
+        except BaseException:
+            close_screens(portal, grabbers, channels)
+            raise
 
     print(f"\nЗапись в {target}", file=sys.stderr)
     for label, w, h, *_ in videos:
@@ -887,11 +970,17 @@ def record(reconfigure=False, out=None):
             finally:
                 os.close(fd)
         else:
+            if portal:  # GStreamer пишет в каналы, которые откроет ffmpeg
+                grabbers += [wayland.grabber(portal.fd, node, settings["fps"], screen[5])
+                             for (node, *_), screen in zip(portal.streams, screens_in)]
             proc = subprocess.Popen(cmd)
+        for grab, screen in zip(grabbers, screens_in or []):
+            threading.Thread(target=watch_grabber, args=(grab, screen[5], proc), daemon=True).start()
         if not use_av:
             code = wait(proc, feeders)
     finally:
         clear_pid()
+        close_screens(portal, grabbers, channels)
     for feeder in feeders:
         feeder.close()
     keeper.set()
