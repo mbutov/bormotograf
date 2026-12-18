@@ -351,6 +351,7 @@ def _main():
 
             if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
                 raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")
+            server.check_target(out)
         if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
             from .tts import silero_model
 

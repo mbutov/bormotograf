@@ -350,13 +350,29 @@ class OutputFile:
     def __exit__(self, exc_type, *_):
         import shutil
 
+        keep = False
         try:
             if self.folder and exc_type is None and not self.cancelled and os.path.exists(self.path):
-                shutil.move(self.path, self.target)
+                try:
+                    shutil.move(self.path, self.target)
+                except OSError as e:  # каталог пропал, нет прав, диск полон: готовый файл не выбрасывать
+                    keep = True
+                    raise SystemExit(f"-o: не удалось записать {self.target}: {e.strerror or e}; "
+                                     f"готовый файл - {self.path}") from None
         finally:
-            if self.folder:
+            if self.folder and not keep:
                 shutil.rmtree(self.folder, ignore_errors=True)
         return False
+
+
+def check_target(path):
+    """say -o: каталог файла есть и доступен на запись - проверить до синтеза. Иначе в Linux ошибку
+    дал бы фоновый процесс, а в macOS - перенос готового файла (OutputFile)."""
+    folder = os.path.dirname(path)
+    if not os.path.isdir(folder):
+        raise SystemExit(f"-o: нет каталога {folder}")
+    if not os.access(folder, os.W_OK):
+        raise SystemExit(f"-o: нет прав на запись в {folder}")
 
 
 def request(**message):

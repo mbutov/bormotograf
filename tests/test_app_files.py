@@ -1,5 +1,6 @@
 """macOS (#111): файлы пользователя открывает команда, а не фоновый процесс под Бормотограф.app."""
 
+import errno
 import os
 import shutil
 import tempfile
@@ -39,11 +40,46 @@ class OutputFileTest(unittest.TestCase):
         self.assertFalse(Path(self.target).exists())
         self.assertFalse(os.path.exists(written.folder))
 
+    def test_move_failed_keeps_file(self):
+        """Перенос не удался: готовый файл остаётся, сообщение - где он и почему, без трассировки."""
+        target = str(self.folder / "нет" / "ответ.ogg")
+        with self.assertRaises(SystemExit) as caught, server.OutputFile(target) as written:
+            Path(written.path).write_bytes(b"opus")
+        message = str(caught.exception)
+        self.assertIn(target, message)
+        self.assertIn(written.path, message)
+        self.assertNotIn("\n", message)
+        self.assertEqual(Path(written.path).read_bytes(), b"opus")
+        self.addCleanup(shutil.rmtree, written.folder, True)
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with self.assertRaises(SystemExit) as caught, mock.patch.object(shutil, "move", side_effect=full), \
+                server.OutputFile(self.target) as written:
+            Path(written.path).write_bytes(b"opus")
+        self.assertIn("No space left on device", str(caught.exception))
+        self.assertTrue(Path(written.path).exists())
+        self.addCleanup(shutil.rmtree, written.folder, True)
+
     def test_as_is_elsewhere(self):
         with mock.patch.object(server.sys, "platform", "linux"), server.OutputFile(self.target) as written:
             self.assertEqual(written.path, self.target)
         with server.OutputFile(None) as written:
             self.assertIsNone(written.path)
+
+
+class CheckTargetTest(unittest.TestCase):
+    """say -o: каталог проверяется до синтеза, одинаково в Linux и macOS."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def test_folder_must_exist_and_be_writable(self):
+        server.check_target(os.path.join(self.folder, "ответ.ogg"))
+        missing = os.path.join(self.folder, "нет")
+        with self.assertRaisesRegex(SystemExit, "нет каталога"):
+            server.check_target(os.path.join(missing, "ответ.ogg"))
+        with self.assertRaisesRegex(SystemExit, "нет прав"), mock.patch.object(server.os, "access", return_value=False):
+            server.check_target(os.path.join(self.folder, "ответ.ogg"))
 
 
 class TranscribeCopyTest(unittest.TestCase):

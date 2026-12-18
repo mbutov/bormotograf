@@ -148,6 +148,8 @@ class SayTest(unittest.TestCase):
         with mock.patch("bormotograf.server.answer") as answer:
             code, _, _ = run("say", "-o", "ответ.txt", "текст")
             self.assertIn("-o: файл звука", str(code))
+            code, _, _ = run("say", "-o", os.path.join(os.sep, "нет-такого-каталога", "ответ.ogg"), "текст")
+            self.assertIn("-o: нет каталога", str(code))  # до синтеза, а не ошибкой фонового процесса
             code, _, _ = run("say", "--engine", "piper", "--voice", "xenia", "текст")
             self.assertIn("--engine silero", str(code))
         answer.assert_not_called()
