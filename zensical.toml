@@ -48,6 +48,8 @@ toggle.icon = "lucide/moon"
 toggle.name = "Как в системе"
 
 [project.markdown_extensions]
+# блоки "Напишите агенту": примеры просьб к агенту
+admonition = {}
 attr_list = {}
 md_in_html = {}
 tables = {}
