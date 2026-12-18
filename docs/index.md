@@ -107,35 +107,37 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 Код bormo - Apache 2.0.
 У моделей, голосов и словарей свои лицензии, и часть из них строже.
 
-* Распознавание, детектор речи и разметка по говорящим (GigaAM, Silero VAD,
-  CAM++) - MIT и Apache 2.0, ограничений нет.
-* Голос `denis` - CC0, ограничений нет.
-* Голос по умолчанию `dmitri` - можно и в коммерции, но со ссылкой на данные,
-  на которых он обучен: Hi-Fi TTS (Bakhturina et al., 2021),
+| Компонент | Обычная установка | Лицензия | В коммерческом проекте |
+|---|---|---|---|
+| GigaAM v4, распознавание | ставит | MIT | можно |
+| GigaAM v3, `--asr ru` | нет | MIT | можно |
+| Silero VAD, детектор речи | ставит | MIT | можно |
+| 3D-Speaker CAM++, разметка по говорящим | нет | Apache 2.0 | можно |
+| Голос `dmitri` (по умолчанию) | ставит | записи CC0, основа - Hi-Fi TTS, CC BY 4.0 | можно, со ссылкой на Hi-Fi TTS |
+| Голос `denis` | нет | CC0 | можно |
+| Голос `irina` | нет | записи - неизвестна, основа - некоммерческая | нельзя |
+| Голос `ruslan` | нет | CC BY-NC-SA | нельзя |
+| Голоса Silero | нет | CC BY-NC-SA 4.0 | нельзя |
+| espeak-ng, словарь произношения голосов Piper | ставит | GPL 3.0 | можно, условия GPL - при распространении |
+| num2words, числа словами | ставит | LGPL 2.1 | можно, условия LGPL - при распространении |
+
+* Чего нет в обычной установке, команды докачивают при первом обращении, а
+  `--full` ставит всё сразу.
+  Размеры - в [Модели](#models).
+* Ссылка для `dmitri`: Hi-Fi TTS (Bakhturina et al., 2021),
   <https://www.openslr.org/109/>, CC BY 4.0.
-* Голоса `irina` и `ruslan` и все голоса Silero - только некоммерческое
-  использование.
-  Silero обычная установка не ставит, его ставит ключ `--full` или первый
-  `bormo say --voice xenia`.
-* espeak-ng (словарь произношения голосов Piper) - GPL 3.0, num2words -
-  LGPL 2.1: их условия важны, если вы распространяете bormo или встраиваете
-  его в свой продукт.
+* "При распространении" - условия GPL и LGPL касаются тех, кто
+  распространяет bormo или встраивает его в свой продукт, а не тех, кто им
+  пользуется.
+* Откуда условия голосов - [Синтез](#synthesis).
 
-Откуда условия голосов - [Синтез](#synthesis).
+Остальные библиотеки ограничений не добавляют:
 
-Все компоненты:
-
-* GigaAM - MIT.
-* Silero VAD - MIT.
-* sherpa-onnx - Apache 2.0.
-* 3D-Speaker CAM++ - Apache 2.0.
+* sherpa-onnx, livekit (подавитель эха WebRTC AEC3), huggingface_hub -
+  Apache 2.0.
 * soundcard, PyAV - BSD.
-* livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
   libc - MIT или Apache 2.0.
-* num2words - LGPL 2.1.
-* espeak-ng - GPL 3.0.
-* Голоса Piper и Silero TTS - см. выше и [Синтез](#synthesis).
 
 <a id="install-manual"></a>
 
