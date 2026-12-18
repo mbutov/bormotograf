@@ -1,0 +1,5 @@
+/* имена команд и моделей в первой колонке таблиц не переносятся посередине (transcrib-e) */
+.md-typeset table:not([class]) td:first-child code {
+  white-space: nowrap;
+  word-break: keep-all;
+}

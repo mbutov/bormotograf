@@ -10,6 +10,8 @@ copyright = "Copyright &copy; 2026 Maxim Butov, Apache License 2.0"
 repo_url = "https://github.com/mbutov/bormotograf"
 repo_name = "mbutov/bormotograf"
 edit_uri = "edit/main/docs/"
+# свои стили поверх темы
+extra_css = ["assets/extra.css"]
 docs_dir = "docs"
 site_dir = "local/site"
 
