@@ -3,3 +3,6 @@ contact_links:
   - name: Документация
     url: https://mbutov.github.io/bormotograf/
     about: Установка, команды, устройства по системам, частые проблемы.
+  - name: Уязвимость
+    url: https://github.com/mbutov/bormotograf/security/advisories/new
+    about: Приватно, не открытой задачей. Подробнее - SECURITY.md.
