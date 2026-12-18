@@ -50,6 +50,8 @@ attr_list = {}
 md_in_html = {}
 tables = {}
 toc.permalink = true
+# в оглавлении слева - только разделы ## и ###, без мелких ####
+toc.toc_depth = 3
 # адреса разделов из русских заголовков: #установка, а не #_2
 toc.slugify.object = "pymdownx.slugs.slugify"
 toc.slugify.kwds.case = "lower"

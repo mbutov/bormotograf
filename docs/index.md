@@ -9,6 +9,18 @@ description: "Бормотограф (bormo) - распознавание и с�
 Звук никуда не отправляется и сохраняется только по команде `bormo record`.
 Работает в Linux, macOS и Windows.
 
+Быстрый старт в Linux и macOS (Windows - см. [Установка](#install)):
+
+```bash
+curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh
+bormo check   # проверить звук: фраза в динамиках, ответьте "раз, два, три"
+bormo chat    # говорите - фразы появляются текстом, Ctrl+C - выход
+```
+
+GPU не нужен, модели займут около 320 МБ, Python и uv установщик ставит сам.
+Код - Apache 2.0, но у части голосов свои условия: можно ли в коммерческом
+проекте - [Лицензии](#licenses).
+
 * Записи встреч и голосовые в текст, с разметкой по говорящим и с именами тех,
   чьи голоса bormo уже знает: [transcribe](#transcribe).
 * Голосовой ввод: фразы с микрофона текстом, как только вы их договорили,
@@ -69,6 +81,43 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 Проверка: `bormo devices` показывает, какие устройства звука видны.
 Подключить bormo к агенту (Claude Code, Codex, Claude Desktop и др.) -
 [Работа с агентом](#agents).
+
+<a id="licenses"></a>
+
+### Лицензии и коммерческое использование
+
+Код bormo - Apache 2.0.
+У моделей, голосов и словарей свои лицензии, и часть из них строже.
+
+* Распознавание, детектор речи и разметка по говорящим (GigaAM, Silero VAD,
+  CAM++) - MIT и Apache 2.0, ограничений нет.
+* Голос `denis` - CC0, ограничений нет.
+* Голос по умолчанию `dmitri` - можно и в коммерции, но со ссылкой на данные,
+  на которых он обучен: Hi-Fi TTS (Bakhturina et al., 2021),
+  <https://www.openslr.org/109/>, CC BY 4.0.
+* Голоса `irina` и `ruslan` и все голоса Silero - только некоммерческое
+  использование.
+  Silero обычная установка не ставит, его ставит ключ `--full` или первый
+  `bormo say --voice xenia`.
+* espeak-ng (словарь произношения голосов Piper) - GPL 3.0, num2words -
+  LGPL 2.1: их условия важны, если вы распространяете bormo или встраиваете
+  его в свой продукт.
+
+Откуда условия голосов - [Синтез](#synthesis).
+
+Все компоненты:
+
+* GigaAM - MIT.
+* Silero VAD - MIT.
+* sherpa-onnx - Apache 2.0.
+* 3D-Speaker CAM++ - Apache 2.0.
+* soundcard, PyAV - BSD.
+* livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
+* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
+  libc - MIT или Apache 2.0.
+* num2words - LGPL 2.1.
+* espeak-ng - GPL 3.0.
+* Голоса Piper и Silero TTS - см. выше и [Синтез](#synthesis).
 
 <a id="install-manual"></a>
 
@@ -1565,25 +1614,6 @@ bormo say --voice xenia "текст"
 * Если torch уже стоит, он остаётся и после `bormo update`.
 * Фоновый процесс после установки torch перезапускается сам: он замечает,
   что набор пакетов изменился.
-
-<a id="licenses"></a>
-
-## Лицензии компонентов
-
-* GigaAM - MIT.
-* Silero VAD - MIT.
-* sherpa-onnx - Apache 2.0.
-* 3D-Speaker CAM++ - Apache 2.0.
-* soundcard, PyAV - BSD.
-* livekit (подавитель эха WebRTC AEC3), huggingface_hub - Apache 2.0.
-* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
-  libc - MIT или Apache 2.0.
-* num2words - LGPL 2.1.
-* espeak-ng (словарь произношения для голосов Piper) - GPL 3.0.
-* Голоса Piper и Silero TTS - см.
-  [Синтез](#synthesis).
-  Ссылка для `dmitri`: Hi-Fi TTS (Bakhturina et al., 2021),
-  <https://www.openslr.org/109/>, CC BY 4.0.
 
 <a id="feedback"></a>
 
