@@ -49,6 +49,12 @@ class RedactTest(unittest.TestCase):
         self.assertNotIn("предлагаю", clean)
         self.assertIn("подписчикам: <текст>", clean)
 
+    def test_url_credentials(self):
+        clean = report.redact("зеркало https://ivan:pa55word@mirror.example.org/hf недоступно\n")
+        self.assertNotIn("ivan", clean)
+        self.assertNotIn("pa55word", clean)
+        self.assertIn("https://<...>@<host>/hf", clean)
+
 
 class ErrorsLogTest(ReportCase):
     def crash(self, error):
@@ -88,10 +94,7 @@ class BuildTest(ReportCase):
         (self.home / "server.log").write_text("# hub: out: фраза 1 отдана 1 подписчикам: {None: 'секрет'}\n",
                                               encoding="utf-8")
         report.record_error(["transcribe", "встреча.mp3"], OSError("диск"))
-        with mock.patch.object(report, "_devices", lambda: print("Входы (--mic):\n  Гарнитура")), \
-                mock.patch("bormotograf.server.status", lambda: print("фоновый процесс не запущен")), \
-                mock.patch.object(report, "_models", return_value="* распознавание ru-en: есть в кэше HF"):
-            text = report.build()
+        text = self.build()
         for section in ("## Версии", "## Фоновый процесс", "## Устройства", "## Модели", "## Последние ошибки (1)",
                         "## Журнал фонового процесса"):
             self.assertIn(section, text)
@@ -99,6 +102,42 @@ class BuildTest(ReportCase):
         self.assertIn("bormo transcribe <файл .mp3>", text)
         self.assertNotIn("секрет", text)
         self.assertNotIn("Иванов", text)
+        self.assertIn("## Подключения к агентам\n\nскилл: ~/.agents/skills/bormo, версия 0.15.0\n", text)
+
+    def build(self):
+        """Отчёт без настоящих устройств, фонового процесса, моделей и агентов этой машины."""
+        with mock.patch.object(report, "_devices", lambda: print("Входы (--mic):\n  Гарнитура")), \
+                mock.patch("bormotograf.server.status", lambda: print("фоновый процесс не запущен")), \
+                mock.patch.object(report, "_models", return_value="* распознавание ru-en: есть в кэше HF"), \
+                mock.patch.object(report, "_agents", lambda: print("скилл: ~/.agents/skills/bormo, версия 0.15.0")):
+            return report.build()
+
+    def variables(self, env):
+        """Раздел "Переменные" отчёта при таком окружении (BORMO_* и HF_* снаружи теста убраны)."""
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("BORMO_", "HF_"))}
+        with mock.patch.dict(os.environ, {**clean, "BORMO_MODELS": str(self.home), **env}, clear=True):
+            text = self.build()
+        return text.split("## Переменные\n\n", 1)[1].split("\n## ", 1)[0]
+
+    def test_variables_allowlist(self):
+        section = self.variables({
+            "BORMO_ASR": "ru", "BORMO_MIC_GAIN": "auto", "BORMO_THREADS": "2", "BORMO_NO_SERVER": "1",
+            "BORMO_MODELS": str(Path.home() / "модели"), "HF_HUB_OFFLINE": "1",
+            "HF_ENDPOINT": "https://ivan:pa55word@mirror.example.org",
+            "BORMO_SUPERVISOR": "40123:ключ-сторожа", "BORMO_WORKER_ID": "abc", "BORMO_TEST_AUDIO": "1",
+            "BORMO_API_TOKEN": "t0ken", "BORMO_SECRET": "s3cret", "HF_TOKEN": "hf_x",
+            "BORMO_NEW_SETTING": "/личный/путь",
+        })
+        for line in ("* BORMO_ASR=ru", "* BORMO_MIC_GAIN=auto", "* BORMO_THREADS=2", "* BORMO_NO_SERVER=1",
+                     "* BORMO_MODELS=~/модели", "* HF_HUB_OFFLINE=1", "* HF_ENDPOINT=https://<...>@mirror.example.org",
+                     "* BORMO_NEW_SETTING задана (значение не показывается)"):
+            self.assertIn(line, section.splitlines())
+        for leak in ("SUPERVISOR", "40123", "ключ-сторожа", "WORKER_ID", "BORMO_TEST", "TOKEN", "t0ken", "SECRET",
+                     "s3cret", "hf_x", "ivan", "pa55word", "/личный/путь"):
+            self.assertNotIn(leak, section)
+
+    def test_service_variables_not_even_named(self):
+        self.assertEqual(self.variables({"BORMO_SUPERVISOR": "1:k"}), f"* BORMO_MODELS={self.home}\n")
 
     def test_run_writes_file_and_prints_form(self):
         out = io.StringIO()

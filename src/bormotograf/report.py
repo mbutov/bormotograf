@@ -6,10 +6,10 @@ errors.log в каталоге bormotograf: время, версия, систе
 сообщить.
 
 `bormo report` собирает отчёт для задачи в один файл Markdown: версии,
-модели, фоновый процесс, устройства, переменные BORMO_*, последние ошибки и
-конец журнала фонового процесса. Сам ничего не отправляет: --open открывает
-форму задачи на GitHub, файл прикладывает пользователь. --idea - форма
-улучшения, без отчёта.
+модели, фоновый процесс, устройства, переменные окружения (только нужные для
+разбора ошибок, без ключей), последние ошибки и конец журнала фонового
+процесса. Сам ничего не отправляет: --open открывает форму задачи на GitHub,
+файл прикладывает пользователь. --idea - форма улучшения, без отчёта.
 
 В отчёт не попадают текст фраз и ответов, звук, расшифровки, отпечатки
 голосов и ключ фонового процесса; домашний каталог - "~", машины --ssh и
@@ -43,6 +43,17 @@ SAFE_OPTIONS = {"--asr", "--engine", "--speed", "--mic-gain", "--num-speakers", 
                 "--check-period"}
 # строки журнала фонового процесса с текстом фраз (отладка BORMO_DEBUG): после метки - текст
 TEXT_MARKERS = ("отброшена: ", "подписчикам: ")
+# переменные, которые bormo читает и которые помогают разобрать ошибку: в отчёт - со значением.
+# Пути потом проходят redact (домашний каталог, имя пользователя), из адреса зеркала HF убираются
+# имя и пароль; имена устройств (BORMO_MIC, BORMO_SPEAKER) и так есть в разделе "Устройства".
+ENV_SHOWN = ("BORMO_ASR", "BORMO_MIC", "BORMO_SPEAKER", "BORMO_MIC_GAIN", "BORMO_THREADS", "BORMO_SERVE_IDLE",
+             "BORMO_NO_SERVER", "BORMO_NO_UPDATE_CHECK", "BORMO_DEBUG", "BORMO_MODELS", "BORMO_NATIVE",
+             "BORMO_NATIVE_APP", "HF_HUB_OFFLINE", "HF_ENDPOINT", "HF_HOME", "HF_HUB_CACHE")
+# служебные переменные фонового процесса (BORMO_SUPERVISOR - порт и ключ сторожа) и тестов:
+# в отчёт не попадают даже именем
+ENV_HIDDEN = ("BORMO_SUPERVISOR", "BORMO_WORKER_ID", "BORMO_TEST_")
+# прочие BORMO_* с такими словами в имени - тоже не попадают: похожи на ключи
+SECRET_WORDS = ("TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED")
 
 
 def errors_path():
@@ -129,6 +140,7 @@ def redact(text):
     for variant in {home, home.replace("\\", "/"), home.replace("/", "\\")}:
         if len(variant) > 1:
             text = text.replace(variant, "~")
+    text = re.sub(r"\b([a-zA-Z][\w+.-]*://)[^\s/@<>]+@[\w.-]+", r"\1<...>@<host>", text)  # имя и пароль в адресе
     text = re.sub(r"\b[\w.-]+@[\w.-]+\b", "<host>", text)
     text = re.sub(r"(# ssh )[^\s:]+:", r"\1<host>:", text)
     with contextlib.suppress(Exception):
@@ -236,8 +248,6 @@ def build():
     """Текст отчёта (Markdown), уже без личного."""
     from . import server
 
-    env = [f"* {k}={v}" for k, v in sorted(os.environ.items())
-           if k.startswith(("BORMO_", "HF_HUB_OFFLINE", "HF_ENDPOINT")) and "TOKEN" not in k]
     errors = _errors()
     parts = [
         "# Отчёт bormo",
@@ -275,7 +285,7 @@ def build():
         "",
         "## Переменные",
         "",
-        "\n".join(env) or "нет",
+        _environment(),
         "",
         f"## Последние ошибки ({len(errors)})",
         "",
@@ -288,6 +298,23 @@ def build():
                   str(entry.get("traceback", "")).rstrip(), "```", ""]
     parts += ["", f"## Журнал фонового процесса (последние {LOG_LINES} строк)", "", "```", _log_tail(), "```", ""]
     return redact("\n".join(parts))
+
+
+def _environment():
+    """Раздел "Переменные": разрешённые - со значением, прочие BORMO_* - только именем."""
+    lines = []
+    for name, value in sorted(os.environ.items()):
+        if name in ENV_SHOWN:
+            lines.append(f"* {name}={_without_userinfo(value) if name == 'HF_ENDPOINT' else value}")
+        elif (name.startswith("BORMO_") and not name.startswith(ENV_HIDDEN)
+              and not any(word in name for word in SECRET_WORDS)):
+            lines.append(f"* {name} задана (значение не показывается)")
+    return "\n".join(lines) or "нет"
+
+
+def _without_userinfo(url):
+    """Адрес без имени и пароля (https://user:pass@host -> https://<...>@host): хост зеркала нужен для разбора."""
+    return re.sub(r"^([a-zA-Z][\w+.-]*://)?[^\s/@]+@", r"\1<...>@", url)
 
 
 def _agents():
