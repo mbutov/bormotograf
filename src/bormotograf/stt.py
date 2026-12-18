@@ -58,10 +58,11 @@ def _vad(max_speech=20.0):
 
 
 # Английские междометия, которые GigaAM (модель ru-en) пишет на кашле, вздохах
-# и коротких "угу" слушателей: на созвонах это до 15% фраз. Фраза только из них
-# (и частых английских слов, см. COMMON_EN) отбрасывается.
-FILLERS = {"mm", "mhm", "hmm", "mm-hmm", "uh-huh", "uh", "um", "ah", "oh", "ohh", "huh",
-           "okay", "ok", "yeah", "yep", "yup", "hm", "mmm", "you"}
+# и коротких "угу" слушателей: на созвонах это до 15% фраз. Фраза только из
+# INTERJECTIONS отбрасывается всегда, из них и частых английских слов (COMMON_EN) -
+# если сказана нечётко, см. is_noise().
+INTERJECTIONS = {"mm", "mhm", "hmm", "mm-hmm", "uh-huh", "uh", "um", "ah", "oh", "ohh", "huh", "hm", "mmm"}
+FILLERS = INTERJECTIONS | {"okay", "ok", "yeah", "yep", "yup", "you"}
 
 
 # Частые английские слова: из них GigaAM складывает выдуманные фразы на
@@ -83,11 +84,33 @@ i'm it's don't that's gonna gon wanna gotta
 
 
 def is_filler(text):
-    """Фраза без русских слов и цифр только из междометий и частых английских слов - шум."""
+    """Фраза без русских слов и цифр только из междометий и частых английских слов:
+    возможная выдумка модели, решает is_noise()."""
     if re.search(r"[а-яёА-ЯЁ0-9]", text):
         return False
     words = re.findall(r"[a-z]+(?:['-][a-z]+)*", text.lower())
     return bool(words) and all(w in FILLERS or w in COMMON_EN for w in words)
+
+
+# Чётко сказанная фраза из частых английских слов - настоящая реплика ("Yes.",
+# "Thank you.", "What do you mean?"), а не выдумка модели. Замер на записях
+# рабочих созвонов (3.7 ч, 5800 фраз): из 305 фраз, которые отбрасывал прежний
+# фильтр (все - выдумки на русской речи и шуме), чёткими считаются 3, с порогами
+# мягче (10 окон, -0.5) - 9. Синтезированные английские реплики проходят в 103
+# случаях из 142: фразы из нескольких слов - почти все, отдельные "Yes.", "No.",
+# "Okay." - около половины: у тихих и коротких мало окон речи.
+CLEAR_WINDOWS = 12  # окон Silero по 32 мс с речью: от 0.4 с
+CLEAR_LOG_PROB = -0.45  # средний логарифм вероятности токенов
+
+
+def is_noise(text, windows, log_prob):
+    """Отбросить фразу как выдумку модели: только междометия - всегда, только частые
+    английские слова - если сказаны нечётко (мало окон речи Silero или модель не уверена)."""
+    if not is_filler(text):
+        return False
+    if all(w in INTERJECTIONS for w in re.findall(r"[a-z]+(?:['-][a-z]+)*", text.lower())):
+        return True
+    return windows < CLEAR_WINDOWS or log_prob < CLEAR_LOG_PROB
 
 
 class Recognizer:
@@ -120,12 +143,16 @@ class Recognizer:
         self._recognizer.decode_stream(stream)
         result = stream.result
         text = result.text.strip()
+        if not text:
+            return ""
+        windows = self._speech_windows(audio)
+        log_prob = float(np.mean(result.ys_log_probs))
         # На кашле и стуке клавиш GigaAM "слышит" "Okay." и т.п. Отбрасываем,
         # только когда и Silero не слышит речи, и модель не уверена: у речи
         # от 13 окон и уверенность от -0.43, у шума 0 окон и ниже -0.98.
-        if text and self._speech_windows(audio) < 3 and np.mean(result.ys_log_probs) < -0.7:
+        if windows < 3 and log_prob < -0.7:
             return ""
-        return "" if is_filler(text) else text
+        return "" if is_noise(text, windows, log_prob) else text
 
 
 def split(audio):
