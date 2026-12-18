@@ -311,6 +311,48 @@ class SlowSubscriberTest(unittest.TestCase):
                 time.sleep(0.05)
 
 
+class BacklogTest(unittest.TestCase):
+    """Пропущенные фразы подписчику пишутся без общей блокировки: поток рассылки их не ждёт."""
+
+    def test_backlog_does_not_hold_delivery(self):
+        text = "ф" * 32768  # 64 КБ: накопленное не помещается в буферы сокетов
+        backlog = [{"note": "источник переподключён"}] + [{"t": float(i), "who": "mic", "text": text}
+                                                          for i in reversed(range(200))]
+        sends = []
+
+        class FakeHub:
+            def subscribe(self, specs, send, *args):
+                for event in backlog:  # пропущенное - ещё до ответа на подписку
+                    send(event)
+                sends.append(send)
+                return 1, {"mic": "микрофон"}, {}
+
+            def unsubscribe(self, sid):
+                pass
+
+            def close(self, reason):
+                pass
+
+        server = Server(lambda *a: ([], 1), lambda *a, **k: False, lambda *a: None, 30, None, None, FakeHub())
+        threading.Thread(target=server.run, daemon=True).start()
+        self.addCleanup(server.stopping.set)
+        conn = socket.socket()
+        self.addCleanup(conn.close)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)  # до соединения: после него Linux мог застрять
+        conn.connect(("127.0.0.1", server.port))
+        conn.sendall((json.dumps({"cmd": "listen", "key": server.key}) + "\n").encode())
+        reader = conn.makefile(encoding="utf-8")
+        self.assertTrue(json.loads(reader.readline())["ok"])  # ответ ушёл - накопленное пишется, клиент не читает
+        fresh = [{"t": 1000.0 + i, "who": "mic", "text": "новая"} for i in range(3)]
+        delivery = threading.Thread(target=lambda: [sends[0](event) for event in fresh], daemon=True)
+        delivery.start()
+        delivery.join(10)
+        self.assertFalse(delivery.is_alive(), "поток рассылки ждал, пока клиент дочитает накопленное")
+        got = [json.loads(reader.readline()) for _ in range(len(backlog) + len(fresh))]
+        self.assertEqual(got[0], backlog[0])  # сначала не фразы, потом фразы по времени, потом новые
+        self.assertEqual([e["t"] for e in got[1:]], [float(i) for i in range(200)] + [e["t"] for e in fresh])
+
+
 class OtherVersionTest(unittest.TestCase):
     """Процесс другой версии со слушающими клиентами не останавливается (#80)."""
 

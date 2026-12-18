@@ -827,13 +827,16 @@ class Server:
 
         def answer(first):
             nonlocal held
+            # под блокировкой - только забрать накопленное: писать под ней - поток рассылки ждал бы в send()
+            # клиента, который не читает. Новые фразы тем временем копятся в outbox, а поток записи
+            # запускается после answer(), то есть они уйдут после накопленного; outbox переполнится - drop()
+            with lock:
+                events, held = held, None
             try:
-                with lock:
-                    events, held = held, None
-                    write(first)
-                    phrases = sorted((e for e in events if "t" in e), key=lambda e: e["t"])
-                    for event in [e for e in events if "t" not in e] + phrases:
-                        write(event)
+                write(first)
+                phrases = sorted((e for e in events if "t" in e), key=lambda e: e["t"])
+                for event in [e for e in events if "t" not in e] + phrases:
+                    write(event)
             except OSError:
                 pass
 
