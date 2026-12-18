@@ -30,6 +30,9 @@ elif cmd == "chat" and "пауза" in args:  # реплика с паузой �
     time.sleep(0.3)
     print("[10:00:03] а потом прогони тесты", flush=True)
     time.sleep(60)
+elif cmd == "chat" and "тихо" in args:  # пользователь молчит
+    print("# слушаю: тест", file=sys.stderr, flush=True)
+    time.sleep(60)
 elif cmd == "chat":
     print("# слушаю: тест", file=sys.stderr, flush=True)
     time.sleep(0.2)
@@ -338,6 +341,84 @@ class McpTest(unittest.TestCase):
         self.assertIn("расшифровка звонка", text)
         self.tool("live_stop")
         self.assertFalse(self.tool("listen", timeout=0.3)[1])
+
+    def test_parallel_listen_starts_one_chat(self):
+        """Два listen одновременно: один `bormo chat`, второй не остаётся сиротой с микрофоном."""
+        contended = threading.Event()  # второй вызов ждёт блокировку состояния
+        self.server.state = ContendedLock(contended.set)
+        procs, spawn = [], self.server.spawn
+
+        def fake_spawn(args, **kwargs):
+            if args[0] == "chat" and not procs:
+                # первый вызов на полпути к запуску: дождаться, пока второй дойдёт до проверки
+                # (с блокировкой - упрётся в неё, без блокировки - сам запустит chat)
+                contended.wait(5)
+            proc = spawn(args, **kwargs)
+            procs.append(proc)
+            contended.set()
+            return proc
+
+        self.server.spawn = fake_spawn
+        first = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 0.3}})
+        second = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 0.3}})
+        for id_ in (first, second):
+            self.assertFalse(self.answer(id_)["result"]["isError"])
+        self.assertEqual(len(procs), 1)
+        self.assertEqual(self.tool("stop_listening")[0], "микрофон закрыт")
+        self.assertIsNotNone(procs[0].poll())
+
+    def test_live_stop_during_live_read(self):
+        """live_stop, пока live_read ждёт фразы: live_read кончается сообщением, а не ошибкой сервера."""
+        self.assertFalse(self.tool("live_start")[1])
+        self.assertEqual(self.tool("live_read", wait=3)[0], "[10:00:00 собеседник] здравствуйте")
+        stream, waiting = self.server.live, threading.Event()
+        wait_lines = stream.wait_lines
+
+        def wait_and_signal(*args):
+            waiting.set()
+            return wait_lines(*args)
+
+        stream.wait_lines = wait_and_signal
+        read = self.send("tools/call", {"name": "live_read", "arguments": {"wait": 30}})
+        self.assertTrue(waiting.wait(5))
+        self.assertIn("расшифровка остановлена", self.tool("live_stop")[0])
+        result = self.answer(read)["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertIn("расшифровка остановлена", result["content"][0]["text"])
+
+    def test_stop_listening_during_listen(self):
+        """stop_listening, пока listen ждёт: listen кончается сообщением, а не ошибкой."""
+        started, spawn = threading.Event(), self.server.spawn
+
+        def fake_spawn(args, **kwargs):
+            proc = spawn([*args, "--mic", "тихо"], **kwargs)
+            started.set()
+            return proc
+
+        self.server.spawn = fake_spawn
+        listen = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30}})
+        self.assertTrue(started.wait(5))
+        self.assertEqual(self.tool("stop_listening")[0], "микрофон закрыт")
+        result = self.answer(listen)["result"]
+        self.assertFalse(result["isError"], result)
+        self.assertIn("микрофон закрыт", result["content"][0]["text"])
+
+
+class ContendedLock:
+    """Блокировка, которая сообщает, что её ждёт другой поток."""
+
+    def __init__(self, on_wait):
+        self.lock = threading.Lock()
+        self.on_wait = on_wait
+
+    def __enter__(self):
+        if not self.lock.acquire(blocking=False):
+            self.on_wait()
+            self.lock.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.lock.release()
 
 
 

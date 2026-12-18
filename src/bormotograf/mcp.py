@@ -420,6 +420,7 @@ class Stream:
         self.err = []
         self.cond = threading.Condition()
         self.used = time.monotonic()
+        self.stopped = False  # остановлен сервером (stop_listening, live_stop), а не упал сам
         # chat --speech-events: пользователь говорит, а строки ещё нет - реплика не кончилась
         self.speaking, self.speech_start, self.speech_end = False, 0.0, 0.0
         self.readers = [threading.Thread(target=self._read, args=(pipe, into), daemon=True)
@@ -506,6 +507,7 @@ class Stream:
                     raise Cancelled
 
     def stop(self):
+        self.stopped = True
         if self.alive():
             self.proc.terminate()  # bormo закрывает файл расшифровки по SIGTERM
             try:
@@ -525,6 +527,10 @@ class Server:
         self.write = write or self._stdout
         self.cwd = cwd
         self.lock = threading.Lock()
+        # listener, mic, listen_options, live, live_out: вызовы идут каждый в своём потоке, проверка
+        # и запуск chat или live - под этой блокировкой, иначе два вызова запустят два процесса.
+        # Долгие ожидания (фразы listen, готовность live) - без неё, по своей ссылке на Stream
+        self.state = threading.Lock()
         self.calls = {}
         self.listener = None
         self.mic = None
@@ -646,8 +652,10 @@ class Server:
         self.closed.set()
         for call in list(self.calls.values()):
             call.cancel()
-        for stream in (self.listener, self.live):
-            if stream:
+        with self.state:
+            streams = [stream for stream in (self.listener, self.live) if stream]
+            self.listener = self.live = None
+            for stream in streams:
                 stream.stop()
 
     # --- инструменты ------------------------------------------------------
@@ -676,44 +684,56 @@ class Server:
         return said.strip() or "сказано"  # перебили (listen с interrupt) - так и скажет
 
     def listen(self, call, timeout=50, pause=2.0, mic=None, interrupt=False, voice=None):
-        if self.live and self.live.alive():
-            raise ToolError("идёт расшифровка звонка: listen слышал бы реплики собеседникам как "
-                            "указания агенту. Управлять агентом во время звонка - текстом, "
-                            "после звонка - live_stop")
         options = (interrupt, voice)
-        if not (self.listener and self.listener.alive() and mic in (None, self.mic)
-                and options == self.listen_options):
-            self.stop_listening(call)
-            args = ["chat", "--speech-events", *(["--mic", mic] if mic else []),
-                    *(["--interrupt"] if interrupt else []),
-                    *(["--voice", voice] if voice else [])]
-            self.listener = Stream(self.spawn(args), "chat")
-            self.mic = mic
-            self.listen_options = options
-        stream = self.listener
-        stream.used = time.monotonic()
+        with self.state:
+            if self.closed.is_set():
+                raise Cancelled
+            if self.live and self.live.alive():
+                raise ToolError("идёт расшифровка звонка: listen слышал бы реплики собеседникам как "
+                                "указания агенту. Управлять агентом во время звонка - текстом, "
+                                "после звонка - live_stop")
+            if not (self.listener and self.listener.alive() and mic in (None, self.mic)
+                    and options == self.listen_options):
+                self._stop_listener()
+                args = ["chat", "--speech-events", *(["--mic", mic] if mic else []),
+                        *(["--interrupt"] if interrupt else []),
+                        *(["--voice", voice] if voice else [])]
+                self.listener = Stream(self.spawn(args), "chat")
+                self.mic = mic
+                self.listen_options = options
+            stream = self.listener  # своя ссылка: stop_listening из другого вызова не уберёт её из-под ног
+            stream.used = time.monotonic()
         call.progress("слушаю")
         lines = stream.wait_lines(call, timeout, pause)
         if not stream.alive() and not lines:
+            if stream.stopped:  # закрыли другим вызовом (stop_listening, live_start, listen с другим mic)
+                return "микрофон закрыт другим вызовом, пока listen ждал фразу"
             raise ToolError(stream.failure())
         if lines:
             return "\n".join(lines)
         return "\n".join([f"за {timeout:g} с пользователь ничего не сказал", *stream.notes()])
 
     def stop_listening(self, call=None):
-        if self.listener and self.listener.alive():
-            self.listener.stop()
-            self.listener = None
-            return "микрофон закрыт"
-        self.listener = None
-        return "микрофон и так не слушается"
+        with self.state:
+            stopped = self._stop_listener()
+        return "микрофон закрыт" if stopped else "микрофон и так не слушается"
+
+    def _stop_listener(self):
+        """Остановить chat, если он работает; только под self.state. True - было что остановить."""
+        stream, self.listener = self.listener, None
+        if stream and stream.alive():
+            stream.stop()
+            return True
+        return False
 
     def _close_idle_mic(self):
         while not self.closed.wait(10):
-            stream = self.listener
-            # пока идёт любой вызов, не закрывать: listen обновит used сам
-            if stream and stream.alive() and not self.calls and time.monotonic() - stream.used > LISTEN_IDLE_S:
-                self.stop_listening()
+            with self.state:
+                stream = self.listener
+                # пока идёт любой вызов, не закрывать: listen обновит used сам
+                if (stream and stream.alive() and not self.calls
+                        and time.monotonic() - stream.used > LISTEN_IDLE_S):
+                    self._stop_listener()
 
     def transcribe(self, call, files, speakers=False, num_speakers=0, timestamps=True, out=None):
         paths = [_path(f) for f in files]
@@ -763,48 +783,68 @@ class Server:
         return out or f"имена подставлены в {_path(transcript)}"
 
     def live_start(self, call, out=None, mic=None, speaker=None, me=None, them=None):
-        if self.live and self.live.alive():
-            raise ToolError(f"расшифровка уже идёт в {self.live_out}, live_stop - остановить")
-        self.stop_listening()  # реплики собеседникам - не указания агенту
-        folder = Path(self.cwd or os.getcwd())
-        if not os.access(folder, os.W_OK) or folder == Path(folder.anchor):
-            folder = Path.home()
-        self.live_out = (_new_file(out, TEXT_SUFFIXES, "out") if out
-                         else _free_path(folder / f"live-{datetime.now():%Y-%m-%d-%H%M}.txt"))
-        args = ["live", "-o", str(self.live_out)]
-        for key, value in (("--mic", mic), ("--speaker", speaker), ("--me", me), ("--them", them)):
-            if value:
-                args += [key, value]
-        self.live = Stream(self.spawn(args), "live")
+        with self.state:
+            if self.closed.is_set():
+                raise Cancelled
+            if self.live and self.live.alive():
+                raise ToolError(f"расшифровка уже идёт в {self.live_out}, live_stop - остановить")
+            self._stop_listener()  # реплики собеседникам - не указания агенту
+            folder = Path(self.cwd or os.getcwd())
+            if not os.access(folder, os.W_OK) or folder == Path(folder.anchor):
+                folder = Path.home()
+            target = (_new_file(out, TEXT_SUFFIXES, "out") if out
+                      else _free_path(folder / f"live-{datetime.now():%Y-%m-%d-%H%M}.txt"))
+            args = ["live", "-o", str(target)]
+            for key, value in (("--mic", mic), ("--speaker", speaker), ("--me", me), ("--them", them)):
+                if value:
+                    args += [key, value]
+            # пока live запускается, он уже в self.live: второй live_start и listen его видят
+            stream = self.live = Stream(self.spawn(args), "live")
+            self.live_out = target
         try:
             # live печатает устройства, загрузив модель; другие строки "# " (HF недоступен,
             # связь с фоновым процессом) - не они (#143)
             labels = (them or "собеседник", me or "я")
-            devices = self.live.wait_err(call, [f"# {label}: " for label in labels], LIVE_START_S)
+            devices = stream.wait_err(call, [f"# {label}: " for label in labels], LIVE_START_S)
         except Cancelled:  # клиент отменил вызов: не оставлять расшифровку работать без его ведома
-            self.live.stop()
-            self.live = None
+            self._drop_live(stream)
             raise
-        if not self.live.alive():
-            self.live.stop()
-            raise ToolError(self.live.failure())
-        return "\n".join([f"расшифровка идёт, файл {self.live_out}", *devices])
+        if not stream.alive():
+            stopped = stream.stopped  # live_stop из другого вызова, пока live запускался
+            self._drop_live(stream)
+            if stopped:
+                raise ToolError("расшифровку остановили (live_stop), пока она запускалась")
+            raise ToolError(stream.failure())
+        return "\n".join([f"расшифровка идёт, файл {target}", *devices])
+
+    def _drop_live(self, stream):
+        """Остановить свой live; self.live убрать, только если это он, а не live другого вызова."""
+        with self.state:
+            if self.live is stream:
+                self.live = None
+            stream.stop()
 
     def live_read(self, call, wait=0):
-        if not self.live:
+        with self.state:
+            stream = self.live  # своя ссылка: live_stop из другого вызова не уберёт её из-под ног
+        if not stream:
             raise ToolError("расшифровка не запущена: live_start")
-        lines = self.live.wait_lines(call, wait) if wait else self.live.take()
-        if not self.live.alive() and not lines:
-            raise ToolError(f"расшифровка остановилась: {self.live.failure()}")
-        return "\n".join(lines) if lines else "\n".join(["новых фраз нет", *self.live.notes()])
+        lines = stream.wait_lines(call, wait) if wait else stream.take()
+        if stream.stopped:  # live_stop из другого вызова - не ошибка расшифровки
+            return "\n".join([*lines, "# расшифровка остановлена: live_stop"])
+        if not stream.alive() and not lines:
+            raise ToolError(f"расшифровка остановилась: {stream.failure()}")
+        return "\n".join(lines) if lines else "\n".join(["новых фраз нет", *stream.notes()])
 
     def live_stop(self, call):
-        if not self.live:
-            return "расшифровка не запущена"
-        self.live.stop()
-        lines = self.live.take()
-        self.live = None
-        return "\n".join([*lines, f"# расшифровка остановлена, файл {self.live_out}"])
+        with self.state:
+            stream, self.live = self.live, None
+            if not stream:
+                return "расшифровка не запущена"
+            stream.stop()
+            target = self.live_out
+        lines = stream.take()
+        return "\n".join([*lines, f"# расшифровка остановлена, файл {target}"])
 
     def devices(self, call, mic=None, speaker=None, reset=False):
         args = [*(["--mic", mic] if mic else []), *(["--speaker", speaker] if speaker else []),
