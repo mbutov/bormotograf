@@ -275,5 +275,74 @@ class WaylandCommandTest(unittest.TestCase):
         self.assertIn("--setup", str(e.exception))
 
 
+class WaylandOpenFailureTest(unittest.TestCase):
+    """Портал не открылся до конца (отмена, Ctrl+C в окне выбора, mkfifo): сеанс закрыт, каналы убраны."""
+
+    def setUp(self):
+        from unittest import mock
+
+        self.portals = []
+        self.failure = None
+        test = self
+
+        class FakePortal:
+            def __init__(self):
+                self.closed = False
+                self.streams, self.token, self.fd = [(7, 1920, 1080, 0, 0)], None, None
+                test.portals.append(self)
+
+            def open(self, token=None):
+                if test.failure:
+                    raise test.failure
+                return self
+
+            def close(self):
+                self.closed = True
+
+        self.folders = []
+
+        def mkdtemp(**kwargs):
+            self.folders.append(real_mkdtemp(**kwargs))
+            return self.folders[-1]
+
+        import tempfile
+
+        real_mkdtemp = tempfile.mkdtemp
+        for patcher in (mock.patch.object(record.wayland, "session", return_value=True),
+                        mock.patch.object(record.wayland, "problem", return_value=None),
+                        mock.patch.object(record.wayland, "Portal", FakePortal),
+                        mock.patch.object(record.tempfile, "mkdtemp", mkdtemp),
+                        mock.patch.object(record.sys, "stderr")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def open(self):
+        return record.open_screens({**record.DEFAULTS, "video": "wayland", "portal_token": "ключ"}, False)
+
+    def test_open_failed_or_interrupted(self):
+        for failure, expected in ((record.wayland.PortalError("выбор экранов отменён"), SystemExit),
+                                  (KeyboardInterrupt(), KeyboardInterrupt), (TimeoutError(), TimeoutError)):
+            self.failure = failure
+            with self.assertRaises(expected):
+                self.open()
+            self.assertTrue(self.portals[-1].closed, failure)
+        self.assertEqual(self.folders, [])
+
+    def test_channel_failed(self):
+        from unittest import mock
+
+        with mock.patch.object(record.wayland, "fifo", side_effect=OSError("mkfifo")), self.assertRaises(OSError):
+            self.open()
+        self.assertTrue(self.portals[-1].closed)
+        self.assertFalse(record.Path(self.folders[-1]).exists())
+
+    def test_opened_kept_open(self):
+        portal, screens_in, channels = self.open()
+        self.addCleanup(record.close_screens, portal, [], channels)
+        self.assertFalse(portal.closed)
+        self.assertEqual(len(screens_in), 1)
+        self.assertTrue(record.Path(channels).is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

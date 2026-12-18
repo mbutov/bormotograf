@@ -811,21 +811,27 @@ def open_screens(settings, keep_token):
         raise SystemExit(problem)
     if not settings.get("portal_token"):
         print("Выберите экраны для записи в окне системы.", file=sys.stderr, flush=True)
+    portal = channels = None
     try:
-        portal = wayland.Portal().open(settings.get("portal_token"))
-    except wayland.PortalError as e:
-        raise SystemExit(f"экран не получен: {e}") from e
-    if portal.token and keep_token:
-        settings["portal_token"] = portal.token
-        with contextlib.suppress(OSError, ValueError):
-            path = config_path()
-            saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {**settings}
-            saved["portal_token"] = portal.token
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    channels = tempfile.mkdtemp(prefix="bormo-record-")
-    screens_in = [(f"экран {i + 1}" if len(portal.streams) > 1 else "экран", w, h, x, y, wayland.fifo(channels, i))
-                  for i, (_node, w, h, x, y) in enumerate(portal.streams)]
+        portal = wayland.Portal()
+        portal.open(settings.get("portal_token"))
+        if portal.token and keep_token:
+            settings["portal_token"] = portal.token
+            with contextlib.suppress(OSError, ValueError):
+                path = config_path()
+                saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {**settings}
+                saved["portal_token"] = portal.token
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(saved, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        channels = tempfile.mkdtemp(prefix="bormo-record-")
+        screens_in = [(f"экран {i + 1}" if len(portal.streams) > 1 else "экран", w, h, x, y,
+                       wayland.fifo(channels, i)) for i, (_node, w, h, x, y) in enumerate(portal.streams)]
+    except BaseException as e:  # отмена, таймаут, Ctrl+C в окне выбора, mkfifo: сеанс портала и каналы - убрать
+        with contextlib.suppress(Exception):  # ошибка закрытия не заслоняет исходную
+            close_screens(portal, [], channels)
+        if isinstance(e, wayland.PortalError):
+            raise SystemExit(f"экран не получен: {e}") from e
+        raise
     return portal, screens_in, channels
 
 
