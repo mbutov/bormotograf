@@ -689,44 +689,78 @@ def _month_years(text):
     return text
 
 
+# год перед числом и форма слова "год" по падежу: "к 2020 г." - "к ... году", "о 2020-2022 гг." - "о ... годах"
+YEAR_NOUN = {"nominative": "год", "genitive": "года", "dative": "году", "accusative": "год",
+             "instrumental": "годом", "prepositional": "годе"}
+YEARS_NOUN = {"nominative": "годы", "genitive": "годов", "dative": "годам", "accusative": "годы",
+              "instrumental": "годами", "prepositional": "годах"}
+YEARS_CASE = {noun: case for case, noun in YEARS_NOUN.items() if case != "accusative"}
+# творительный только для годов: в PREPOSITION_CASE его нет, единицы ("между 5 руб.") его пока не склоняют
+YEAR_INSTRUMENTAL = re.compile(r"\b(?:между|над|перед)\s*$", re.I)
+
+
+def _year_case(text, pos):
+    """Падеж года по предлогу перед ним: "в" - предложный, остальное - по PREPOSITION_CASE."""
+    before = text[:pos]
+    if re.search(r"\bв[оo]?\s*$", before, re.I):
+        return "prepositional"
+    if YEAR_INSTRUMENTAL.search(before):
+        return "instrumental"
+    return _case_before(text, pos)
+
+
+def _year_ordinal(value, case):
+    # год неодушевлённый: винительный порядкового - как именительный ("за 2020 год")
+    return ordinal(value, "nominative" if case == "accusative" else case)
+
+
 def _years(text):
     """Годы и их диапазоны: 2026 год, в 2026 г., 2020-2022 гг."""
-    # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"
+    # в 2020-2022 гг.: "в две тысячи двадцатом - две тысячи двадцать втором годах"; падеж - по слову
+    # "годам", "годами" и т.п., а у "гг." - по предлогу: "к 2020-2022 гг." - "к ... годам"
     def years(m):
-        a, b = int(m.group(1)), int(m.group(2))
-        if re.search(r"\bв[оo]?\s*$", text[:m.start()]):
-            case, noun = "prepositional", "годах"
-        elif _case_before(text, m.start()) == "genitive":
-            case, noun = "genitive", "годов"
-        else:
-            case, noun = "nominative", "годы"
-        return f"{ordinal(a, case)} - {ordinal(b, case)} {noun}{_sentence_end(text, m.end(), m.group(0))}"
+        a, b, noun = int(m.group(1)), int(m.group(2)), m.group(3)
+        case = _year_case(text, m.start())
+        if noun != "гг." and not (noun == "годы" and case == "accusative"):
+            case = YEARS_CASE[noun]
+        return (f"{_year_ordinal(a, case)} - {_year_ordinal(b, case)} {YEARS_NOUN[case]}"
+                f"{_sentence_end(text, m.end(), m.group(0))}")
 
-    text = _sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(?:гг\.|годах|годов|годы)", years, text)
+    text = _sub(r"\b(\d{4})\s*[-–—]\s*(\d{4})\s*(гг\.|годами|годам|годах|годов|годы)(?!\w)", years, text)
     # с 2020 по 2022 год: "с две тысячи двадцатого по две тысячи двадцать второй год" (#149)
     text = _sub(r"\b(со?)\s+(\d{4})\s+по\s+(\d{4})\s*(?:гг\.|г\.|годы|года|год)(?!\w)",
                 lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} по "
                           f"{ordinal(int(m.group(3)))} год{_sentence_end(m.string, m.end(), m.group(0))}", text,
                 flags=re.I)
+    # от 2020 до 2022 гг.: "от две тысячи двадцатого до две тысячи двадцать второго года"
+    text = _sub(r"\b(от|со?)\s+(\d{4})\s+до\s+(\d{4})\s*(?:гг\.|г\.|годов|года)(?!\w)",
+                lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'genitive')} до "
+                          f"{ordinal(int(m.group(3)), 'genitive')} года{_sentence_end(m.string, m.end(), m.group(0))}",
+                text, flags=re.I)
+    # между 2020 и 2022 гг.: "между две тысячи двадцатым и две тысячи двадцать вторым годами"
+    text = _sub(r"\b(между)\s+(\d{4})\s+и\s+(\d{4})\s*(?:гг\.|годами)(?!\w)",
+                lambda m: f"{m.group(1)} {ordinal(int(m.group(2)), 'instrumental')} и "
+                          f"{ordinal(int(m.group(3)), 'instrumental')} годами"
+                          f"{_sentence_end(m.string, m.end(), m.group(0))}", text, flags=re.I)
 
     # годы: 2026 год, в 2026 году, 2026 г.
     def year(m):
         value, noun = int(m.group(1)), m.group(2)
+        case = _year_case(text, m.start())
         if noun.startswith("г."):
             if not 1000 <= value <= 2199:
                 return m.group(0)  # 500 г. сыра - граммы
-            before = text[:m.start()]
-            if re.search(rf"\b({ANY_MONTH_RE})\s*$", before) or _case_before(text, m.start()) == "genitive":
-                noun = "года"  # 5 мая 2026 г., с 2020 г., до 2022 г.
-            elif re.search(r"\b(в|во|к)\s*$", before, re.I):
-                noun = "году"  # в 2026 г., к 2030 г.
-            else:
-                noun = "год"
-        case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годе": "prepositional",
-                "годом": "instrumental"}.get(noun, "nominative")
-        if noun == "году" and re.search(r"\bк\s*$", text[:m.start()]):
-            case = "dative"
-        return f"{ordinal(value, case)} {noun}"
+            if re.search(rf"\b({ANY_MONTH_RE})\s*$", text[:m.start()]):
+                case = "genitive"  # 5 мая 2026 г.
+            # в 2026 г. - "в ... году", о 2026 г. - "о ... годе"
+            noun = "году" if case == "prepositional" and re.search(r"\bв[оo]?\s*$", text[:m.start()], re.I) \
+                else YEAR_NOUN[case]
+        else:
+            case = {"год": "nominative", "года": "genitive", "году": "prepositional", "годе": "prepositional",
+                    "годом": "instrumental"}.get(noun, "nominative")
+            if noun == "году" and re.search(r"\bко?\s*$", text[:m.start()], re.I):
+                case = "dative"
+        return f"{_year_ordinal(value, case)} {noun}"
 
     text = _sub(r"\b(\d{3,4})\s*(году|годом|годе|года|год|г\.)(?!\w)", year, text)
     return text
