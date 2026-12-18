@@ -1,10 +1,12 @@
 """Громкость входа в системе (--mic-gain system, #99): подменный pactl, возврат прежней громкости."""
 
+import io
 import json
 import os
 import stat
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -106,6 +108,45 @@ class SystemVolumeTest(unittest.TestCase):
         volume.close()
         self.assertIn("не трогаю", notes[0])
         self.assertFalse(self.history.exists())
+
+
+class HungVolumeApiTest(unittest.TestCase):
+    """API громкости завис посреди подстройки: close() не ждёт его, а громкость всё равно возвращается."""
+
+    def test_late_set_restored_by_thread(self):
+        entered, release = threading.Event(), threading.Event()
+        calls = []
+
+        def set_volume(prefix, source, value):
+            calls.append(value)
+            if len(calls) == 1:  # подстройка зависла
+                entered.set()
+                release.wait(10)
+
+        forget = mock.Mock()
+        for patcher in (mock.patch.object(mute, "supported", return_value=True),
+                        mock.patch.object(mute, "target", return_value=([], "headset")),
+                        mock.patch.object(mute, "remember"), mock.patch.object(mute, "forget", forget),
+                        mock.patch.object(micvolume, "_get", return_value=0.4),
+                        mock.patch.object(micvolume, "_set", set_volume),
+                        mock.patch.object(micvolume, "_restore_command", return_value=["pactl"]),
+                        mock.patch.object(micvolume, "PERIOD_S", 0.0),
+                        mock.patch.object(micvolume, "JOIN_S", 0.0),
+                        mock.patch("sys.stderr", io.StringIO())):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        volume = micvolume.SystemVolume()
+        thread = volume.thread
+        volume.observe(stt.GAIN_TARGET_DB - 30, 0.01)
+        self.assertTrue(entered.wait(5))
+        volume.close()  # поток ещё в _set: вернуть сейчас - и поздний _set перебил бы прежнюю громкость
+        self.assertEqual(calls, [0.56])
+        forget.assert_not_called()  # отметка для сторожа остаётся, пока громкость не вернулась
+        release.set()
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(calls, [0.56, 0.4])  # после позднего _set прежняя громкость - последней
+        forget.assert_called_once()
 
 
 class FollowTest(unittest.TestCase):

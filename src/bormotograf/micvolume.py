@@ -38,6 +38,7 @@ CLIP = 0.98  # пики фразы у предела - перегруз, уба�
 STEP_UP = 1.4  # громкость входа за раз - не больше чем в столько раз
 STEP_DOWN = 0.8
 RESTORE_TRIES, RESTORE_PAUSE_S = 3, 0.5
+JOIN_S = 15  # close() ждёт поток подстройки не дольше: API громкости Windows и macOS бывает зависает
 PA_NORM = 65536  # громкость PulseAudio 100%: прежняя возвращается точным числом, а не округлённым процентом
 
 
@@ -91,6 +92,10 @@ class SystemVolume:
         self.original = None
         self.jobs = queue.Queue()
         self.thread = None
+        # close() и поток подстройки: после close() поток громкость не меняет, а если close() застал его
+        # посреди _set, прежнюю громкость возвращает сам поток, когда _set вернётся
+        self.lock = threading.Lock()
+        self.closed = self.setting = False
         if not mute.supported(host):
             self.note("--mic-gain system: в этой системе громкость входа не подстроить, усиливаю только в bormo")
             return
@@ -126,22 +131,47 @@ class SystemVolume:
             new = step(self.volume, *job)
             if new is None or abs(new - self.volume) < 0.01:
                 continue
+            with self.lock:
+                if self.closed:
+                    return
+                self.setting = True
+            failed = None
             try:
                 _set(self.prefix, self.source, new)
             except (OSError, subprocess.SubprocessError) as e:
-                self.note(f"--mic-gain system: громкость входа не изменить, дальше усиливаю только в bormo: {e}")
+                failed = e
+            else:
+                print(f"# громкость входа {self.source}: {self.volume:.0%} -> {new:.0%} (речь {job[0]:.0f} дБ)",
+                      file=sys.stderr, flush=True)
+                self.volume, self.last = new, time.monotonic()
+            with self.lock:
+                self.setting = False
+                late = self.closed
+            if late:  # close() не дождался этого _set и громкость не возвращал - вернуть здесь
+                self._restore()
                 return
-            print(f"# громкость входа {self.source}: {self.volume:.0%} -> {new:.0%} (речь {job[0]:.0f} дБ)",
-                  file=sys.stderr, flush=True)
-            self.volume, self.last = new, time.monotonic()
+            if failed:
+                self.note(f"--mic-gain system: громкость входа не изменить, дальше усиливаю только в bormo: {failed}")
+                return
 
     def close(self):
         """Вернуть прежнюю громкость входа (с повторами: сбой ssh или pactl бывает разовым)."""
         if not self.thread:
             return
         self.jobs.put(None)
-        self.thread.join(15)
+        self.thread.join(JOIN_S)
         self.thread = None
+        with self.lock:
+            self.closed = True
+            late = self.setting
+        if late:
+            print("# громкость входа: система не ответила, прежнюю вернёт поток подстройки или сторож",
+                  file=sys.stderr, flush=True)
+            return
+        self._restore()
+
+    def _restore(self):
+        """Прежняя громкость - с повторами; не вернулась - вернёт сторож по отметке в muted.json."""
         for attempt in range(RESTORE_TRIES):
             try:
                 if abs(self.volume - self.original) >= 0.01:
