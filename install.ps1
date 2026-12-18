@@ -1,6 +1,6 @@
 # Установка и обновление Бормотографа в Windows (PowerShell):
 #   irm https://mbutov.github.io/bormotograf/install.ps1 | iex
-# Ставит uv (если его нет), утилиту bormo с PyPI и модели (около 320 МБ).
+# Ставит uv (если его нет, закреплённой версии), утилиту bormo с PyPI и модели (около 320 МБ).
 # Определённая версия - переменная BORMO_VERSION, по умолчанию последняя.
 # Ключи bormo setup - переменная BORMO_SETUP, например "--full" (всё) или "--speakers".
 # Если каталога команд uv нет в PATH пользователя, добавляет его
@@ -23,11 +23,25 @@
 
     $package = if ($env:BORMO_VERSION) { "bormotograf==$env:BORMO_VERSION" } else { "bormotograf" }
 
+    # uv, если его нет, - этой версии, установщик uv сверяется по SHA-256. Новая версия - обе
+    # строки, сумма - (Get-FileHash install.ps1).Hash для https://astral.sh/uv/ВЕРСИЯ/install.ps1
+    $uvVersion = "0.13.17"
+    $uvInstallerSha256 = "41a22c3abfb499b2b8ab2949343e2cf06e8f6788f304490a7268909be5b51642"
+
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-        Say "ставлю uv"
-        powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+        Say "ставлю uv $uvVersion"
+        $uvInstaller = Join-Path ([IO.Path]::GetTempPath()) ("uv-install-" + [Guid]::NewGuid() + ".ps1")
+        Invoke-WebRequest -UseBasicParsing -Uri "https://astral.sh/uv/$uvVersion/install.ps1" -OutFile $uvInstaller
+        if ((Get-FileHash -Algorithm SHA256 $uvInstaller).Hash -ne $uvInstallerSha256) {
+            Remove-Item $uvInstaller
+            Say "установщик uv $uvVersion не совпал с контрольной суммой: поставьте uv сами (winget install astral-sh.uv) и повторите"
+            throw "uv installer checksum mismatch"
+        }
+        powershell -ExecutionPolicy ByPass -File $uvInstaller
+        Remove-Item $uvInstaller
         # куда его поставил установщик uv: UV_INSTALL_DIR, XDG_BIN_HOME или ~\.local\bin
-        $dirs = @($env:UV_INSTALL_DIR, $env:XDG_BIN_HOME, "$env:USERPROFILE\.local\bin") | Where-Object { $_ }
+        # @(...) снаружи: один найденный каталог без него - строка, и "+" склеил бы её с PATH без ";"
+        $dirs = @(@($env:UV_INSTALL_DIR, $env:XDG_BIN_HOME, "$env:USERPROFILE\.local\bin") | Where-Object { $_ })
         $env:Path = (($dirs + $env:Path) -join ";")
         if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
             Say "uv не установился: поставьте его (winget install astral-sh.uv) и повторите"

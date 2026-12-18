@@ -198,5 +198,24 @@ class DowngradeScriptTest(unittest.TestCase):
             self.assertIn("скилла нет", out)
 
 
+class InstallersTest(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_pin_same_uv(self):
+        """Оба установщика ставят одну и ту же закреплённую версию uv и сверяют сумму её установщика."""
+        import re
+
+        sh = (self.ROOT / "install.sh").read_text(encoding="utf-8")
+        ps = (self.ROOT / "install.ps1").read_text(encoding="utf-8")
+        sh_version = re.search(r"^UV_VERSION=(\S+)$", sh, re.M)
+        ps_version = re.search(r'\$uvVersion = "([^"]+)"', ps)
+        self.assertIsNotNone(sh_version)
+        self.assertIsNotNone(ps_version)
+        self.assertEqual(sh_version.group(1), ps_version.group(1))
+        self.assertRegex(sh, r"(?m)^UV_INSTALLER_SHA256=[0-9a-f]{64}$")
+        self.assertRegex(ps, r'\$uvInstallerSha256 = "[0-9a-f]{64}"')
+        self.assertNotIn("astral.sh/uv/install", sh + ps)  # без версии в адресе - последняя uv
+
+
 if __name__ == "__main__":
     unittest.main()
