@@ -189,13 +189,22 @@ class Reader:
         Медиана, а не среднее: устройство в Windows отдаёт первый кадр и
         замолкает почти на секунду, пока запускается, - одна такая отметка
         сдвигала бы время на десятые доли секунды, пока не уйдёт из окна.
+
+        Отметка не бывает раньше звука, только позже: кадр пишется после
+        того, как записан. Если у более поздней отметки смещение меньше,
+        прежняя опоздала, и её смещение - то меньшее. Так захват, замерший
+        и догоняющий пачкой кадров (#204), не сдвигает время на десятые
+        доли секунды в первые секунды, пока ровных отметок меньше половины
+        окна. Первый кадр Windows - наоборот, раньше остальных: его
+        отбрасывает медиана.
         """
         rate = self.native if self._rate() else RATE
         if self.keys is None:
             self.keys = ([m[0] for m in self.marks], [m[1] for m in self.marks])
         at = bisect.bisect_left(self.keys[key], value)
         near = self.marks[max(at - MARKS_FIT // 2, 0):at + MARKS_FIT // 2] or self.marks[-1:]
-        offsets = sorted(t - i / rate for i, t in near)
+        raw = np.array([t - i / rate for i, t in near])
+        offsets = sorted(np.minimum.accumulate(raw[::-1])[::-1].tolist())
         mid = len(offsets) // 2
         offset = offsets[mid] if len(offsets) % 2 else (offsets[mid - 1] + offsets[mid]) / 2
         return offset, rate

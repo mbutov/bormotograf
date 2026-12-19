@@ -247,6 +247,28 @@ class JournalTest(unittest.TestCase):
                     self.assertAlmostEqual(r.time_of(end), t0 + end / stt.RATE, delta=0.01, msg=f"сэмпл {end}")
             w.close()
 
+    def test_time_after_capture_catch_up(self):
+        """Захват замер на 0.6 с после первого кадра и догнал пачкой кадров (#204): время не уходит вперёд.
+
+        Время спрашивается по ходу записи: в первые секунды отметок пачки больше, чем ровных.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            w = journal.Writer(Path(tmp) / "mic", "тест")
+            r = journal.Reader(Path(tmp) / "mic")
+            t0, stall = time.time(), 0.6
+            frame = np.zeros(stt.FRAME, dtype=np.float32)
+            for k in range(3 * stt.RATE // stt.FRAME):
+                end = (k + 1) * stt.FRAME
+                written = t0 + end / stt.RATE
+                if k:  # кадры, записанные за время замирания, пишутся разом, когда захват ожил
+                    written = max(written, t0 + stt.FRAME / stt.RATE + stall)
+                with mock.patch.object(journal.time, "time", return_value=written):
+                    w.write(frame)
+                if written - t0 > stall + 0.1:
+                    self.assertAlmostEqual(r.time_of(0), t0, delta=0.01, msg=f"сэмпл {end}")
+                    self.assertAlmostEqual(r.time_of(end), t0 + end / stt.RATE, delta=0.01, msg=f"сэмпл {end}")
+            w.close()
+
     def test_reference_lead_tolerated(self):
         """Образец, опережающий эхо, не сдвигается (подавитель его вычитает), опоздавший - сдвигается."""
         self.assertFalse(hub.Source._drifted(0.1))
