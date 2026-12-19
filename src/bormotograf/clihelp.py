@@ -437,11 +437,12 @@ def plain(parser):
 
 def man_path():
     """Куда класть bormo.1: share/man/man1 рядом с каталогом программ, откуда запущен bormo, или None
-    (Windows; запуск не программой bormo - python -m, тесты)."""
+    (Windows; запуск не программой bormo - python -m; программы по этому пути нет - тесты с
+    sys.argv = ["bormo", ...]: иначе страница легла бы на два каталога выше текущего)."""
     if sys.platform == "win32":
         return None
     program = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
-    if program is None or program.name != "bormo":
+    if program is None or program.name != "bormo" or not program.is_file():
         return None
     return Path(os.path.abspath(program)).parent.parent / "share" / "man" / "man1" / "bormo.1"
 

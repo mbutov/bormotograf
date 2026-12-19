@@ -108,10 +108,17 @@ class ManTest(unittest.TestCase):
         self.assertEqual(done.stderr.decode(errors="replace"), "")
 
     def test_man_path_next_to_program(self):
-        with mock.patch.object(sys, "argv", ["/opt/tools/bin/bormo"]), mock.patch.object(sys, "platform", "linux"):
-            # в Windows abspath дописывает букву диска: ожидаемый путь - так же
-            expected = Path(os.path.abspath("/opt/tools")) / "share" / "man" / "man1" / "bormo.1"
-            self.assertEqual(clihelp.man_path(), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp) / "tools" / "bin" / "bormo"
+            program.parent.mkdir(parents=True)
+            program.write_text("")
+            with mock.patch.object(sys, "argv", [str(program)]), mock.patch.object(sys, "platform", "linux"):
+                expected = Path(os.path.abspath(Path(tmp) / "tools")) / "share" / "man" / "man1" / "bormo.1"
+                self.assertEqual(clihelp.man_path(), expected)
+        # sys.argv тестов cli.main(): программы "bormo" в текущем каталоге нет - страницу не класть
+        with mock.patch.object(sys, "argv", ["bormo", "say"]), mock.patch.object(sys, "platform", "linux"), \
+                mock.patch.object(clihelp.Path, "is_file", return_value=False):
+            self.assertIsNone(clihelp.man_path())
         with mock.patch.object(sys, "argv", ["/usr/lib/python3/runner.py"]), mock.patch.object(sys, "platform", "linux"):
             self.assertIsNone(clihelp.man_path())  # не программа bormo: тесты, python -m
         with mock.patch.object(sys, "argv", ["C:/x/Scripts/bormo"]), mock.patch.object(sys, "platform", "win32"):
