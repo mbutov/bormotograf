@@ -129,7 +129,7 @@ class BuildTest(ReportCase):
             "BORMO_NEW_SETTING": "/личный/путь",
         })
         for line in ("* BORMO_ASR=ru", "* BORMO_MIC_GAIN=auto", "* BORMO_THREADS=2", "* BORMO_NO_SERVER=1",
-                     "* BORMO_MODELS=~/модели", "* HF_HUB_OFFLINE=1", "* HF_ENDPOINT=https://<...>@mirror.example.org",
+                     f"* BORMO_MODELS={os.path.join('~', 'модели')}", "* HF_HUB_OFFLINE=1", "* HF_ENDPOINT=https://<...>@mirror.example.org",
                      "* BORMO_NEW_SETTING задана (значение не показывается)"):
             self.assertIn(line, section.splitlines())
         for leak in ("SUPERVISOR", "40123", "ключ-сторожа", "WORKER_ID", "BORMO_TEST", "TOKEN", "t0ken", "SECRET",

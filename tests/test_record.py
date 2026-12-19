@@ -1,5 +1,6 @@
 """Остановка записи: сигнал одному процессу bormo record доходит и до ffmpeg."""
 
+import os
 import signal
 import subprocess
 import sys
@@ -275,6 +276,7 @@ class WaylandCommandTest(unittest.TestCase):
         self.assertIn("--setup", str(e.exception))
 
 
+@unittest.skipUnless(hasattr(os, "mkfifo"), "Wayland и каналы mkfifo - только Linux")
 class WaylandOpenFailureTest(unittest.TestCase):
     """Портал не открылся до конца (отмена, Ctrl+C в окне выбора, mkfifo): сеанс закрыт, каналы убраны."""
 
