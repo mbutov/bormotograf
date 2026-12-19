@@ -368,7 +368,7 @@ class OutputFile:
 def check_target(path):
     """say -o: каталог файла есть и доступен на запись - проверить до синтеза. Иначе в Linux ошибку
     дал бы фоновый процесс, а в macOS - перенос готового файла (OutputFile)."""
-    folder = os.path.dirname(path)
+    folder = os.path.dirname(os.path.abspath(path))  # "ответ.ogg" - текущий каталог
     if not os.path.isdir(folder):
         raise SystemExit(f"-o: нет каталога {folder}")
     if not os.access(folder, os.W_OK):
