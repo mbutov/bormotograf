@@ -4,6 +4,7 @@
 вкладка Security - "Report a vulnerability", или сразу
 https://github.com/mbutov/bormotograf/security/advisories/new.
 Сообщение видит только автор, пока исправление не выйдет.
+Первый ответ - в течение недели.
 
 ## Что приложить
 

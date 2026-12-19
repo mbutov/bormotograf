@@ -14,6 +14,14 @@ on:
 permissions:
   contents: read
 
+# запуски по очереди, весь workflow целиком, а не только выкладка: иначе сборка
+# старого запуска, закончившаяся позже, выложила бы сайт поверх нового. Ждёт
+# только последний запуск, ожидавшие до него отменяются - он соберёт то же и
+# свежее; начатый не обрывается
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
 jobs:
   site:
     runs-on: ubuntu-latest
@@ -59,10 +67,6 @@ jobs:
     if: github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: site
     runs-on: ubuntu-latest
-    # выкладки по очереди: старая не ложится поверх новой, начатая не обрывается
-    concurrency:
-      group: pages
-      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

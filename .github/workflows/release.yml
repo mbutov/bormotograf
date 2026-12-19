@@ -51,6 +51,8 @@ jobs:
         with:
           fetch-depth: 0  # метки выпусков: изменился ли native/ после выпуска закреплённого помощника
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
       - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
@@ -180,7 +182,10 @@ jobs:
         with:
           skip-existing: true  # повтор после оборванной загрузки: дозагрузить недостающие (#155)
 
-  # помощник без новой версии пропущен (skipped) - это не сбой
+  # помощник без новой версии пропущен (skipped) - это не сбой.
+  # Без skip-existing нарочно: перенесённая метка не должна молча оставить на PyPI
+  # прежние файлы. Упавший после PyPI выпуск перезапускать "Re-run failed jobs",
+  # а не целиком: задания после PyPI повторяемы (github дозагружает файлы).
   pypi:
     needs: [build, pypi-native]
     if: ${{ !cancelled() && !failure() }}
@@ -241,12 +246,20 @@ jobs:
           pattern: native-*
           path: dist/
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      # повтор после сбоя на загрузке: выпуск уже создан - дозагрузить файлы
+      - run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* bundle/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+          fi
         env:
           GH_TOKEN: ${{ github.token }}
 
   # сайт: корень - документация этого выпуска (#128); выкладка разрешена только с main -
-  # site.yml запускается там, он берёт последнюю метку
+  # site.yml запускается там, он берёт последнюю метку. Выпуск ждёт его результата:
+  # несобранный сайт - красный выпуск, а не только отдельный запуск site.yml.
+  # Отменённый запуск - не сбой: его сменил более новый, он соберёт и этот выпуск.
   site:
     needs: github
     if: ${{ !cancelled() && !failure() }}
@@ -254,6 +267,19 @@ jobs:
     permissions:
       actions: write
     steps:
-      - run: gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"
+      - run: |
+          SINCE=$(date -u -d '-1 min' +%Y-%m-%dT%H:%M:%SZ)
+          gh workflow run site.yml --ref main --repo "$GITHUB_REPOSITORY"
+          for _ in $(seq 30); do
+            ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow site.yml --event workflow_dispatch \
+              --json databaseId,createdAt --jq "[.[] | select(.createdAt >= \"$SINCE\")][0].databaseId // empty")
+            [ -n "$ID" ] && break
+            sleep 5
+          done
+          [ -n "$ID" ] || { echo "запуск site.yml не появился"; exit 1; }
+          gh run watch "$ID" --repo "$GITHUB_REPOSITORY" --interval 15 > /dev/null || true
+          RESULT=$(gh run view "$ID" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)
+          echo "site.yml: $RESULT, $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$ID"
+          [ "$RESULT" = success ] || [ "$RESULT" = cancelled ]
         env:
           GH_TOKEN: ${{ github.token }}
