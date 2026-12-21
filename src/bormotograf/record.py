@@ -386,6 +386,20 @@ def input_queue():
     return ["-thread_queue_size", "1024"] if "queued packets from the demuxer" in text else []
 
 
+def _device_failed(feeder, conn, error):
+    """Устройство отказало посреди записи (выдернули гарнитуру): сказать об этом и дальше подавать
+    тишину в темпе записи, до остановки - дорожка не обрывается и не расходится с видео (#210)."""
+    feeder.error = error
+    print(f"# звук {feeder.device.name}: устройство отказало ({error}), дальше в этой дорожке - тишина",
+          file=sys.stderr, flush=True)
+    chunk = bytes(4 * (RATE // 10))
+    due = time.monotonic()
+    while not feeder.stop.is_set():
+        conn.sendall(chunk)
+        due += 0.1
+        feeder.stop.wait(max(0.0, due - time.monotonic()))
+
+
 class Feeder:
     """Windows и macOS: звук устройства из soundcard в ffmpeg по локальному TCP (или в sink - avrecord).
 
@@ -419,15 +433,23 @@ class Feeder:
             conn = self.sink or self.server.accept()[0]
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
-            with conn, self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
-                # задержка - по первому куску, а не по открытию: процесс захвата от имени приложения (macOS)
-                # начинает писать через полсекунды после запуска, и звук ушёл бы на столько раньше видео
-                first = rec.record(numframes=RATE // 10)[:, 0]
-                lag = time.monotonic() - Feeder.started - len(first) / RATE
-                conn.sendall(bytes(4 * max(int(lag * RATE), 0)))
-                conn.sendall(first.astype("<f4").tobytes())
-                while not self.stop.is_set():
-                    conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+            with conn:
+                try:
+                    with self.device.recorder(samplerate=RATE, channels=1,
+                                              blocksize=audio.device_block(1024)) as rec:
+                        # задержка - по первому куску, а не по открытию: процесс захвата от имени приложения
+                        # (macOS) начинает писать через полсекунды после запуска, и звук ушёл бы на столько
+                        # раньше видео
+                        first = rec.record(numframes=RATE // 10)[:, 0]
+                        lag = time.monotonic() - Feeder.started - len(first) / RATE
+                        conn.sendall(bytes(4 * max(int(lag * RATE), 0)))
+                        conn.sendall(first.astype("<f4").tobytes())
+                        while not self.stop.is_set():
+                            conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+                except OSError:
+                    raise
+                except Exception as e:  # noqa: BLE001 - устройство отказало, SoundCard бросает RuntimeError
+                    _device_failed(self, conn, e)
         except OSError as e:  # ffmpeg закрыл вход
             self.error = e
         finally:
@@ -508,14 +530,19 @@ class JournalFeeder:
         warnings.filterwarnings("ignore", message="data discontinuity")
         self.switched = True
         print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
-        with self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
-            first = rec.record(numframes=RATE // 10)[:, 0]  # разрыв - по первому куску, как у Feeder
-            gap = int((time.time() - t0) * RATE) - len(first) - sent
-            if gap > 0:
-                conn.sendall(bytes(4 * gap))
-            conn.sendall(first.astype("<f4").tobytes())
-            while not self.stop.is_set():
-                conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+        try:
+            with self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
+                first = rec.record(numframes=RATE // 10)[:, 0]  # разрыв - по первому куску, как у Feeder
+                gap = int((time.time() - t0) * RATE) - len(first) - sent
+                if gap > 0:
+                    conn.sendall(bytes(4 * gap))
+                conn.sendall(first.astype("<f4").tobytes())
+                while not self.stop.is_set():
+                    conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
+        except OSError:
+            raise
+        except Exception as e:  # noqa: BLE001 - устройство отказало, как в Feeder
+            _device_failed(self, conn, e)
 
     def close(self):
         self.stop.set()

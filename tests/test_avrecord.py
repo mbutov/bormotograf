@@ -1,10 +1,12 @@
 """Запись в macOS без ffmpeg (#113): файл PyAV, экран помощником, остановка."""
 
+import io
 import sys
 import tempfile
 import textwrap
 import time
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -202,6 +204,43 @@ class FeederLagTest(unittest.TestCase):
         samples = np.frombuffer(b"".join(got), dtype="<f4")
         silence = int(np.argmax(samples > 0)) / RATE
         self.assertAlmostEqual(silence, 0.3, delta=0.08)  # 0.4 с ожидания минус 0.1 с самого куска
+
+
+
+class FeederDeviceFailureTest(unittest.TestCase):
+    def test_device_failure_continues_with_silence(self):
+        """Устройство отказало посреди записи: сообщение, дальше тишина до остановки, а не обрыв (#210)."""
+        class Recorder:
+            calls = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def record(self, numframes):
+                Recorder.calls += 1
+                if Recorder.calls > 2:
+                    raise RuntimeError("Error getting source info")  # так SoundCard (PulseAudio)
+                time.sleep(numframes / RATE)
+                return np.ones((numframes, 1), dtype=np.float32)
+
+        device = SimpleNamespace(name="гарнитура", recorder=lambda **_: Recorder())
+        got = []
+        sink = mock.MagicMock()
+        sink.__enter__.return_value = sink
+        sink.sendall.side_effect = got.append
+        err = io.StringIO()
+        with mock.patch.object(record.Feeder, "started", time.monotonic()), redirect_stderr(err):
+            feeder = record.Feeder(device, sink)
+            time.sleep(0.8)
+            feeder.close()
+        self.assertIsInstance(feeder.error, RuntimeError)
+        self.assertIn("гарнитура: устройство отказало", err.getvalue())
+        samples = np.frombuffer(b"".join(got), dtype="<f4")
+        self.assertGreater(len(samples), 0.6 * RATE)  # тишина шла и после отказа, в темпе записи
+        self.assertEqual(float(samples[-RATE // 10:].max()), 0.0)
 
 
 if __name__ == "__main__":
