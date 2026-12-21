@@ -19,6 +19,7 @@ import time
 
 import numpy as np
 
+from .mute import SSH
 from .stt import FRAME, RATE
 
 
@@ -220,8 +221,7 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
         f"--rate={rate} --channels=1 --latency-msec=30"
     )
-    # "--": значение --ssh, начинающееся с "-", - имя машины, а не параметр ssh (-oProxyCommand=...)
-    proc = subprocess.Popen(["ssh", "--", host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    proc = subprocess.Popen([*SSH, host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)
     errors = []  # последние строки stderr ssh и parec: причина сбоя для клиента, а не только для журнала
 
@@ -255,7 +255,11 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
     finally:
         if proc.poll() is None:
             proc.terminate()
-        proc.wait()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:  # ssh не выходит по TERM - не висеть на нём (#211)
+            proc.kill()
+            proc.wait()
         reader.join(1)
         proc.stdout.close()
         if not reader.is_alive():  # чтение ещё идёт (потомок ssh держит stderr) - close ждал бы его
@@ -296,7 +300,7 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
     """
     if host:
         pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
-        command = ["ssh", "--", host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
+        command = [*SSH, host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
         # В темпе воспроизведения: канал ssh проглотил бы весь ответ за миллисекунды,
         # и оборванный ответ доигрывал бы на той машине, а его остаток chat принял бы за речь
         # пользователя. Запас вперёд и буфер pacat небольшие - после обрыва звук смолкает быстро,

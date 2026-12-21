@@ -216,13 +216,26 @@ class SshFramesTest(unittest.TestCase):
         """--ssh '-oProxyCommand=...': имя машины после "--", ssh не примет его за параметр (#69)."""
         with tempfile.TemporaryDirectory() as tmp:
             ssh = Path(tmp) / "ssh"
-            ssh.write_text('#!/bin/sh\necho "argv: $1 $2" >&2\nexit 255\n')
+            ssh.write_text('#!/bin/sh\necho "argv: $*" >&2\nexit 255\n')
             ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
             with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
                     self.assertRaises(SystemExit) as e:
                 list(audio.ssh_frames("-oProxyCommand=x", threading.Event()))
-        self.assertIn("argv: -- -oProxyCommand=x", str(e.exception.code))
-        self.assertEqual(mute.target(host="-oProxyCommand=x")[0], ["ssh", "--", "-oProxyCommand=x"])
+        self.assertIn(" -- -oProxyCommand=x", str(e.exception.code))
+        self.assertEqual(mute.target(host="-oProxyCommand=x")[0][-2:], ["--", "-oProxyCommand=x"])
+
+    def test_timeouts(self):
+        """Недоступная машина и оборванная связь - не минуты ожидания: сроки ssh заданы (#211)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            ssh = Path(tmp) / "ssh"
+            ssh.write_text('#!/bin/sh\necho "argv: $*" >&2\nexit 255\n')
+            ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
+            with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    self.assertRaises(SystemExit) as e:
+                list(audio.ssh_frames("laptop", threading.Event()))
+        for option in ("ConnectTimeout=", "ServerAliveInterval=", "ServerAliveCountMax="):
+            self.assertIn(option, str(e.exception.code))
+            self.assertIn(option, " ".join(mute.target(host="laptop")[0]))
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")

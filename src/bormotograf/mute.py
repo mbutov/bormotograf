@@ -38,15 +38,20 @@ NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "w
 def supported(host=None):
     return bool(host) or sys.platform.startswith("linux") or sysmute.supported()
 
+# ssh к другой машине (--ssh): недоступная машина - отказ за 10 с, а не через минуты по TCP;
+# оборванная связь замечается за 15 с (три проверки по 5 с), захват и воспроизведение не висят (#211).
+# "--": значение --ssh, начинающееся с "-", - имя машины, а не параметр ssh (-oProxyCommand=...)
+SSH = ["ssh", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "--"]
+
 
 def target(mic=None, host=None):
     """Нужный микрофон: (prefix, source).
 
-    prefix - аргументы до "pactl ..." ([] - здесь, ["ssh", "--", host] - там) или
+    prefix - аргументы до "pactl ..." ([] - здесь, [*SSH, host] - там) или
     NATIVE; source - имя источника PulseAudio или id устройства.
     """
     if host:
-        return ["ssh", "--", host], "@DEFAULT_SOURCE@"
+        return [*SSH, host], "@DEFAULT_SOURCE@"
     from . import audio
 
     source = audio.microphone(mic or os.environ.get("BORMO_MIC")).id
