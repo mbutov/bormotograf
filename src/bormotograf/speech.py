@@ -870,10 +870,13 @@ def _currency_signs(text):
     """Знак валюты перед числом: $20, $5 млн."""
     # $5 млн - пять миллионов долларов, $20 - двадцать долларов
     signs = f"[{re.escape(CURRENCY_SIGNS)}]"
-    text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)\s*(тыс|млн|млрд)\.?(?!\w)",
+    # число - с группами разрядов ($1 000 000), но без пробела после него: иначе знак переносился за пробел и
+    # слипался со следующим словом, "$100 и всё" - "сто $и всё" (#206)
+    number = r"(\d{1,3}(?:[  ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?)"
+    text = _sub(rf"({signs})\s?{number}\s*(тыс|млн|млрд)\.?(?!\w)",
                   lambda m: f"{m.group(2)} {m.group(3)}. {UNITS[m.group(1)][3]}"
                             f"{_sentence_end(m.string, m.end(), m.group(0))}", text)
-    text = _sub(rf"({signs})\s?(\d[\d  ]*(?:[.,]\d+)?)", r"\2 \1", text)
+    text = _sub(rf"({signs})\s?{number}", r"\2 \1", text)
     return text
 
 
