@@ -73,11 +73,34 @@ def _opencode_configs():
 
 
 def _json(path):
-    """Содержимое JSON-файла; нет файла - {}; не JSON - None."""
+    """Содержимое JSON-файла; нет файла или он пустой - {}; не JSON - None.
+
+    BOM в начале (так сохраняет Блокнот в Windows) - не помеха (#208).
+    """
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        text = Path(path).read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return {}
+    except (OSError, ValueError):
+        return None
+    if not text.strip():
+        return {}
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+# строки JSON - как есть, комментарии // и /* */ - прочь (opencode.jsonc)
+JSONC_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)
+
+
+def _jsonc(path):
+    """JSON с комментариями и запятыми в конце (opencode.jsonc); не читается - None."""
+    try:
+        text = Path(path).read_text(encoding="utf-8-sig")
+        text = JSONC_TOKEN.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", text)
+        return json.loads(re.sub(r",(\s*[}\]])", r"\1", text))
     except (OSError, ValueError):
         return None
 
@@ -113,7 +136,12 @@ def _registered_gemini():
 
 
 def _registered_opencode():
-    return any(_text_has(path, rf'"{NAME}"\s*:') for path in _opencode_configs())
+    """bormo в разделе mcp настроек opencode, а не где угодно в файле (#208)."""
+    for path in _opencode_configs():
+        data = _jsonc(path)
+        if isinstance(data, dict) and isinstance(data.get("mcp"), dict) and NAME in data["mcp"]:
+            return True
+    return False
 
 
 def _registered_vscode():
@@ -213,10 +241,18 @@ def _edit_json(path, title, section, entry):
         if not isinstance(servers, dict):
             return False, f"MCP в {title}: в {agents._short(path)} {section} - не объект, не трогаю; добавьте: {snippet}"
         servers[NAME] = entry
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        # ссылка (настройки в dotfiles) остаётся ссылкой: пишется файл, на который она ведёт;
+        # права - прежние: в этих файлах лежат токены других MCP-серверов (#208)
+        real = path.resolve() if path.is_symlink() else path
+        real.parent.mkdir(parents=True, exist_ok=True)
+        tmp = real.with_name(f"{real.name}.{os.getpid()}.tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            if real.exists():
+                shutil.copymode(real, tmp)
+            os.replace(tmp, real)
+        finally:
+            tmp.unlink(missing_ok=True)
     except OSError as e:
         return False, f"MCP в {title}: не записать {agents._short(path)}: {e}"
     where = f", прежний файл - {agents._short(backup)}" if backup else ""

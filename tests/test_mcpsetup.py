@@ -85,6 +85,44 @@ class InstallMcpTest(unittest.TestCase):
         self.assertEqual(config.read_text(encoding="utf-8"), "{ // комментарий\n}")
         self.assertTrue(any("не читается как JSON" in line and '"bormo"' in line for line in lines), lines)
 
+    def test_keeps_mode_and_symlink(self):
+        """Настройки - ссылка в dotfiles с правами 600: ссылка и права остаются, *.tmp нет (#208)."""
+        real = self.home / "dotfiles" / "cursor-mcp.json"
+        real.parent.mkdir()
+        real.write_text(json.dumps({"mcpServers": {"other": {"env": {"TOKEN": "x"}}}}), encoding="utf-8")
+        real.chmod(0o600)
+        link = self.home / ".cursor" / "mcp.json"
+        link.parent.mkdir()
+        link.symlink_to(real)
+        lines = mcpsetup.install(["cursor"])
+        self.assertTrue(any("зарегистрирован" in line for line in lines), lines)
+        self.assertTrue(link.is_symlink())
+        data = json.loads(real.read_text(encoding="utf-8"))
+        self.assertEqual(set(data["mcpServers"]), {"other", "bormo"})
+        self.assertEqual(real.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(real.parent.glob("*.tmp")) + list(link.parent.glob("*.tmp")), [])
+
+    def test_bom_and_empty_file(self):
+        """Файл с BOM (Блокнот) и пустой файл - это JSON, bormo регистрируется (#208)."""
+        config = self.home / ".cursor" / "mcp.json"
+        config.parent.mkdir()
+        for text in ("\ufeff" + json.dumps({"mcpServers": {}}), ""):
+            config.write_text(text, encoding="utf-8")
+            lines = mcpsetup.install(["cursor"])
+            self.assertTrue(any("зарегистрирован" in line for line in lines), lines)
+            self.assertIn("bormo", json.loads(config.read_text(encoding="utf-8"))["mcpServers"])
+
+    def test_opencode_registered_only_in_mcp_section(self):
+        """opencode: "bormo" в другом разделе - не регистрация; jsonc с комментариями читается (#208)."""
+        config = self.home / ".config" / "opencode" / "opencode.jsonc"
+        config.parent.mkdir(parents=True)
+        config.write_text('{\n  // "bormo": здесь не считается\n  "agent": {"bormo": {}},\n'
+                          '  "url": "https://example.com/x",\n}\n', encoding="utf-8")
+        self.assertFalse(mcpsetup._registered_opencode())
+        config.write_text('{\n  /* мои серверы */\n  "mcp": {\n    "bormo": {"type": "local"},\n  },\n}\n',
+                          encoding="utf-8")
+        self.assertTrue(mcpsetup._registered_opencode())
+
     def test_registered_and_extensions_untouched(self):
         self.programs["claude"] = "/usr/bin/claude"
         (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"bormo": {}}}), encoding="utf-8")
