@@ -72,7 +72,8 @@ class HelpTest(unittest.TestCase):
         for argv, expected in ((["frob"], "нет такой команды: frob"),
                                (["say", "--engine", "foo"], "--engine: нет такого значения: 'foo'"),
                                (["transcribe"], "не хватает аргументов: ФАЙЛ"),
-                               (["chat", "--bogus"], "неизвестные аргументы: --bogus")):
+                               (["chat", "--bogus"], "неизвестные аргументы: --bogus"),
+                               (["say", "--dry-run", "-1,5%"], "текст с минусом в начале - после --")):
             err = io.StringIO()
             with self.subTest(argv=argv), contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
                 _parser().parse_args(argv)

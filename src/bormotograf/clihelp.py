@@ -293,6 +293,10 @@ class Parser(argparse.ArgumentParser):
         found = re.match(r"КОМАНДА: нет такого значения: '([^']*)'", message)
         if found:
             message = f"нет такой команды: {found[1]}; команды - bormo help"
+        unknown = re.match(r"неизвестные аргументы: (.*)", message)
+        if unknown and any(re.match(r"-[\d.,]", arg) for arg in unknown[1].split()):
+            # "-1,5%" - текст, а не ключ: argparse такое за текст не примет (#207)
+            message += "; текст с минусом в начале - после --: bormo say -- '-1,5%'"
         super().error(message)
 
 
