@@ -111,6 +111,17 @@ class UpdateTest(unittest.TestCase):
             thread.join(5)
             self.assertEqual(update.cached()[1], "9.1.0")
 
+    def test_refresh_offline_keeps_known_version(self):
+        """Без сети известная новая версия остаётся в кэше, время проверки - новое (#209)."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}, clear=False):
+            update._remember("9.1.0")
+            before = update.cached()[0]
+            with mock.patch.object(update, "fetch_versions", side_effect=OSError("нет сети")):
+                self.assertEqual(update.refresh(), "9.1.0")
+            checked, latest = update.cached()
+            self.assertEqual(latest, "9.1.0")
+            self.assertGreaterEqual(checked, before)
+
 
 class RunTest(unittest.TestCase):
     """bormo update: команда uv (#163)."""

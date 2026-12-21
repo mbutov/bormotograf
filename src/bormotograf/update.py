@@ -88,12 +88,15 @@ def cached():
 
 
 def refresh():
-    """Последняя выпущенная версия с PyPI - в кэш; без сети - None."""
+    """Последняя выпущенная версия с PyPI - в кэш; без сети - прежняя из кэша.
+
+    Время проверки обновляется и без сети: следующая - через период, а не на каждом запуске.
+    """
     try:
         versions = fetch_versions()
         found = max(versions, key=parse) if versions else None
     except Exception:  # нет сети, PyPI - не мешаем работе  # noqa: BLE001
-        found = None
+        found = cached()[1]  # не забывать уже известную новую версию (#209)
     _remember(found)
     return found
 
