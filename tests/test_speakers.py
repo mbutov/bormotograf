@@ -77,6 +77,37 @@ class SpeakersTest(unittest.TestCase):
         self.assertEqual(speakers.load_reference(), {"Иванов": [A.tolist()]})
         self.assertTrue((models.voices() / "records" / "reference.json").exists())
 
+    def test_short_turn_in_similar_group_gets_its_own_name(self):
+        """Короткое выступление похожего голоса склеено с чужой группой: подписывается
+        тем, к кому оно ближе по справочнику, а не именем группы."""
+        e0, e1, e2 = np.eye(4, dtype=np.float32)[:3]
+        similar = (0.8 * e0 + 0.6 * e1).astype(np.float32)  # близость к e0 - 0.8: группа одна
+        speakers.save_reference({"Анна": [e0.tolist()], "Борис": [similar.tolist()]})
+        # ведущий (e2) по очереди даёт слово: Анна, Борис, Анна, Борис
+        vectors = np.array([e2, e0, e0, e2, similar, e2, e0, e0, e2, similar])
+        phrases = [(float(k * 3), float(k * 3 + 3), str(k)) for k in range(len(vectors))]
+        with mock.patch.object(speakers, "embeddings", return_value=vectors):
+            labeled = speakers.label(phrases, np.zeros(1, dtype=np.float32), "встреча")
+        self.assertEqual([who for _, who, _ in labeled],
+                         ["Говорящий 1", "Анна", "Анна", "Говорящий 1", "Борис",
+                          "Говорящий 1", "Анна", "Анна", "Говорящий 1", "Борис"])
+
+    def test_turn_keeps_group_name_unless_clearly_closer(self):
+        e0, e1, e2 = np.eye(4, dtype=np.float32)[:3]
+        reference = {"Анна": [e0.tolist()], "Борис": [e1.tolist()]}
+        close = (e0 + e1) / np.sqrt(2)  # одинаково близко к обоим - отрыва нет
+        cases = {
+            "отрыва нет": ([e0, close, e0], [0, 0, 0], {0: "Анна"}, ["Анна", "Анна", "Анна"]),
+            "выступление короче TURN_S": ([e0, e1, e0], [0, 0, 0], {0: "Анна"}, ["Анна", "Анна", "Анна"]),
+            "группа без имени": ([e0, e1, e0], [0, 1, 0], {0: "Анна"}, ["Анна", None, "Анна"]),
+            "дальше порога": ([e0, e2, e0], [0, 0, 0], {0: "Анна"}, ["Анна", "Анна", "Анна"]),
+        }
+        for case, (vectors, labels, names, expected) in cases.items():
+            long_ = case != "выступление короче TURN_S"
+            phrases = [(0.0, 3.0, ""), (3.0, 6.0 if long_ else 4.0, ""), (7.0, 10.0, "")]
+            got = speakers.turn_names(phrases, np.array(vectors, dtype=np.float32), labels, names, reference)
+            self.assertEqual(got, expected, case)
+
     def test_name_then_fix_and_swap(self):
         transcript = Path(self.tmp.name) / "созвон.txt"
         key = speakers.record_key(transcript)

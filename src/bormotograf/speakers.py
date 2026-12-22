@@ -10,6 +10,11 @@ sherpa-onnx) для каждой распознанной фразы и груп
 содержанию) это 0.94 верно отнесённой речи против 0.86 у разметки pyannote, и
 в 19 раз быстрее.
 
+Человек, который говорит мало (короткий статус на дейли), не набирает своей группы и
+попадает в группу похожего голоса, а с ней - и под чужое имя. Поэтому каждое
+выступление (фразы одной группы подряд) ещё раз сверяется со справочником целиком:
+явно ближе к другому знакомому - подписывается им.
+
 `bormo name ФАЙЛ "Говорящий 1=Имя"` подставляет имена в расшифровку и
 запоминает голоса: в следующих записях эти люди подписываются сами.
 
@@ -39,6 +44,12 @@ GROUP_THRESHOLD = 0.5
 # 0.78 речи подписано верно, 0.04 ошибочно.
 THRESHOLD = 0.6
 MARGIN = 0.05
+# Выступление от TURN_S секунд в группе со знакомым именем подписывается другим знакомым, если
+# оно ближе к нему (не ниже THRESHOLD) с отрывом TURN_MARGIN от имени группы. На дейли, где
+# двоих с похожими голосами склеивало в одну группу, это исправило все такие выступления; на
+# записях с эталоном (см. выше) ошибочно подписанной речи не прибавилось.
+TURN_S = 2.0
+TURN_MARGIN = 0.03
 # столько дней хранятся отпечатки говорящих отдельной записи для `bormo name`
 KEEP_DAYS = 30
 LINE = re.compile(r"^\[(?P<t>[\d:]+)\] (?:(?P<who>[^:\[\]]{1,60}?): )?(?P<text>.*)$")
@@ -190,13 +201,18 @@ def save_reference(reference):
     models.write_json(_reference_path(), reference, private=True)  # сбой посреди записи не портит справочник
 
 
+def _reference_matrix(reference):
+    """Имена справочника и нормированный средний отпечаток каждого."""
+    names = list(reference)
+    matrix = np.array([np.mean(reference[n], axis=0) for n in names])
+    return names, matrix / np.linalg.norm(matrix, axis=1, keepdims=True)
+
+
 def match_reference(prints, reference):
     """Имя по справочнику: близость не ниже порога и отрыв от второго кандидата."""
     if not reference:
         return {}
-    names = list(reference)
-    matrix = np.array([np.mean(reference[n], axis=0) for n in names])
-    matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+    names, matrix = _reference_matrix(reference)
     assigned, used = {}, set()
     for speaker, data in sorted(prints.items(), key=lambda kv: -kv[1]["seconds"]):
         scores = matrix @ np.array(data["embedding"])
@@ -209,20 +225,55 @@ def match_reference(prints, reference):
     return assigned
 
 
+def turn_names(phrases, vectors, labels, names, reference):
+    """Имя каждой фразы: имя её группы или None, а у выступления, которое по справочнику
+    явно ближе к другому знакомому, - его имя (см. TURN_S).
+
+    Выступление - фразы одной группы подряд, фразы без отпечатка (группа None) его не прерывают.
+    """
+    who = [names.get(c) for c in labels]
+    if not reference:
+        return who
+    people, matrix = _reference_matrix(reference)
+    index = {person: k for k, person in enumerate(people)}
+    order = [i for i in sorted(range(len(phrases)), key=lambda i: phrases[i][0]) if labels[i] is not None]
+    start = 0
+    while start < len(order):
+        end = start + 1
+        while end < len(order) and labels[order[end]] == labels[order[start]]:
+            end += 1
+        turn, start = order[start:end], end
+        group_name = who[turn[0]]
+        seconds = np.array([phrases[i][1] - phrases[i][0] for i in turn])
+        if group_name is None or seconds.sum() < TURN_S:
+            continue
+        v = (vectors[turn] * seconds[:, None]).sum(axis=0)
+        scores = matrix @ (v / (np.linalg.norm(v) or 1))
+        best = int(np.argmax(scores))
+        if (people[best] != group_name and scores[best] >= THRESHOLD
+                and scores[best] - scores[index[group_name]] >= TURN_MARGIN):
+            for i in turn:
+                who[i] = people[best]
+    return who
+
+
 def label(phrases, samples, key, speakers=0):
     """Подписать фразы [(начало, конец, текст)] говорящими.
 
     key - имя файла отпечатков записи (record_key расшифровки): по нему их находит `bormo name`.
     speakers - число говорящих, если известно. Возвращает [(начало, кто, текст)].
     """
-    labels, prints = cluster(phrases, embeddings(phrases, samples), speakers)
-    names = match_reference(prints, load_reference())
+    vectors = embeddings(phrases, samples)
+    labels, prints = cluster(phrases, vectors, speakers)
+    reference = load_reference()
+    names = match_reference(prints, reference)
+    named = turn_names(phrases, vectors, labels, names, reference)
     numbers, out = {}, []
-    for (start, _end, text), speaker in zip(phrases, labels):
+    for (start, _end, text), speaker, person in zip(phrases, labels, named):
         if speaker is None:
             who = "?"
-        elif speaker in names:
-            who = names[speaker]
+        elif person:
+            who = person
         else:
             numbers.setdefault(speaker, len(numbers) + 1)
             who = f"Говорящий {numbers[speaker]}"
