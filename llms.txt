@@ -11,7 +11,7 @@
 Silero с torch, `--full` - всё, около 1.9 ГБ на диске).
 Python 3.13 указан, потому что для новейшего Python нет готовых пакетов
 sherpa-onnx.
-Определённая версия - `bormotograf==0.16.0`.
+Определённая версия - `bormotograf==0.17.0`.
 Если uv нет - предложить пользователю поставить его менеджером пакетов системы
 (brew, winget, пакет дистрибутива или pipx); способы - на
 <https://docs.astral.sh/uv/getting-started/installation/>.

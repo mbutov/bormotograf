@@ -95,7 +95,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 `uv tool update-shell`, и `bormo` заработает в новом терминале.
 `BORMO_NO_MODIFY_PATH=1` - настройки не трогать, только сказать.
 Определённую версию ставит переменная `BORMO_VERSION`, например
-`BORMO_VERSION=0.16.0` перед `sh` или `$env:BORMO_VERSION="0.16.0"` в Windows.
+`BORMO_VERSION=0.17.0` перед `sh` или `$env:BORMO_VERSION="0.17.0"` в Windows.
 Проверка: `bormo devices` показывает, какие устройства звука видны.
 Подключить bormo к агенту (Claude Code, Codex, Claude Desktop и др.) -
 [Работа с агентом](#agents).
