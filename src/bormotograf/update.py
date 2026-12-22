@@ -213,13 +213,11 @@ def _torch_installed():
     return importlib.util.find_spec("torch") is not None
 
 
-def _torch_args(uv, *command):
-    """torch для процессора: сборка под видеокарту весит несколько гигабайт."""
-    try:
-        if "--torch-backend" in _uv_output(uv, *(command or ("tool", "install")), "--help"):
-            return ["--torch-backend", "cpu"]
-    except (OSError, subprocess.CalledProcessError):
-        pass
+def _torch_args():
+    """torch для процессора: сборка под видеокарту весит несколько гигабайт.
+
+    Индекс PyTorch, а не `--torch-backend cpu`: на `uv tool install` тот выводит
+    предупреждение "experimental" при каждом обновлении. Пакеты выбираются те же."""
     return ["--index", PYTORCH_CPU, "--index-strategy", "unsafe-best-match"]
 
 
@@ -234,7 +232,7 @@ def ensure_torch():
         raise SystemExit(f"для Silero нужен torch: {sys.executable} -m pip install torch --index-url {PYTORCH_CPU}")
     print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
           file=sys.stderr, flush=True)
-    command = [uv, "pip", "install", "--python", sys.executable, "torch", *_torch_args(uv, "pip", "install")]
+    command = [uv, "pip", "install", "--python", sys.executable, "torch", *_torch_args()]
     code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv), check=False).returncode
     import importlib
 
@@ -416,7 +414,7 @@ def run(current, wanted=None, agents=True):
                "--refresh-package", f"{PACKAGE}-native",
                f"{PACKAGE}[silero]=={target}" if silero else f"{PACKAGE}=={target}"]
     if silero:
-        command += _torch_args(uv)
+        command += _torch_args()
     ok = f"готово: {PACKAGE} {target}, что нового - {CHANGES}"
     fail = f"uv завершился с кодом {{code}}, команда: {' '.join(command)}"
     # откат: копии скилла запоминаются до установки - потом в пакете уже старый код

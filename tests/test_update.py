@@ -147,6 +147,27 @@ class RunTest(unittest.TestCase):
         self.assertEqual([command[i + 1] for i, a in enumerate(command) if a == "--refresh-package"],
                          ["bormotograf", "bormotograf-native"])
 
+    def test_silero_torch_from_cpu_index(self):
+        """С Silero torch - с индекса PyTorch для процессора, без --torch-backend: на него uv
+        предупреждает "experimental" (#213)."""
+        with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
+                mock.patch.object(update, "_remember"), \
+                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(update, "_uv_tool_install", return_value=True), \
+                mock.patch.object(update, "_torch_installed", return_value=True), \
+                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(update, "_agents_command", return_value=None), \
+                mock.patch.object(update.sys, "platform", "linux"), \
+                mock.patch("bormotograf.server.stop"), \
+                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
+                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(update.run("0.11.1"), 0)
+        self.assertEqual(run.call_count, 1)  # без "uv ... --help"
+        command = run.call_args.args[0]
+        self.assertIn("bormotograf[silero]==0.12.0", command)
+        self.assertNotIn("--torch-backend", command)
+        self.assertEqual(command[-4:], ["--index", update.PYTORCH_CPU, "--index-strategy", "unsafe-best-match"])
+
 
     def test_downgrade_replaces_newer_skill_after_install(self):
         """Откат (#176): после установки - agents --update новой версии и замена копий скилла новее неё."""
