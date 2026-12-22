@@ -170,6 +170,14 @@ man bormo                                 # всё сразу (в Windows - borm
 Подробно -
 [запись и агент вместе](https://mbutov.github.io/bormotograf/#record-agent).
 
+## Как сделано
+
+Бормотограф написан преимущественно ИИ-агентами (Claude Code с моделью
+Opus) под моим руководством: я ставлю задачи, готовлю контекст, задаю
+проверки и принимаю результат. Каждое изменение проходит тесты и CI на
+Linux, macOS и Windows. Как я так работаю:
+[Разработка с ИИ-агентами](https://mbutov.github.io/ru/agents/).
+
 ## Ошибки и пожелания
 
 Задачи на GitHub: <https://github.com/mbutov/bormotograf/issues/new/choose>.
