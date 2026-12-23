@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "bormotograf"
-version = "0.12.0"
+version = "0.18.0"
 dependencies = [
  "block2",
  "dispatch2",
