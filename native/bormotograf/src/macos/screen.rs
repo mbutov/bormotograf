@@ -68,6 +68,7 @@ pub fn supported() -> bool {
 fn display(index: usize) -> Result<(CGDirectDisplayID, usize, usize), String> {
     let mut ids = [0u32; 16];
     let mut count = 0u32;
+    // SAFETY: ids вмещает max = ids.len() номеров, count - живая переменная.
     let code = unsafe { CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
     if code != 0 {
         return Err(format!("список экранов: ошибка {code}"));
@@ -75,16 +76,20 @@ fn display(index: usize) -> Result<(CGDirectDisplayID, usize, usize), String> {
     let id = *ids[..count as usize]
         .get(index)
         .ok_or_else(|| format!("нет экрана {index}, экранов: {count}"))?;
+    // SAFETY: CGDisplayCopyDisplayMode принимает любой номер экрана, для чужого вернёт NULL
+    // (проверено ниже).
     let mode = unsafe { CGDisplayCopyDisplayMode(id) };
     if mode.is_null() {
         return Err(format!("экран {index}: нет режима (дисплей спит?)"));
     }
+    // SAFETY: mode - не NULL режим из CGDisplayCopyDisplayMode, освобождается ниже, после чтения.
     let size = unsafe {
         (
             CGDisplayModeGetPixelWidth(mode),
             CGDisplayModeGetPixelHeight(mode),
         )
     };
+    // SAFETY: mode получен Copy-функцией (наша ссылка) и освобождается один раз.
     unsafe { CGDisplayModeRelease(mode) };
     Ok((id, size.0, size.1))
 }
@@ -106,8 +111,10 @@ define_class!(
     #[ivars = Ivars]
     struct Output;
 
+    // SAFETY: NSObjectProtocol не требует от класса ничего сверх NSObject.
     unsafe impl NSObjectProtocol for Output {}
 
+    // SAFETY: методы ниже совпадают с селекторами протокола SCStreamOutput по типам аргументов.
     unsafe impl SCStreamOutput for Output {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         fn did_output(
@@ -120,9 +127,11 @@ define_class!(
                 return;
             }
             // кадры без изменений (idle) приходят без картинки
+            // SAFETY: sample - живой CMSampleBuffer на время вызова обработчика.
             let Some(image) = (unsafe { sample.image_buffer() }) else {
                 return;
             };
+            // SAFETY: sample жив на время вызова; presentation_time_stamp без побочных эффектов.
             let time = unsafe { sample.presentation_time_stamp().seconds() };
             let Some(frame) = copy_frame(&image, time) else {
                 return;
@@ -136,6 +145,7 @@ define_class!(
         }
     }
 
+    // SAFETY: метод ниже совпадает с селектором протокола SCStreamDelegate по типам аргументов.
     unsafe impl SCStreamDelegate for Output {
         #[unsafe(method(stream:didStopWithError:))]
         fn did_stop(&self, _stream: &SCStream, error: &NSError) {
@@ -153,6 +163,8 @@ impl Output {
             sender,
             dropped: AtomicU64::new(0),
         });
+        // SAFETY: this - только что выделенный объект с ivars; init суперкласса NSObject возвращает
+        // его же.
         unsafe { msg_send![super(this), init] }
     }
 }
@@ -168,6 +180,8 @@ fn copy_frame(image: &CVPixelBuffer, time: f64) -> Option<Vec<u8>> {
     frame.extend_from_slice(&(width as u32).to_le_bytes());
     frame.extend_from_slice(&(height as u32).to_le_bytes());
     frame.extend_from_slice(&time.to_le_bytes());
+    // SAFETY: image - живой CVPixelBuffer; блокировка только для чтения снимается ниже на каждом
+    // выходе.
     if unsafe { CVPixelBufferLockBaseAddress(image, CVPixelBufferLockFlags::ReadOnly) } != 0 {
         return None;
     }
@@ -178,14 +192,18 @@ fn copy_frame(image: &CVPixelBuffer, time: f64) -> Option<Vec<u8>> {
         // у плоскости цвета пары UV: в байтах строка той же ширины, что у яркости
         let row_bytes = CVPixelBufferGetWidthOfPlane(image, plane) * if plane == 0 { 1 } else { 2 };
         if base.is_null() || row_bytes > stride {
+            // SAFETY: базовый адрес заблокирован выше этим же флагом.
             unsafe { CVPixelBufferUnlockBaseAddress(image, CVPixelBufferLockFlags::ReadOnly) };
             return None;
         }
         for row in 0..rows {
+            // SAFETY: плоскость заблокирована, base не NULL; строка row начинается с base + row *
+            // stride, а row_bytes <= stride (проверено), строк rows - высота плоскости.
             let line = unsafe { std::slice::from_raw_parts(base.add(row * stride), row_bytes) };
             frame.extend_from_slice(line);
         }
     }
+    // SAFETY: снимается блокировка, взятая выше тем же флагом.
     unsafe { CVPixelBufferUnlockBaseAddress(image, CVPixelBufferLockFlags::ReadOnly) };
     Some(frame)
 }
@@ -199,6 +217,7 @@ fn answer<T>(receiver: &Receiver<Result<T, String>>, what: &str) -> Result<T, St
 
 /// Ошибка NSError из обработчика или None.
 fn error_text(error: *mut NSError) -> Option<String> {
+    // SAFETY: error - NULL или NSError, живой на время вызова обработчика.
     unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string())
 }
 
@@ -210,6 +229,8 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
     let (sender, receiver) = sync_channel(1);
     let handler = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
+            // SAFETY: content - NULL или SCShareableContent, живой на время вызова обработчика;
+            // retain берёт свою ссылку.
             let result = match (unsafe { Retained::retain(content) }, error_text(error)) {
                 (Some(content), _) => Ok(Content(content)),
                 (None, Some(error)) => Err(error),
@@ -218,6 +239,7 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
             let _ = sender.try_send(result);
         },
     );
+    // SAFETY: handler живёт, пока ждём ответа (answer), а блок ScreenCaptureKit копирует себе.
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
     answer(&receiver, "список экранов ScreenCaptureKit")
         .map(|content| content.0)
@@ -231,12 +253,15 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
     }
     let (id, width, height) = display(options.display)?;
     let content = shareable_content()?;
+    // SAFETY: content - живой SCShareableContent.
     let displays = unsafe { content.displays() };
     let target = displays
         .iter()
+        // SAFETY: d - живой SCDisplay из списка content.
         .find(|d| unsafe { d.displayID() } == id)
         .ok_or_else(|| format!("экран {}: ScreenCaptureKit его не видит", options.display))?;
 
+    // SAFETY: alloc и init - пара Objective-C; target и пустой список окон живы на время вызова.
     let filter = unsafe {
         SCContentFilter::initWithDisplay_excludingWindows(
             SCContentFilter::alloc(),
@@ -244,9 +269,11 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
             &NSArray::new(),
         )
     };
+    // SAFETY: new - обычный конструктор SCStreamConfiguration.
     let config = unsafe { SCStreamConfiguration::new() };
     // x264 с 4:2:0 требует чётных размеров: теряется не больше пикселя
     let (width, height) = (width / 2 * 2, height / 2 * 2);
+    // SAFETY: config - живой SCStreamConfiguration, сеттеры принимают значения своих типов.
     unsafe {
         config.setWidth(width);
         config.setHeight(height);
@@ -258,6 +285,8 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
 
     let (sender, frames) = sync_channel(QUEUE_FRAMES);
     let output = Output::new(sender);
+    // SAFETY: alloc и init - пара Objective-C; filter, config и output живы на время вызова, поток
+    // держит свои ссылки.
     let stream = unsafe {
         SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
@@ -267,6 +296,8 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
         )
     };
     let queue = DispatchQueue::new("io.github.mbutov.bormotograf.screen", None);
+    // SAFETY: output реализует SCStreamOutput и живёт до конца run, дольше потока; queue -
+    // последовательная очередь.
     unsafe {
         stream.addStreamOutput_type_sampleHandlerQueue_error(
             ProtocolObject::from_ref(&*output),
@@ -280,6 +311,7 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
     let handler = RcBlock::new(move |error: *mut NSError| {
         let _ = started.try_send(error_text(error).map_or(Ok(()), Err));
     });
+    // SAFETY: handler копируется блоком; stream жив.
     unsafe { stream.startCaptureWithCompletionHandler(Some(&handler)) };
     answer(&start_answer, "запуск записи экрана").map_err(|e| {
         format!("{e} - дано ли приложению Бормотограф разрешение на запись экрана?")
@@ -294,6 +326,7 @@ pub fn run(options: &ScreenOptions) -> Result<(), String> {
     let handler = RcBlock::new(move |_error: *mut NSError| {
         let _ = stopped.try_send(());
     });
+    // SAFETY: handler копируется блоком; stream жив.
     unsafe { stream.stopCaptureWithCompletionHandler(Some(&handler)) };
     let _ = stop_answer.recv_timeout(Duration::from_secs(2));
     let dropped = output.ivars().dropped.load(Ordering::Relaxed);

@@ -39,7 +39,10 @@ type CreateTap = unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut Aud
 type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
 
 fn symbol<T>(name: &CStr) -> Option<T> {
+    // SAFETY: name - CStr с нулём в конце; dlsym только ищет символ.
     let address = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
+    // SAFETY: T - тип указателя на функцию (CreateTap или DestroyTap, оба размером с указатель),
+    // адрес - не NULL адрес функции CoreAudio с этой сигнатурой (macOS 14.2+).
     (!address.is_null()).then(|| unsafe { std::mem::transmute_copy::<*mut c_void, T>(&address) })
 }
 
@@ -63,6 +66,8 @@ struct Tap {
 
 impl Drop for Tap {
     fn drop(&mut self) {
+        // SAFETY: device и tap созданы этим же Tap и разбираются один раз, в обратном порядке
+        // создания.
         unsafe {
             if self.device != 0 {
                 AudioHardwareDestroyAggregateDevice(self.device);
@@ -88,6 +93,7 @@ fn dictionary(pairs: &[(&CStr, &AnyObject)]) -> Retained<NSDictionary<NSString, 
 /// UID выхода по умолчанию: его часы ведут составное устройство.
 fn default_output_uid() -> Result<Retained<NSString>, String> {
     let system = kAudioObjectSystemObject as AudioObjectID;
+    // SAFETY: kAudioHardwarePropertyDefaultOutputDevice системного объекта - AudioObjectID.
     let device: AudioObjectID = unsafe {
         get::<_, ()>(
             system,
@@ -97,7 +103,11 @@ fn default_output_uid() -> Result<Retained<NSString>, String> {
         )?
     };
     let uid: *mut NSString =
+        // SAFETY: kAudioDevicePropertyDeviceUID - CFStringRef, который вызывающий освобождает: с
+        // NSString он бесплатно соединён (toll-free bridged).
         unsafe { get::<_, ()>(device, kAudioDevicePropertyDeviceUID, None, "UID выхода")? };
+    // SAFETY: uid - CFStringRef со счётчиком +1 от Core Audio (правило Copy/Get свойства UID):
+    // Retained забирает эту ссылку.
     unsafe { Retained::from_raw(uid) }.ok_or_else(|| "UID выхода: пусто".into())
 }
 
@@ -105,6 +115,8 @@ fn default_output_uid() -> Result<Retained<NSString>, String> {
 fn process_objects(pids: &[i32]) -> Vec<Retained<NSNumber>> {
     let system = kAudioObjectSystemObject as AudioObjectID;
     pids.iter()
+        // SAFETY: kAudioHardwarePropertyTranslatePIDToProcessObject: квалификатор - pid_t, значение
+        // - AudioObjectID.
         .filter_map(|pid| unsafe {
             get::<AudioObjectID, i32>(
                 system,
@@ -126,9 +138,12 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         .ok_or("захват звука выхода без BlackHole - только с macOS 14.2 (process tap)")?;
 
     let excluded = NSArray::from_retained_slice(&process_objects(&options.exclude));
+    // SAFETY: alloc и init - пара Objective-C: init получает только что выделенный объект; excluded
+    // - NSArray<NSNumber> объектов процессов.
     let description = unsafe {
         CATapDescription::initMonoGlobalTapButExcludeProcesses(CATapDescription::alloc(), &excluded)
     };
+    // SAFETY: description - живой CATapDescription, сеттеры принимают значения своих типов.
     unsafe {
         description.setName(&NSString::from_str("bormo"));
         description.setPrivate(true);
@@ -140,10 +155,13 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         device: 0,
     };
     check(
+        // SAFETY: create - AudioHardwareCreateProcessTap (CreateTap); description жив до конца
+        // вызова, tap.tap - место под AudioObjectID.
         unsafe { create(Some(&description), &mut tap.tap) },
         "создание tap",
     )?;
     let format: AudioStreamBasicDescription =
+        // SAFETY: kAudioTapPropertyFormat - AudioStreamBasicDescription.
         unsafe { get::<_, ()>(tap.tap, kAudioTapPropertyFormat, None, "формат tap")? };
     if format.mFormatFlags & kAudioFormatFlagIsFloat == 0 || format.mBitsPerChannel != 32 {
         return Err(format!(
@@ -153,6 +171,7 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
     }
 
     let output = default_output_uid()?;
+    // SAFETY: description - живой CATapDescription; UUID без побочных эффектов.
     let tap_uid = unsafe { description.UUID() }.UUIDString();
     let aggregate_uid = NSUUID::new().UUIDString();
     let yes = NSNumber::new_bool(true);
@@ -176,8 +195,12 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         (kAudioAggregateDeviceTapListKey, &sub_taps),
     ]);
     let aggregate: &CFDictionary =
+        // SAFETY: NSDictionary и CFDictionary - одна структура (toll-free bridged), aggregate жив,
+        // пока жива ссылка.
         unsafe { &*(Retained::as_ptr(&aggregate) as *const CFDictionary) };
     check(
+        // SAFETY: aggregate - словарь описания составного устройства, tap.device - место под
+        // AudioObjectID.
         unsafe { AudioHardwareCreateAggregateDevice(aggregate, NonNull::from(&mut tap.device)) },
         "составное устройство",
     )?;

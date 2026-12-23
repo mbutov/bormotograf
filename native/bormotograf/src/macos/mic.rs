@@ -26,6 +26,8 @@ fn has_input(device: AudioObjectID) -> bool {
         mElement: kAudioObjectPropertyElementMain,
     };
     let mut size = 0u32;
+    // SAFETY: address и size живут до конца вызова; device - номер объекта Core Audio
+    // (несуществующий даёт ошибку, а не UB).
     let status = unsafe {
         AudioObjectGetPropertyDataSize(
             device,
@@ -47,6 +49,8 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
         Some(device) => device
             .parse::<AudioObjectID>()
             .map_err(|_| format!("--device: в macOS - номер устройства, а не {device:?}"))?,
+        // SAFETY: свойство kAudioHardwarePropertyDefaultInputDevice системного объекта -
+        // AudioObjectID.
         None => unsafe {
             get::<AudioObjectID, ()>(
                 kAudioObjectSystemObject as AudioObjectID,
@@ -59,6 +63,7 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
     if device == 0 || !has_input(device) {
         return Err(format!("нет микрофона {device}"));
     }
+    // SAFETY: свойство kAudioDevicePropertyNominalSampleRate - Float64.
     let rate: f64 = unsafe {
         get::<_, ()>(
             device,

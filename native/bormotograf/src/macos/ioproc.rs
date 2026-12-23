@@ -11,7 +11,7 @@ use objc2_core_audio::{
     AudioDeviceCreateIOProcID, AudioDeviceDestroyIOProcID, AudioDeviceIOProcID, AudioDeviceStart,
     AudioDeviceStop, AudioObjectID,
 };
-use objc2_core_audio_types::{AudioBufferList, AudioTimeStamp};
+use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 
 use super::property::check;
 use crate::stream::{Resampler, pump};
@@ -27,6 +27,13 @@ struct Capture {
     only_last: bool,
 }
 
+/// IOProc: Core Audio вызывает его в своём потоке реального времени с входом устройства.
+///
+/// # Safety
+///
+/// client - указатель на Capture из capture(), живой, пока IOProc не остановлен и не
+/// уничтожен (Running::drop - раньше Box::from_raw); input - список буферов Core Audio на
+/// время вызова.
 unsafe extern "C-unwind" fn io_proc(
     _device: AudioObjectID,
     _now: NonNull<AudioTimeStamp>,
@@ -36,10 +43,22 @@ unsafe extern "C-unwind" fn io_proc(
     _output_time: NonNull<AudioTimeStamp>,
     client: *mut c_void,
 ) -> i32 {
+    // SAFETY: client - Box<Capture> из capture(), освобождается только после остановки
+    // IOProc; пишет в него только этот поток (единственный вызов IOProc за раз).
     let capture = unsafe { &mut *(client as *mut Capture) };
-    let list = unsafe { input.as_ref() };
-    let all =
-        unsafe { std::slice::from_raw_parts(list.mBuffers.as_ptr(), list.mNumberBuffers as usize) };
+    // mBuffers объявлен массивом из одного элемента, а буферов mNumberBuffers: срез берётся от
+    // указателя на весь список, а не от ссылки на его первый элемент - ссылка на один элемент
+    // не даёт права читать соседние (#218).
+    let list = input.as_ptr();
+    // SAFETY: Core Audio отдаёт список на время вызова: mNumberBuffers структур AudioBuffer
+    // подряд с адреса mBuffers, выровненных как AudioBuffer; список не меняется, пока мы читаем.
+    let all = unsafe {
+        let count = (*list).mNumberBuffers as usize;
+        std::slice::from_raw_parts(
+            std::ptr::addr_of!((*list).mBuffers).cast::<AudioBuffer>(),
+            count,
+        )
+    };
     let buffers = if capture.only_last && !all.is_empty() {
         &all[all.len() - 1..]
     } else {
@@ -68,11 +87,14 @@ unsafe extern "C-unwind" fn io_proc(
             }
             let data = buffer.mData as *const f32;
             for channel in 0..width {
+                // SAFETY: формат входа - float32 с чередованием каналов (так его открывает
+                // capture), mData не NULL и вмещает (frame + 1) * width отсчётов - проверено выше.
                 sum += unsafe { *data.add(frame * width + channel) };
             }
         }
         slot.write(sum / channels as f32);
     }
+    // SAFETY: все отсчёты куска записаны в цикле выше (a и b пройдены целиком).
     unsafe { chunk.commit_all() };
     0
 }
@@ -86,6 +108,8 @@ struct Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
+        // SAFETY: device и proc_id - из AudioDeviceCreateIOProcID этого же Running; останавливается
+        // только запущенный, уничтожается только созданный, каждый - один раз.
         unsafe {
             if self.started {
                 AudioDeviceStop(self.device, self.proc_id);
@@ -119,6 +143,8 @@ pub fn capture(
     };
     let result = (|| {
         check(
+            // SAFETY: io_proc соответствует AudioDeviceIOProc; state живёт до Box::from_raw ниже,
+            // то есть дольше IOProc (его останавливает и уничтожает drop(running) раньше).
             unsafe {
                 AudioDeviceCreateIOProcID(
                     device,
@@ -130,6 +156,7 @@ pub fn capture(
             "IOProc",
         )?;
         check(
+            // SAFETY: proc_id только что создан для этого устройства.
             unsafe { AudioDeviceStart(device, running.proc_id) },
             "запуск захвата",
         )?;
@@ -137,6 +164,8 @@ pub fn capture(
         pump(consumer, Resampler::new(rate, out_rate), out_rate, closed)
     })();
     drop(running); // сначала остановить IOProc, потом освобождать его состояние
+    // SAFETY: state - из Box::into_raw выше; IOProc уже остановлен и уничтожен (drop(running)),
+    // других владельцев нет.
     let state = unsafe { Box::from_raw(state) };
     let dropped = state.dropped.load(Ordering::Relaxed);
     if dropped > 0 {

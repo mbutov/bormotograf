@@ -44,6 +44,8 @@ pub unsafe fn get<T, Q>(
         Some(q) => (size_of::<Q>() as u32, q as *const Q as *const c_void),
         None => (0, std::ptr::null()),
     };
+    // SAFETY: address и size живут до конца вызова, value - место под одно T (размер передан в
+    // size), qualifier - размером Q или NULL с нулём.
     let status = unsafe {
         AudioObjectGetPropertyData(
             object,
@@ -55,6 +57,8 @@ pub unsafe fn get<T, Q>(
         )
     };
     check(status, what)?;
+    // SAFETY: check выше: Core Audio вернул успех и записал значение свойства; T - его тип по
+    // документации (условие get).
     Ok(unsafe { value.assume_init() })
 }
 

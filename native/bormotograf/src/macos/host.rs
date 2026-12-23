@@ -28,6 +28,7 @@ static CHILD: AtomicI32 = AtomicI32::new(0);
 
 /// Функция libSystem по имени: обе - не из публичных заголовков, в старых macOS их может не быть.
 fn symbol(name: &CStr) -> Option<*mut libc::c_void> {
+    // SAFETY: name - CStr с нулём в конце; dlsym только ищет символ и ничего не вызывает.
     let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
     (!found.is_null()).then_some(found)
 }
@@ -35,8 +36,12 @@ fn symbol(name: &CStr) -> Option<*mut libc::c_void> {
 /// Отвечает ли этот процесс сам за себя (None - macOS не говорит).
 fn own_responsible() -> Option<bool> {
     let get = symbol(c"responsibility_get_pid_responsible_for_pid")?;
+    // SAFETY: symbol вернул не NULL адрес функции libSystem
+    // responsibility_get_pid_responsible_for_pid: pid_t -> pid_t, как GetResponsible.
     let get: GetResponsible = unsafe { std::mem::transmute(get) };
+    // SAFETY: getpid без условий.
     let me = unsafe { libc::getpid() };
+    // SAFETY: get - функция с сигнатурой GetResponsible (см. выше), аргумент - свой pid.
     Some(unsafe { get(me) } == me)
 }
 
@@ -47,6 +52,8 @@ pub fn run(command: &[String]) -> Result<i32, String> {
     let hosted = std::env::var_os(GUARD).is_some();
     if own_responsible() == Some(false) && !hosted {
         if let Some(disclaim) = symbol(c"responsibility_spawnattrs_setdisclaim") {
+            // SAFETY: symbol вернул не NULL адрес responsibility_spawnattrs_setdisclaim:
+            // (posix_spawnattr_t*, int) -> int, как SetDisclaim.
             let disclaim: SetDisclaim = unsafe { std::mem::transmute(disclaim) };
             let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
             let mut args = vec![me.into_os_string(), "host".into(), "--".into()];
@@ -87,6 +94,7 @@ fn environment(app: Option<&OsStr>) -> Vec<CString> {
 extern "C" fn forward(signal: c_int) {
     let child = CHILD.load(Ordering::SeqCst);
     if child > 0 {
+        // SAFETY: kill безопасен для сигналов (async-signal-safe), child - pid нашего потомка.
         unsafe { libc::kill(child, signal) };
     }
 }
@@ -109,6 +117,8 @@ fn spawn_wait(
     envp.push(ptr::null_mut());
 
     for signal in FORWARDED {
+        // SAFETY: forward - extern "C" fn(c_int), делает только async-signal-safe kill и атомарное
+        // чтение.
         unsafe { libc::signal(signal, forward as *const () as libc::sighandler_t) };
     }
     let mut attr: libc::posix_spawnattr_t = ptr::null_mut();
@@ -117,6 +127,9 @@ fn spawn_wait(
     // получает прежнюю маску (#153)
     let mut blocked: libc::sigset_t = 0;
     let mut previous: libc::sigset_t = 0;
+    // SAFETY: все указатели - на живые локальные переменные; argv и envp оканчиваются NULL, их
+    // строки (args, env) живут до конца вызова; attr инициализируется и уничтожается здесь же;
+    // маска возвращается прежней.
     let code = unsafe {
         libc::sigemptyset(&mut blocked);
         for signal in FORWARDED {
@@ -157,6 +170,7 @@ fn spawn_wait(
     }
     let mut status: c_int = 0;
     loop {
+        // SAFETY: pid - запущенный нами потомок, status - живая локальная переменная.
         if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
             break;
         }

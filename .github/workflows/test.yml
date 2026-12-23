@@ -44,7 +44,7 @@ jobs:
         working-directory: native
       # --locked: устаревший lock-файл - ошибка, а не молчаливое обновление зависимостей
       # сложность и длина функций (#214), пороги - в .github/clippy/clippy.toml
-      - run: cargo clippy --locked --all-targets -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
+      - run: cargo clippy --locked --all-targets -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines -W clippy::undocumented_unsafe_blocks
         working-directory: native
         env:
           CLIPPY_CONF_DIR: ${{ github.workspace }}/.github/clippy

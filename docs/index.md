@@ -1913,3 +1913,6 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 В помощнике на Rust то же проверяет clippy (`cognitive_complexity`,
 `too_many_lines`), пороги - в `.github/clippy/clippy.toml`: так их правка
 не меняет `native/` и не требует нового выпуска помощника.
+Каждый `unsafe` в помощнике - с комментарием `// SAFETY:`: какие условия
+вызова выполнены и почему; без него clippy (`undocumented_unsafe_blocks`)
+не пропустит.

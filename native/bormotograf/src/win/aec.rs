@@ -99,6 +99,8 @@ impl IMediaBuffer_Impl for Buffer_Impl {
         buffer: *mut *mut u8,
         length: *mut u32,
     ) -> windows::core::Result<()> {
+        // SAFETY: buffer и length - NULL или указатели вызывающего (объект DMO) на место под
+        // значение; указатель на данные остаётся верным, пока жив Buffer: размер Vec не меняется.
         unsafe {
             if !buffer.is_null() {
                 *buffer = self
@@ -116,6 +118,7 @@ impl IMediaBuffer_Impl for Buffer_Impl {
 
 fn int(value: i32) -> PROPVARIANT {
     let mut v = PROPVARIANT::default();
+    // SAFETY: PROPVARIANT::default - VT_EMPTY; пишем тип VT_I4 и значение той же ветви объединения.
     unsafe {
         let inner = &mut *v.Anonymous.Anonymous;
         inner.vt = VT_I4;
@@ -126,6 +129,8 @@ fn int(value: i32) -> PROPVARIANT {
 
 fn boolean(value: bool) -> PROPVARIANT {
     let mut v = PROPVARIANT::default();
+    // SAFETY: PROPVARIANT::default - VT_EMPTY; пишем тип VT_BOOL и значение той же ветви
+    // объединения.
     unsafe {
         let inner = &mut *v.Anonymous.Anonymous;
         inner.vt = VT_BOOL;
@@ -136,12 +141,15 @@ fn boolean(value: bool) -> PROPVARIANT {
 }
 
 fn same_id(device: &IMMDevice, id: &str) -> bool {
+    // SAFETY: device - живой интерфейс IMMDevice.
     let Ok(name) = (unsafe { device.GetId() }) else {
         return false;
     };
+    // SAFETY: name - строка из GetId с нулём в конце, освобождается ниже.
     let same = unsafe { name.to_string() }
         .ok()
         .is_some_and(|name| name.eq_ignore_ascii_case(id));
+    // SAFETY: строку GetId выделяет CoTaskMemAlloc, освобождается один раз, после чтения.
     unsafe { CoTaskMemFree(Some(name.0 as *const _)) }; // строку GetId освобождает вызывающий (#154)
     same
 }
@@ -156,6 +164,8 @@ fn find_device(
     what: &str,
 ) -> Result<(IMMDevice, Option<u32>), String> {
     let error = |e: windows::core::Error| format!("список устройств: {e}");
+    // SAFETY: COM инициализирован в этом потоке (CoInitializeEx в run или render_silence);
+    // интерфейсы живут до конца блока, аргументы - значения своих типов.
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(error)?;
@@ -214,6 +224,9 @@ fn render_silence(
     fn error(what: &'static str) -> impl Fn(windows::core::Error) -> String {
         move |e| format!("{what}: {e}")
     }
+    // SAFETY: COM инициализируется в этом потоке первым же вызовом; format из GetMixFormat
+    // освобождается CoTaskMemFree один раз после Initialize; GetBuffer и ReleaseBuffer - парами на
+    // свободное место буфера.
     unsafe {
         CoInitializeEx(None, COINIT_MULTITHREADED)
             .ok()
@@ -247,6 +260,7 @@ fn render_silence(
 
 pub fn run(options: &MicOptions) -> Result<(), String> {
     let closed = watch_stdin();
+    // SAFETY: инициализация COM в этом потоке, без указателей.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
         .ok()
         .map_err(|e| format!("COM: {e}"))?;
@@ -268,6 +282,7 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
         }
         std::thread::sleep(POLL);
     }
+    // SAFETY: aec - живой объект, ресурсы потока выделены в set_output_format.
     let _ = unsafe { aec.FreeStreamingResources() };
     stop_render.store(true, Ordering::SeqCst);
     let _ = render.join();
@@ -277,11 +292,14 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
 /// Подавитель эха Windows (DMO Voice Capture) для микрофона mic и выхода speaker
 /// (номера устройств, -1 - по умолчанию), без автоусиления.
 fn create_canceller(mic: i32, speaker: i32) -> Result<IMediaObject, String> {
+    // SAFETY: COM инициализирован в run; CWMAudioAEC - класс DMO Voice Capture.
     let aec: IMediaObject = unsafe { CoCreateInstance(&CWMAudioAEC, None, CLSCTX_INPROC_SERVER) }
         .map_err(|e| format!("подавитель эха Windows: {e}"))?;
     let props: IPropertyStore = aec
         .cast()
         .map_err(|e| format!("свойства подавителя: {e}"))?;
+    // SAFETY: props - свойства живого объекта подавителя, значения - PROPVARIANT нужных типов (int,
+    // boolean).
     unsafe {
         props
             .SetValue(&SYSTEM_MODE, &int(SINGLE_CHANNEL_AEC.0))
@@ -305,6 +323,8 @@ fn create_canceller(mic: i32, speaker: i32) -> Result<IMediaObject, String> {
 /// Выход подавителя - PCM 16 бит, моно, AEC_RATE; ресурсы для потока.
 fn set_output_format(aec: &IMediaObject) -> Result<(), String> {
     let mut media = DMO_MEDIA_TYPE::default();
+    // SAFETY: media инициализируется MoInitMediaType с местом под WAVEFORMATEX и освобождается
+    // MoFreeMediaType после SetOutputType; pbFormat указывает на это место.
     unsafe {
         MoInitMediaType(&mut media, size_of::<WAVEFORMATEX>() as u32)
             .map_err(|e| format!("формат: {e}"))?;
@@ -352,10 +372,14 @@ impl Output {
         }
     }
 
-    /// Записать кусок; false - читатель закрыл трубу.
-    fn write(&mut self, pcm: &[i16]) -> bool {
+    /// Записать кусок s16le; false - читатель закрыл трубу.
+    fn write(&mut self, pcm: &[u8]) -> bool {
         self.samples.clear();
-        self.samples.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
+        // по байтам, а не приведением указателя к *const i16: буфер Vec<u8> выровнен по байту (#218)
+        self.samples.extend(
+            pcm.chunks_exact(2)
+                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0),
+        );
         self.resampled.clear();
         self.resampler.process(&self.samples, &mut self.resampled);
         self.bytes.clear();
@@ -377,14 +401,19 @@ fn drain(
     output: &mut Output,
 ) -> Result<bool, String> {
     loop {
+        // SAFETY: buffer - наш IMediaBuffer, SetLength только меняет число.
         unsafe { buffer.SetLength(0) }.map_err(|e| e.to_string())?;
         let mut out = [DMO_OUTPUT_DATA_BUFFER {
             pBuffer: std::mem::ManuallyDrop::new(Some(buffer.clone())),
             ..Default::default()
         }];
         let mut status = 0u32;
+        // SAFETY: out - один буфер выхода с нашим IMediaBuffer, status - живая переменная; aec -
+        // живой объект с заданным форматом.
         let result = unsafe { aec.ProcessOutput(0, &mut out, &mut status) };
         let flags = out[0].dwStatus;
+        // SAFETY: pBuffer - ManuallyDrop с клоном интерфейса, освобождается один раз, после
+        // ProcessOutput.
         unsafe { std::mem::ManuallyDrop::drop(&mut out[0].pBuffer) };
         match result {
             // тишина на выход прервалась (устройство пропало): подавитель больше ничего не
@@ -398,11 +427,13 @@ fn drain(
         }
         let mut data = std::ptr::null_mut();
         let mut length = 0u32;
+        // SAFETY: data и length - живые локальные переменные под ответ.
         unsafe { buffer.GetBufferAndLength(Some(&mut data), Some(&mut length)) }
             .map_err(|e| e.to_string())?;
         if length > 0 {
-            let pcm =
-                unsafe { std::slice::from_raw_parts(data as *const i16, length as usize / 2) };
+            // SAFETY: data - указатель на данные нашего Buffer (Vec<u8> на секунду звука), length -
+            // сколько байт в нём записал подавитель, не больше размера Vec.
+            let pcm = unsafe { std::slice::from_raw_parts(data as *const u8, length as usize) };
             if !output.write(pcm) {
                 return Ok(false);
             }
