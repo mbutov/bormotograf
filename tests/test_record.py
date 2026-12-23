@@ -8,7 +8,7 @@ import threading
 import time
 import unittest
 
-from bormotograf import record
+from bormotograf import audiofile, record
 
 
 @unittest.skipIf(sys.platform == "win32", "в Windows запись останавливается через stdin ffmpeg")
@@ -255,7 +255,7 @@ class WaylandCommandTest(unittest.TestCase):
         from unittest import mock
 
         settings = {**record.DEFAULTS, "video": "wayland"}
-        sounds = [(record.MIC_TRACK, None, "mic"), (record.THEM_TRACK, None, "out")]
+        sounds = [(audiofile.MIC_TRACK, None, "mic"), (audiofile.THEM_TRACK, None, "out")]
         feeders = [mock.Mock(url=lambda: "tcp://127.0.0.1:1"), mock.Mock(url=lambda: "tcp://127.0.0.1:2")]
         with mock.patch.object(record, "input_queue", return_value=[]), \
                 mock.patch.object(record, "audio_inputs", return_value=sounds):

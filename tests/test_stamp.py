@@ -19,9 +19,9 @@ class NoAudioTest(unittest.TestCase):
         """Запись экрана без звука - сообщение, а не IndexError из декодера."""
         from unittest import mock
 
-        from bormotograf import transcribe
+        from bormotograf import audiofile, transcribe
 
-        with mock.patch.object(transcribe, "track_titles", return_value=[]):
+        with mock.patch.object(audiofile, "track_titles", return_value=[]):
             with self.assertRaises(SystemExit) as caught:
                 transcribe.labeled_phrases("экран.mp4", recognize=None)
         self.assertIn("нет звуковой дорожки", str(caught.exception))

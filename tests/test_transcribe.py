@@ -8,7 +8,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import stt, transcribe
+from bormotograf import audiofile, stt, transcribe
 from bormotograf.transcribe import Report, free_path
 
 
@@ -169,11 +169,11 @@ class SaidTest(unittest.TestCase):
             def fake_phrases(samples, recognize, report, what):
                 return heard if "собеседник" in what else []
 
-            with mock.patch.object(transcribe, "_decode", return_value=np.zeros(10, np.float32)), \
+            with mock.patch.object(audiofile, "decode", return_value=np.zeros(10, np.float32)), \
                     mock.patch.object(transcribe, "phrases", side_effect=fake_phrases), \
                     mock.patch.object(transcribe, "cancel_echo", side_effect=lambda mic, out: mic), \
                     mock.patch.object(transcribe, "drop_echo", return_value=[]) as drop:
-                got = transcribe.by_tracks(target, [transcribe.MIC_TRACK, transcribe.THEM_TRACK], None, False, 0,
+                got = transcribe.by_tracks(target, [audiofile.MIC_TRACK, audiofile.THEM_TRACK], None, False, 0,
                                            "", "я", "собеседник", said=playback.said_in(target))
             self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])
             self.assertEqual(drop.call_args.args[1], heard)  # отсев эха микрофона - по всему, что звучало

@@ -386,13 +386,13 @@ def add_voice(person, path):
 
     В записи `bormo record` берётся дорожка микрофона: это вы.
     """
-    from . import transcribe
+    from . import audiofile
 
-    titles = transcribe.track_titles(path)
+    titles = audiofile.track_titles(path)
     if not titles:  # без звука decode падал IndexError (#145)
         raise SystemExit(f"в файле {path} нет звука")
-    samples = (transcribe._decode(path, titles.index(transcribe.MIC_TRACK)) if transcribe.MIC_TRACK in titles
-               else transcribe.load(path))
+    samples = (audiofile.decode(path, titles.index(audiofile.MIC_TRACK)) if audiofile.MIC_TRACK in titles
+               else audiofile.load(path))
     pieces = []
     seg = stt.Segmenter(lambda started, chunk: pieces.append(chunk))
     for i in range(0, len(samples) - stt.FRAME + 1, stt.FRAME):

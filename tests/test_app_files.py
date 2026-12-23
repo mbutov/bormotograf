@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import server, transcribe
+from bormotograf import audiofile, server, transcribe
 
 
 class OutputFileTest(unittest.TestCase):
@@ -103,7 +103,7 @@ class TranscribeCopyTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def test_copy_sent(self):
-        with mock.patch.object(transcribe, "duration", return_value=12.0):
+        with mock.patch.object(audiofile, "duration", return_value=12.0):
             self.assertEqual(transcribe.in_server(self.path, "я", "собеседник"), [(0.0, "я", "привет")])
         sent = Path(self.asked[0]["path"])
         self.assertNotEqual(sent.parent, self.folder)
@@ -112,6 +112,6 @@ class TranscribeCopyTest(unittest.TestCase):
 
     def test_long_or_unknown_done_here(self):
         for seconds in (None, server.MAX_FILE_S + 1):
-            with mock.patch.object(transcribe, "duration", return_value=seconds):
+            with mock.patch.object(audiofile, "duration", return_value=seconds):
                 self.assertIsNone(transcribe.in_server(self.path, "я", "собеседник"))
         self.assertEqual(self.asked, [])

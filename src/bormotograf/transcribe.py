@@ -22,12 +22,8 @@ from pathlib import Path
 
 import numpy as np
 
-from . import stt
+from . import audiofile, stt
 
-# дорожки записи `bormo record`
-MIC_TRACK = "микрофон"
-THEM_TRACK = "собеседники"
-MIX_TRACK = "вместе"
 ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом
 ECHO_LAG_S = 0.5  # задержка эха: буфер вывода и путь от динамика до микрофона
 AEC_BLOCK = 160  # кадр подавителя эха, 10 мс
@@ -35,45 +31,6 @@ AEC_WARM_S = 10.0  # подавитель сначала проходит сто
 QUIET_OUT_DB = -50.0  # собеседник тише - вычитать нечего
 ECHO_ENVELOPE = 0.6  # огибающие так похожи - эхо, даже если текст распознан иначе
 ECHO_ENVELOPE_TEXT = 0.3  # при совпадении слов: "Кирилл, привет" в ответ на "Привет" - не эхо
-
-
-def _decode(path, index):
-    import av  # не при импорте модуля: av загружается долго, а клиенту фонового процесса не нужен
-
-    resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE)
-    parts = []
-    with av.open(str(path)) as container:
-        for frame in container.decode(audio=index):
-            for out in resampler.resample(frame):
-                parts.append(out.to_ndarray().reshape(-1))
-        for out in resampler.resample(None):
-            parts.append(out.to_ndarray().reshape(-1))
-    return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, dtype=np.float32)
-
-
-def track_titles(path):
-    import av
-
-    with av.open(str(path)) as container:
-        return [s.metadata.get("title", "") for s in container.streams.audio]
-
-
-def load(path):
-    """Звук файла: float32, 16 кГц, моно.
-
-    Если звуковых дорожек несколько, берётся общая ("вместе"), а без неё все
-    дорожки сводятся в одну.
-    """
-    titles = track_titles(path)
-    if len(titles) <= 1:
-        return _decode(path, 0)
-    if MIX_TRACK in titles:
-        return _decode(path, titles.index(MIX_TRACK))
-    tracks = [_decode(path, i) for i in range(len(titles))]
-    mixed = np.zeros(max(len(t) for t in tracks), dtype=np.float32)
-    for track in tracks:
-        mixed[: len(track)] += track
-    return np.clip(mixed, -1, 1)
 
 
 def stamp(seconds):
@@ -252,8 +209,8 @@ def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, re
     """
     from .playback import overlaps_playback
 
-    mic = _decode(path, titles.index(MIC_TRACK))
-    out = _decode(path, titles.index(THEM_TRACK))
+    mic = audiofile.decode(path, titles.index(audiofile.MIC_TRACK))
+    out = audiofile.decode(path, titles.index(audiofile.THEM_TRACK))
     heard = phrases(out, recognize, report, "распознавание собеседников")
     theirs = [p for p in heard if not overlaps_playback(p[0], p[1], said)]
     report.stage("подавление эха")
@@ -270,14 +227,6 @@ def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, re
     return sorted([(start, me, text) for start, _, text in mine] + labeled, key=lambda p: p[0])
 
 
-def duration(path):
-    """Длительность файла в секундах по заголовку, без декодирования."""
-    import av
-
-    with av.open(str(path)) as container:
-        return (container.duration or 0) / 1_000_000
-
-
 def in_server(path, me, them, said=()):
     """Короткий файл - в фоновом процессе: фразы или None (делать самому).
 
@@ -291,7 +240,7 @@ def in_server(path, me, them, said=()):
     if sys.platform != "darwin":
         return server.ask(cmd="transcribe", path=str(path.resolve()), me=me, them=them, asr=asr, said=list(said))
     try:
-        seconds = duration(path)
+        seconds = audiofile.duration(path)
     except Exception:  # noqa: BLE001 - не звук: ошибку скажет распознавание здесь
         return None
     if not seconds or seconds > server.MAX_FILE_S:
@@ -309,13 +258,13 @@ def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me=
                     report=QUIET, said=()):
     """[(начало, кто или None, текст)] для одного файла."""
     path = Path(path)
-    titles = track_titles(path)
+    titles = audiofile.track_titles(path)
     if not titles:  # запись экрана без звука: иначе - IndexError из декодера
         raise SystemExit(f"в файле {path} нет звуковой дорожки")
     report.stage(f"чтение {path.name}")
-    if MIC_TRACK in titles and THEM_TRACK in titles:
+    if audiofile.MIC_TRACK in titles and audiofile.THEM_TRACK in titles:
         return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report, said)
-    samples = load(path)
+    samples = audiofile.load(path)
     found = phrases(samples, recognize, report)
     if speakers:
         from .speakers import label

@@ -63,7 +63,7 @@ class Writer:
         self.audio = [self._audio_stream(label) for label, *_ in sounds]
         self.mix = None
         if settings["mix"] and len(sounds) == 2:
-            from .transcribe import MIX_TRACK
+            from .audiofile import MIX_TRACK
 
             self.mix = self._audio_stream(MIX_TRACK)
         self.sent = [0] * len(self.audio)  # отсчётов отдано в каждую дорожку

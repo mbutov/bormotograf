@@ -427,7 +427,7 @@ def serve(idle_min=None):
             return recognizer(asr)(samples)
 
     def recognize(msg):
-        from . import transcribe
+        from . import audiofile, transcribe
 
         if msg["cmd"] == "recognize":
             import base64
@@ -435,7 +435,7 @@ def serve(idle_min=None):
             import numpy as np
 
             return recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
-        seconds = transcribe.duration(msg["path"])
+        seconds = audiofile.duration(msg["path"])
         if not seconds or seconds > MAX_FILE_S:  # без длительности в заголовке (webm, незакрытый mkv) - как длинный
             raise LocalOnly
         with asr_lock:
