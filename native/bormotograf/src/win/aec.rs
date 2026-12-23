@@ -254,6 +254,29 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
     let speaker = index(find_device(eRender, options.speaker.as_deref(), "выхода")?.1);
     let stop_render = Arc::new(AtomicBool::new(false));
     let render = keep_render_alive(options.speaker.clone(), stop_render.clone());
+    let aec = create_canceller(mic, speaker)?;
+    let out_rate = options.rate.map_or(AEC_RATE as f64, f64::from);
+    eprintln!(
+        "# помощник: микрофон с подавителем эха Windows (микрофон {mic}, выход {speaker}), {AEC_RATE} Гц -> {out_rate} Гц"
+    );
+    set_output_format(&aec)?;
+    let buffer: IMediaBuffer = Buffer::new(AEC_RATE as usize * 2).into(); // секунда
+    let mut output = Output::new(out_rate);
+    while !closed.load(Ordering::SeqCst) {
+        if !drain(&aec, &buffer, &render, &mut output)? {
+            break; // читатель закрыл трубу
+        }
+        std::thread::sleep(POLL);
+    }
+    let _ = unsafe { aec.FreeStreamingResources() };
+    stop_render.store(true, Ordering::SeqCst);
+    let _ = render.join();
+    Ok(())
+}
+
+/// Подавитель эха Windows (DMO Voice Capture) для микрофона mic и выхода speaker
+/// (номера устройств, -1 - по умолчанию), без автоусиления.
+fn create_canceller(mic: i32, speaker: i32) -> Result<IMediaObject, String> {
     let aec: IMediaObject = unsafe { CoCreateInstance(&CWMAudioAEC, None, CLSCTX_INPROC_SERVER) }
         .map_err(|e| format!("подавитель эха Windows: {e}"))?;
     let props: IPropertyStore = aec
@@ -276,10 +299,11 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
             .SetValue(&FEATR_AGC, &boolean(false))
             .map_err(|e| format!("автоусиление: {e}"))?;
     }
-    let out_rate = options.rate.map_or(AEC_RATE as f64, f64::from);
-    eprintln!(
-        "# помощник: микрофон с подавителем эха Windows (микрофон {mic}, выход {speaker}), {AEC_RATE} Гц -> {out_rate} Гц"
-    );
+    Ok(aec)
+}
+
+/// Выход подавителя - PCM 16 бит, моно, AEC_RATE; ресурсы для потока.
+fn set_output_format(aec: &IMediaObject) -> Result<(), String> {
     let mut media = DMO_MEDIA_TYPE::default();
     unsafe {
         MoInitMediaType(&mut media, size_of::<WAVEFORMATEX>() as u32)
@@ -305,65 +329,86 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
         aec.AllocateStreamingResources()
             .map_err(|e| format!("запуск подавителя: {e}"))?;
     }
+    Ok(())
+}
 
-    let buffer: IMediaBuffer = Buffer::new(AEC_RATE as usize * 2).into(); // секунда
-    let mut resampler = Resampler::new(AEC_RATE as f64, out_rate);
-    let mut stdout = std::io::stdout().lock();
-    let mut samples = Vec::new();
-    let mut resampled = Vec::new();
-    let mut bytes = Vec::new();
-    while !closed.load(Ordering::SeqCst) {
-        loop {
-            unsafe { buffer.SetLength(0) }.map_err(|e| e.to_string())?;
-            let mut out = [DMO_OUTPUT_DATA_BUFFER {
-                pBuffer: std::mem::ManuallyDrop::new(Some(buffer.clone())),
-                ..Default::default()
-            }];
-            let mut status = 0u32;
-            let result = unsafe { aec.ProcessOutput(0, &mut out, &mut status) };
-            let flags = out[0].dwStatus;
-            unsafe { std::mem::ManuallyDrop::drop(&mut out[0].pBuffer) };
-            match result {
-                // тишина на выход прервалась (устройство пропало): подавитель больше ничего не
-                // отдаст - ошибка, а не молчание без конца потока (#154)
-                Err(e) if e.code().0 as u32 == NO_LOOPBACK && render.is_finished() => {
-                    return Err("тишина на выход прервалась - подавитель не отдаёт микрофон".into());
-                }
-                // на выходе ещё ничего не играет (тишина только запускается) - данных пока нет
-                Err(e) if e.code().0 as u32 == NO_LOOPBACK => break,
-                other => other.map_err(|e| format!("подавитель эха: {e}"))?,
+/// Звук подавителя - в stdout: float32 в нужной частоте.
+struct Output {
+    resampler: Resampler,
+    samples: Vec<f32>,
+    resampled: Vec<f32>,
+    bytes: Vec<u8>,
+    stdout: std::io::StdoutLock<'static>,
+}
+
+impl Output {
+    fn new(rate: f64) -> Self {
+        Self {
+            resampler: Resampler::new(AEC_RATE as f64, rate),
+            samples: Vec::new(),
+            resampled: Vec::new(),
+            bytes: Vec::new(),
+            stdout: std::io::stdout().lock(),
+        }
+    }
+
+    /// Записать кусок; false - читатель закрыл трубу.
+    fn write(&mut self, pcm: &[i16]) -> bool {
+        self.samples.clear();
+        self.samples.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
+        self.resampled.clear();
+        self.resampler.process(&self.samples, &mut self.resampled);
+        self.bytes.clear();
+        for s in &self.resampled {
+            self.bytes.extend_from_slice(&s.to_le_bytes());
+        }
+        self.stdout
+            .write_all(&self.bytes)
+            .and_then(|()| self.stdout.flush())
+            .is_ok()
+    }
+}
+
+/// Забрать у подавителя всё готовое; false - читатель закрыл трубу.
+fn drain(
+    aec: &IMediaObject,
+    buffer: &IMediaBuffer,
+    render: &std::thread::JoinHandle<()>,
+    output: &mut Output,
+) -> Result<bool, String> {
+    loop {
+        unsafe { buffer.SetLength(0) }.map_err(|e| e.to_string())?;
+        let mut out = [DMO_OUTPUT_DATA_BUFFER {
+            pBuffer: std::mem::ManuallyDrop::new(Some(buffer.clone())),
+            ..Default::default()
+        }];
+        let mut status = 0u32;
+        let result = unsafe { aec.ProcessOutput(0, &mut out, &mut status) };
+        let flags = out[0].dwStatus;
+        unsafe { std::mem::ManuallyDrop::drop(&mut out[0].pBuffer) };
+        match result {
+            // тишина на выход прервалась (устройство пропало): подавитель больше ничего не
+            // отдаст - ошибка, а не молчание без конца потока (#154)
+            Err(e) if e.code().0 as u32 == NO_LOOPBACK && render.is_finished() => {
+                return Err("тишина на выход прервалась - подавитель не отдаёт микрофон".into());
             }
-            let mut data = std::ptr::null_mut();
-            let mut length = 0u32;
-            unsafe { buffer.GetBufferAndLength(Some(&mut data), Some(&mut length)) }
-                .map_err(|e| e.to_string())?;
-            if length > 0 {
-                let pcm =
-                    unsafe { std::slice::from_raw_parts(data as *const i16, length as usize / 2) };
-                samples.clear();
-                samples.extend(pcm.iter().map(|&s| s as f32 / 32768.0));
-                resampled.clear();
-                resampler.process(&samples, &mut resampled);
-                bytes.clear();
-                for s in &resampled {
-                    bytes.extend_from_slice(&s.to_le_bytes());
-                }
-                if stdout
-                    .write_all(&bytes)
-                    .and_then(|()| stdout.flush())
-                    .is_err()
-                {
-                    return Ok(()); // читатель закрыл трубу
-                }
-            }
-            if flags & DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE.0 as u32 == 0 {
-                break;
+            // на выходе ещё ничего не играет (тишина только запускается) - данных пока нет
+            Err(e) if e.code().0 as u32 == NO_LOOPBACK => return Ok(true),
+            other => other.map_err(|e| format!("подавитель эха: {e}"))?,
+        }
+        let mut data = std::ptr::null_mut();
+        let mut length = 0u32;
+        unsafe { buffer.GetBufferAndLength(Some(&mut data), Some(&mut length)) }
+            .map_err(|e| e.to_string())?;
+        if length > 0 {
+            let pcm =
+                unsafe { std::slice::from_raw_parts(data as *const i16, length as usize / 2) };
+            if !output.write(pcm) {
+                return Ok(false);
             }
         }
-        std::thread::sleep(POLL);
+        if flags & DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE.0 as u32 == 0 {
+            return Ok(true);
+        }
     }
-    let _ = unsafe { aec.FreeStreamingResources() };
-    stop_render.store(true, Ordering::SeqCst);
-    let _ = render.join();
-    Ok(())
 }

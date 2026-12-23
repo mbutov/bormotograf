@@ -2,6 +2,5 @@
 # порогов не требовала нового выпуска помощника. Подключается в test.yml
 # через CLIPPY_CONF_DIR.
 #
-# Длина функции: по умолчанию 100 строк, сейчас самая длинная - run в
-# native/bormotograf/src/win/aec.rs, 114. После её разбора - вернуть 100.
-too-many-lines-threshold = 115
+# Длина функции - по умолчанию clippy, 100 строк (run в win/aec.rs разобран, #222).
+too-many-lines-threshold = 100
