@@ -481,7 +481,7 @@ def serve(idle_min=None):  # noqa: C901, PLR0915
 
     def play(samples, rate, speaker=None, host=None, text="", stop=None):
         # образец голоса агента (вычесть из микрофона) - с момента, когда звук начался: по ssh это
-        # после подключения и буфера pacat
+        # отметка помощника на той машине, когда первый кусок пришёл и заиграл
         def started(t):
             hub.played(samples, rate, host, start=t, text=text)
 

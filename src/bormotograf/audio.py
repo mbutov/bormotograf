@@ -232,7 +232,6 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
                 errors[:] = [*errors[-4:], line]
                 print(f"# ssh {host}: {line}", file=sys.stderr, flush=True)
 
-    import threading
 
     reader = threading.Thread(target=drain, daemon=True)
     reader.start()
@@ -268,92 +267,17 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто
 PLAY_BUFFER_S = 0.2  # и держать в буфере устройства не больше
-SSH_AHEAD_S, SSH_LATENCY_MS = 0.5, 300  # по ssh: писать вперёд не больше и буфер pacat
-
-
-SSH_START_MARK = b"bormo-start"  # та машина пишет её, запуская pacat: звук начинается сразу после неё
-
-
-def _wait_start(proc, spawned, on_start, begun):
-    """Отметка с той машины: pacat запущен. Без отметки - время запуска ssh.
-
-    Начало образца - сам приход отметки, без буфера pacat: pacat начинает играть, не дожидаясь
-    заполнения буфера, а отметка и кадры микрофона той машины идут по одной сети, и её задержка
-    гасится. Замер (Linux-лаптоп по VPN): эхо в микрофоне на 25 мс позже отметки; с прибавкой
-    буфера образец был на 270 мс позже эха, и подавитель его не вычитал (#96).
-    """
-    line = proc.stdout.readline()  # отметка или конец: ssh не поднялся или его оборвали
-    ok = line.strip() == SSH_START_MARK
-    if not begun.is_set():  # темп воспроизведения - с этого момента (#132)
-        begun.mono = time.monotonic() if ok else begun.spawned_mono
-        begun.set()
-    if on_start:
-        on_start(time.time() if ok else spawned)
-
-
-def play(audio, rate, spec=None, host=None, stop=None, on_start=None):  # noqa: C901
+def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
     """Проигрывает float32-звук здесь или на другой машине по ssh.
 
     stop - событие: выставлено - замолчать (пользователь перебил агента).
     True - замолчал по stop, не доиграв.
     on_start(t) - один раз: когда (по часам этой машины) звук начинает звучать.
     """
-    if host:
-        pcm = (np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes()
-        command = [*SSH, host, f"XDG_RUNTIME_DIR=/run/user/$(id -u) pacat --format=s16le --rate={rate} --channels=1"]
-        # В темпе воспроизведения: канал ssh проглотил бы весь ответ за миллисекунды,
-        # и оборванный ответ доигрывал бы на той машине, а его остаток chat принял бы за речь
-        # пользователя. Запас вперёд и буфер pacat небольшие - после обрыва звук смолкает быстро,
-        # но с запасом на задержки Wi-Fi, иначе звук рвётся. Отметка запуска pacat - и без
-        # перебивания: по ней начало образца голоса агента для подавителя (#87, #132).
-        stop = stop or threading.Event()
-        command[-1] = f"echo {SSH_START_MARK.decode()}; {command[-1]} --latency-msec={SSH_LATENCY_MS}"
-        spawned = time.time()
-        begun = threading.Event()  # отметка пришла: begun.mono - начало звука по monotonic
-        begun.spawned_mono = time.monotonic()
-        proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        marked = threading.Thread(target=_wait_start, args=(proc, spawned, on_start, begun), daemon=True)
-        marked.start()
-        step = int(PLAY_CHUNK_S * rate) * 2
-        try:
-            for i in range(0, len(pcm), step):
-                written = i / 2 / rate  # уже ушло на ту машину, с
-                # до отметки звук ещё не начался: темп от запуска ssh отдал бы вперёд ещё и время
-                # подключения (#132) - не больше SSH_AHEAD_S, пока отметки нет
-                # без срока: без отметки и звука нет; ssh вышел, не дав её, - темп от его запуска
-                while written >= SSH_AHEAD_S and not begun.is_set():
-                    if stop.wait(PLAY_CHUNK_S):
-                        proc.kill()
-                        return True
-                    if proc.poll() is not None:
-                        begun.mono = begun.spawned_mono
-                        begun.set()
-                started = begun.mono if begun.is_set() else time.monotonic()
-                ahead = written - (time.monotonic() - started)  # записано вперёд, с
-                if stop.wait(max(ahead - SSH_AHEAD_S, 0)):
-                    proc.kill()
-                    return True
-                proc.stdin.write(pcm[i:i + step])
-            proc.stdin.close()
-            while proc.poll() is None:  # доигрывает буфер: перебить можно и сейчас
-                if stop.wait(PLAY_CHUNK_S):
-                    proc.kill()
-                    return True
-        except BrokenPipeError:  # ssh вышел раньше времени - код выхода ниже
-            pass
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
-            marked.join(1)
-            for pipe in (proc.stdin, proc.stdout):
-                try:
-                    pipe.close()
-                except OSError:
-                    pass
-        if proc.returncode:  # машина недоступна, нет pacat: say не должен отвечать "сказано"
-            raise SystemExit(f"воспроизведение по ssh на {host} не удалось, код выхода {proc.returncode}")
-        return False
+    if host:  # ответ кусками через помощника на той машине (#224)
+        from . import remote
+
+        return remote.play(audio, rate, host, stop, on_start)
     if on_start:
         on_start(time.time())
     if stop is None:

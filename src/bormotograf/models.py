@@ -197,7 +197,8 @@ def urlopen(url, timeout):
 LONG = "один раз, может занять несколько минут"  # чтобы долгая загрузка не казалась зависанием
 
 
-def _download(url, target, sha256=None):
+def download(url, target, sha256=None):
+    """Скачать url в target с ходом загрузки в stderr; sha256 - сверить, не совпала - OSError."""
     if offline():
         raise SystemExit(f"нет модели {url.rsplit('/', 1)[-1]}, а HF_HUB_OFFLINE=1 запрещает сеть: "
                          f"скачать - bormo setup без HF_HUB_OFFLINE")
@@ -231,7 +232,7 @@ def _archive(release, name):
         return path
     with tempfile.TemporaryDirectory(dir=home()) as tmp:
         archive = Path(tmp) / f"{name}.tar.bz2"
-        _download(f"{RELEASES}/{release}/{name}.tar.bz2", archive, SHA256.get(archive.name))
+        download(f"{RELEASES}/{release}/{name}.tar.bz2", archive, SHA256.get(archive.name))
         with tarfile.open(archive) as tar:
             _extract(tar, tmp)
         try:
@@ -262,7 +263,7 @@ def _file(path, url):
     if not path.is_file():
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.part")
         try:
-            _download(url, tmp, SHA256.get(path.name))
+            download(url, tmp, SHA256.get(path.name))
             try:
                 os.replace(tmp, path)
             except OSError:  # Windows: файл другого процесса уже на месте и открыт
@@ -523,7 +524,7 @@ def _piper_from_github(name, folder):
              (f"ru_RU-{name}-medium.MODEL_CARD", "MODEL_CARD", SHA256[f"ru_RU-{name}-medium.MODEL_CARD"])]
     try:
         for remote, local, sha256 in files:
-            _download(f"{VOICES_RELEASE}/{remote}", folder / local, sha256)
+            download(f"{VOICES_RELEASE}/{remote}", folder / local, sha256)
     except OSError as e:
         raise SystemExit(f"голос {name}: Hugging Face недоступен, запасной источник на GitHub тоже "
                          f"({type(e).__name__}: {str(e)[:200]}); через зеркало HF - переменная HF_ENDPOINT") from e

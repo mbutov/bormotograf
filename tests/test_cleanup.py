@@ -88,7 +88,7 @@ class CleanupTest(unittest.TestCase):
             time.sleep(0.1)
             Path(target).write_bytes(b"x" * 1000)
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(models, "_download", download):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(models, "download", download):
             path = Path(tmp) / "model.onnx"
             threads = [threading.Thread(target=models._file, args=(path, "url")) for _ in range(4)]
             for t in threads:

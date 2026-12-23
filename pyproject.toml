@@ -119,7 +119,7 @@ layers = [
     "server",
     "supervisor",
     # устройства и система
-    "audio : mute : micvolume : native : journal : sysmute : wayland : procs",
+    "audio : remote : mute : micvolume : native : journal : sysmute : wayland : procs",
     # основа
     "models : config : stt : speech : testing : uvtool : ssh",
 ]

@@ -874,13 +874,13 @@ class Hub:
     def stopped(self, host, t=None):
         """Оборванный ответ агента смолк: образец и текст - только до этого момента.
 
-        t - когда play() вернулся; звук ещё звучит из буфера устройства или pacat по ssh.
+        t - когда play() вернулся; звук ещё звучит из буфера устройства, по ssh - и помощника
+        на той машине, пока до него дойдёт обрыв.
         """
-        from . import audio
+        from . import audio, remote
 
         t = time.time() if t is None else t
-        # по ssh на той машине доигрывает и записанное вперёд (SSH_AHEAD_S), а не только буфер pacat (#132)
-        self.said.cut(host, t + (audio.SSH_AHEAD_S + audio.SSH_LATENCY_MS / 1000 if host else audio.PLAY_BUFFER_S))
+        self.said.cut(host, t + (remote.STOP_S if host else audio.PLAY_BUFFER_S))
 
     def unsubscribe(self, sid):
         closing = []

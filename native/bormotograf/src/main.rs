@@ -8,8 +8,9 @@
 //! Команды:
 //!
 //! * `bormotograf --version`
-//! * `bormotograf supports tap|screen|mic|aec` - код 0, если в этой системе есть
-//!   захват звука выхода, экрана, микрофона или микрофона с подавителем эха
+//! * `bormotograf supports tap|screen|mic|aec|play` - код 0, если в этой системе есть
+//!   захват звука выхода, экрана, микрофона, микрофона с подавителем эха или
+//!   воспроизведение кусками (play)
 //! * `bormotograf tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
 //! * `bormotograf mic [--device ID] [--rate N] [--aec [--speaker ID]]` -
@@ -19,12 +20,19 @@
 //! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
+//! * `bormotograf play --rate N` - Linux: ответ bormo с другой машины (`--ssh`):
+//!   звук кусками из stdin, формат - в play.rs (#224)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))] // захват в stdout пока есть только в macOS
 mod stream;
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // play пока только в Linux
+mod play;
+#[cfg(target_os = "linux")]
+mod pulse;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -72,7 +80,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|play | play --rate N | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -165,6 +173,39 @@ fn parse_tap(args: &[String]) -> Result<TapOptions, String> {
     Ok(options)
 }
 
+fn parse_play(args: &[String]) -> Result<u32, String> {
+    match args {
+        [flag, value] if flag == "--rate" => match number("--rate", Some(value))? {
+            0 => Err("--rate: нужна частота больше нуля".into()),
+            rate => Ok(rate),
+        },
+        _ => Err(format!("play: нужно --rate N\n{USAGE}")),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn play_supported() -> bool {
+    pulse::supported()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn play_supported() -> bool {
+    false
+}
+
+/// Ответ bormo с другой машины: куски из stdin - в динамики этой (#224).
+#[cfg(target_os = "linux")]
+fn play_answer(rate: u32) -> Result<(), String> {
+    let mut sink = pulse::Pulse::open(rate)?;
+    let input = std::io::BufReader::new(std::io::stdin());
+    play::play(input, &mut std::io::stdout(), &mut sink, rate).map(|_| ())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn play_answer(_rate: u32) -> Result<(), String> {
+    Err("play - пока только в Linux".into())
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("--version" | "version") => {
@@ -176,12 +217,14 @@ fn run(args: &[String]) -> Result<(), String> {
             Some("screen") if system::screen_supported() => Ok(()),
             Some("mic") if system::MIC_SUPPORTED => Ok(()),
             Some("aec") if system::AEC_SUPPORTED => Ok(()),
-            Some("tap" | "screen" | "mic" | "aec") => Err(String::new()),
+            Some("play") if play_supported() => Ok(()),
+            Some("tap" | "screen" | "mic" | "aec" | "play") => Err(String::new()),
             _ => Err(USAGE.into()),
         },
         Some("tap") => system::tap(&parse_tap(&args[1..])?),
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
         Some("mic") => system::mic(&parse_mic(&args[1..])?),
+        Some("play") => play_answer(parse_play(&args[1..])?),
         _ => Err(USAGE.into()),
     }
 }
@@ -276,6 +319,14 @@ mod tests {
         assert!(parse_screen(&args(&["--fps", "0"])).is_err());
         assert!(parse_screen(&args(&["--display"])).is_err());
         assert!(parse_screen(&args(&["--display", "x"])).is_err());
+    }
+
+    #[test]
+    fn play_options() {
+        assert_eq!(parse_play(&args(&["--rate", "24000"])), Ok(24000));
+        assert!(parse_play(&args(&["--rate", "0"])).is_err());
+        assert!(parse_play(&args(&[])).is_err());
+        assert!(parse_play(&args(&["--rate", "x"])).is_err());
     }
 
     #[test]

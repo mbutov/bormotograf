@@ -11,6 +11,10 @@ publish = false
 [dependencies]
 rtrb = "0.3"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# звук для play (#224): libpulse-simple загружается при запуске, пакет manylinux2014 без неё
+libloading = "0.8"
+
 [build-dependencies]
 winresource = "0.1"
 

@@ -238,127 +238,98 @@ class SshFramesTest(unittest.TestCase):
             self.assertIn(option, " ".join(mute.target(host="laptop")[0]))
 
 
+# Подменный ssh: ведёт себя как `bormotograf play` на той машине (native/play.rs) - кадры
+# из stdin, отметки start и end, обрыв без end - "stopped"; играет в 20 раз быстрее.
+FAKE_PLAYER = r"""
+import sys, time
+log = open(sys.argv[1], "a")
+mode = sys.argv[2]
+if mode == "fail":
+    sys.stderr.write("ssh: connect to host laptop: No route to host\n"); sys.exit(255)
+rate = int(sys.argv[-1].rsplit(" ", 1)[-1])
+started = False
+while True:
+    line = sys.stdin.buffer.readline()
+    if not line:
+        log.write("stopped\n"); sys.exit(0)
+    if line == b"end\n":
+        break
+    size = int(line.split()[1])
+    data = sys.stdin.buffer.read(size)
+    if len(data) < size:
+        log.write("stopped\n"); sys.exit(0)
+    log.write(f"chunk {size}\n"); log.flush()
+    if not started:
+        started = True; print("start", flush=True)
+    time.sleep(size / 2 / rate / 20)
+print("end", flush=True)
+log.write("end\n")
+"""
+
+
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
 class SshPlayTest(unittest.TestCase):
-    """Ответ агента по --ssh с перебиванием: в темпе воспроизведения, обрыв и ошибки ssh (#17)."""
+    """Ответ агента по --ssh: кусками через помощника на той машине, обрыв и ошибки ssh (#224)."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.got = Path(self.tmp.name) / "got"
+        self.log = Path(self.tmp.name) / "log"
         patcher = mock.patch.dict(os.environ, {"PATH": f"{self.tmp.name}{os.pathsep}{os.environ['PATH']}"})
         patcher.start()
         self.addCleanup(patcher.stop)
+        helper = mock.patch("bormotograf.remote.helper", return_value="/fake/bormotograf")
+        helper.start()
+        self.addCleanup(helper.stop)
 
-    def fake_ssh(self, body):
+    def fake_ssh(self, mode="play", delay_s=0.0):
+        script = Path(self.tmp.name) / "player.py"
+        script.write_text(FAKE_PLAYER)
         ssh = Path(self.tmp.name) / "ssh"
-        ssh.write_text(f"#!/bin/sh\n{body}\n")
+        ssh.write_text(f'#!/bin/sh\nsleep {delay_s}\nexec "{sys.executable}" "{script}" "{self.log}" {mode} "$@"\n')
         ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
 
-    def test_interrupted_answer_not_sent_ahead(self):
-        """Перебили на 0.5 с из 10: на ту машину ушло полсекунды звука с запасом, а не весь ответ."""
-        import time
+    def events(self):
+        return self.log.read_text().split() if self.log.exists() else []
 
-        import numpy as np
+    def test_whole_answer_played_in_pieces(self):
+        self.fake_ssh()
+        starts = []
+        speech = np.sin(np.arange(16000 * 10) / 5).astype(np.float32) * 0.3
+        self.assertFalse(audio.play(speech, 16000, host="laptop", on_start=starts.append))
+        log = self.events()
+        self.assertEqual(log[-1], "end")
+        sizes = [int(n) for n in log[1:-1:2]]
+        self.assertGreater(len(sizes), 2)  # кусками, а не одним
+        self.assertEqual(sum(sizes), 16000 * 10 * 2)
+        self.assertEqual(len(starts), 1)
 
-        self.fake_ssh(f'cat > "{self.got}"')
-        rate = 16000
-        stop, stopped_at = threading.Event(), []
+    def test_interrupted_answer_stops_there(self):
+        """Перебили: помощник видит закрытый stdin без end и смолкает, play возвращает True быстро."""
+        self.fake_ssh()
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        began = time.monotonic()
+        speech = np.zeros(16000 * 200, dtype=np.float32)  # 200 с, в подмене - 10 с
+        self.assertTrue(audio.play(speech, 16000, host="laptop", stop=stop))
+        self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(self.events()[-1], "stopped")
 
-        def interrupt():
-            stopped_at.append(time.monotonic())
-            stop.set()
-
-        threading.Timer(0.5, interrupt).start()
-        started = time.monotonic()
-        self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop))
-        self.assertLess(time.monotonic() - stopped_at[0], 1.0)
-        sent_s = self.got.stat().st_size / 2 / rate
-        # граница - от фактического обрыва: таймер на загруженной машине срабатывает позже (#164)
-        self.assertLess(sent_s, stopped_at[0] - started + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
-
-    def test_slow_ssh_not_sent_ahead_by_connect_time(self):
-        """ssh подключался 1 с, перебили через 0.5 с после начала звука: вперёд ушло не больше
-        SSH_AHEAD_S, а не ещё и время подключения (#132)."""
-        import numpy as np
-
-        self.fake_ssh(f'sleep 1; echo bormo-start; cat > "{self.got}"')
-        rate = 16000
-        stop, marked = threading.Event(), []
-
-        def on_start(t):
-            marked.append(time.monotonic())
-            threading.Timer(0.5, stop.set).start()
-
-        self.assertTrue(audio.play(np.zeros(rate * 10, dtype=np.float32), rate, host="laptop", stop=stop,
-                                   on_start=on_start))
-        sent_s = self.got.stat().st_size / 2 / rate
-        # граница - от фактического обрыва: таймер на загруженной машине срабатывает позже (#164)
-        self.assertLess(sent_s, time.monotonic() - marked[0] + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
-
-    def test_very_slow_ssh_still_paced_from_mark(self):
-        """ssh подключался 6 с: темп - всё равно от отметки, а не от запуска ssh (#132)."""
-        import numpy as np
-
-        self.fake_ssh(f'sleep 6; echo bormo-start; cat > "{self.got}"')
-        rate = 16000
-        stop, marked = threading.Event(), []
-
-        def on_start(t):
-            marked.append(time.monotonic())
-            threading.Timer(0.5, stop.set).start()
-
-        self.assertTrue(audio.play(np.zeros(rate * 20, dtype=np.float32), rate, host="laptop", stop=stop,
-                                   on_start=on_start))
-        sent_s = self.got.stat().st_size / 2 / rate
-        stopped_after = time.monotonic() - marked[0]
-        self.assertLess(sent_s, stopped_after + audio.SSH_AHEAD_S + 2 * audio.PLAY_CHUNK_S)
-
-    def test_without_interrupt_start_from_mark_and_errors_reported(self):
-        """say --ssh без перебивания: начало образца - тоже по отметке, сбой ssh - понятное сообщение (#132)."""
-        import time
-
-        import numpy as np
-
-        self.fake_ssh(f'sleep 0.4; echo bormo-start; cat > "{self.got}"')
+    def test_start_mark_from_remote(self):
+        """Начало звука - по отметке помощника, а не по запуску ssh."""
+        self.fake_ssh(delay_s=0.4)
         starts = []
         before = time.time()
-        self.assertFalse(audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", on_start=starts.append))
-        self.assertGreaterEqual(starts[0] - before, 0.35)
-        self.fake_ssh("cat > /dev/null; exit 255")
-        with self.assertRaises(SystemExit):
-            audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop")
-
-    def test_start_time_from_remote_mark(self):
-        """Начало звука для образца голоса агента - по приходу отметки той машины (#87, #96)."""
-        import time
-
-        import numpy as np
-
-        self.fake_ssh(f'sleep 0.4; echo bormo-start; cat > "{self.got}"')
-        starts = []
-        before = time.time()
-        audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event(),
-                   on_start=starts.append)
+        audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", on_start=starts.append)
         self.assertEqual(len(starts), 1)
         self.assertGreaterEqual(starts[0] - before, 0.35)
-        self.assertLess(starts[0] - before, 0.4 + audio.SSH_LATENCY_MS / 1000 / 2)  # без буфера pacat
-        self.fake_ssh(f'cat > "{self.got}"')  # без отметки (старый ssh-сервер, сбой) - время запуска ssh
-        starts.clear()
-        before = time.time()
-        audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event(),
-                   on_start=starts.append)
-        self.assertEqual(len(starts), 1)
-        self.assertLess(abs(starts[0] - before), 0.2)
 
     def test_ssh_failure_reported(self):
-        import numpy as np
-
-        self.fake_ssh("cat > /dev/null; exit 255")
+        self.fake_ssh("fail")
         with self.assertRaises(SystemExit) as e:
             audio.play(np.zeros(1600, dtype=np.float32), 16000, host="laptop", stop=threading.Event())
         self.assertIn("laptop", str(e.exception.code))
-
+        self.assertIn("No route to host", str(e.exception.code))
 
 
 class RuntimeDirTest(unittest.TestCase):

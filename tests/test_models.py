@@ -114,9 +114,9 @@ class DownloadTest(unittest.TestCase):
         source = self.root / "model.onnx"
         source.write_bytes(b"weights")
         target = self.root / "got"
-        models._download(source.as_uri(), target, hashlib.sha256(b"weights").hexdigest())
+        models.download(source.as_uri(), target, hashlib.sha256(b"weights").hexdigest())
         with self.assertRaises(OSError):
-            models._download(source.as_uri(), target, hashlib.sha256(b"other").hexdigest())
+            models.download(source.as_uri(), target, hashlib.sha256(b"other").hexdigest())
         with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.root / "home")}), \
                 mock.patch.dict(models.SHA256, {"vad.onnx": "0" * 64}):
             with self.assertRaises(OSError):
@@ -132,7 +132,7 @@ class DownloadTest(unittest.TestCase):
         self.assertIsInstance(urlopen.call_args.kwargs["context"], truststore.SSLContext)
         source = self.root / "model.onnx"
         source.write_bytes(b"weights")
-        models._download(source.as_uri(), self.root / "got")  # и file:// с этим контекстом открывается
+        models.download(source.as_uri(), self.root / "got")  # и file:// с этим контекстом открывается
         self.assertEqual((self.root / "got").read_bytes(), b"weights")
 
     def test_download_progress_without_terminal(self):
@@ -140,7 +140,7 @@ class DownloadTest(unittest.TestCase):
         source = self.root / "model.onnx"
         source.write_bytes(b"x" * (20 << 20))
         with mock.patch("sys.stderr", io.StringIO()) as err:
-            models._download(source.as_uri(), self.root / "got")
+            models.download(source.as_uri(), self.root / "got")
         lines = err.getvalue().splitlines()
         self.assertEqual(lines[0], f"скачиваю {source.as_uri()} - {models.LONG}")
         self.assertEqual(lines[1:], [f"  {n} / 20 МБ" for n in range(2, 21, 2)])
@@ -156,7 +156,7 @@ class DownloadTest(unittest.TestCase):
 
         with mock.patch.object(models, "urlopen", return_value=contextlib.closing(Short(b"x" * (1 << 20)))), \
                 mock.patch("sys.stderr", io.StringIO()), self.assertRaises(OSError) as e:
-            models._download("https://example.org/model.onnx", self.root / "got")
+            models.download("https://example.org/model.onnx", self.root / "got")
         self.assertIn("оборвалась", str(e.exception))
 
     def test_offline_does_not_download(self):
@@ -166,7 +166,7 @@ class DownloadTest(unittest.TestCase):
         source.write_bytes(b"weights")
         with mock.patch.object(constants, "HF_HUB_OFFLINE", True):
             with self.assertRaises(SystemExit) as e:
-                models._download(source.as_uri(), self.root / "got")
+                models.download(source.as_uri(), self.root / "got")
         self.assertIn("HF_HUB_OFFLINE", str(e.exception.code))
         self.assertFalse((self.root / "got").exists())
 
