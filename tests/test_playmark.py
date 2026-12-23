@@ -73,10 +73,6 @@ class PlayMarkTest(unittest.TestCase):
             self.assertFalse(talk._waiting(state / "queue.6"))  # нет файла
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class SlowAnswerMarkTest(unittest.TestCase):
     def test_mark_lives_while_answer_still_plays(self):
         """По ssh на медленной сети ответ звучит дольше своей длины: отметка "сейчас играет"
@@ -93,3 +89,7 @@ class SlowAnswerMarkTest(unittest.TestCase):
             playback.play_marked([0.0] * 100, 10000, host="laptop")
             self.assertEqual(list(playback.state_dir().glob("now.*")), [])  # доиграл - отметки нет
         self.assertEqual(seen, [True])
+
+
+if __name__ == "__main__":
+    unittest.main()
