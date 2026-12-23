@@ -75,3 +75,21 @@ class PlayMarkTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SlowAnswerMarkTest(unittest.TestCase):
+    def test_mark_lives_while_answer_still_plays(self):
+        """По ssh на медленной сети ответ звучит дольше своей длины: отметка "сейчас играет"
+        не истекает посреди ответа, и его эхо отсеивается (#224)."""
+        seen = []
+
+        def slow_play(*args):
+            time.sleep(0.6)  # 0.01 с звука играют 0.6 с
+            seen.append(playback.is_echo(time.time() - 0.1, time.time(), "laptop"))
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
+                mock.patch.object(playback, "MARK_SLACK_S", 0.2), mock.patch.object(playback, "MARK_KEEP_S", 0.05), \
+                mock.patch.object(playback.audio, "play", side_effect=slow_play), mock.patch("bormotograf.server.trim"):
+            playback.play_marked([0.0] * 100, 10000, host="laptop")
+            self.assertEqual(list(playback.state_dir().glob("now.*")), [])  # доиграл - отметки нет
+        self.assertEqual(seen, [True])

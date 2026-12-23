@@ -108,3 +108,38 @@ class PlatformTest(unittest.TestCase):
                 download.side_effect = lambda v, tag, path: (path.parent.mkdir(parents=True), path.write_bytes(b"x"))
                 self.assertEqual(remote._binary_for("Linux", "aarch64"), b"x")
                 download.assert_called_once_with("0.13.0", "manylinux2014_aarch64", target)
+
+
+class ClockTest(unittest.TestCase):
+    """Время фраз - по отметкам той машины: зависание сети его не сдвигает (#181, #224)."""
+
+    def test_stall_does_not_shift_time(self):
+        clock = remote._Clock()
+        with mock.patch.object(remote.time, "time") as now:
+            for i in range(50):  # ровно: блок приходит через 30 мс после отметки
+                now.return_value = 1000.0 + i * 0.02 + 0.03
+                clock.local(1000.0 + i * 0.02)
+            now.return_value = 1003.0  # сеть зависла на 2 с, блок с отметкой 1001.0 пришёл только сейчас
+            self.assertAlmostEqual(clock.local(1001.0), 1001.03, places=3)
+
+    def test_clock_difference_kept(self):
+        """Часы той машины на 5 с отстают: время переводится на эти часы."""
+        clock = remote._Clock()
+        with mock.patch.object(remote.time, "time", return_value=2005.01):
+            self.assertAlmostEqual(clock.local(2000.0), 2005.01, places=3)
+
+
+class RechunkTest(unittest.TestCase):
+    def test_upsampled_frames_and_end_times(self):
+        rechunk = remote._Rechunker(16000, 48000, 1440)
+        out = list(rechunk(np.ones(320, np.float32), 10.0)) + list(rechunk(np.ones(320, np.float32), 10.02))
+        self.assertEqual([len(f) for f, _ in out], [1440])  # 2 блока по 20 мс = 1920 сэмплов: один кадр
+        self.assertAlmostEqual(out[0][1], 10.02 - 480 / 48000, places=6)
+        np.testing.assert_allclose(out[0][0][3:], 1.0)  # после первого стыка с нулём - ровно
+
+    def test_same_rate_passthrough(self):
+        rechunk = remote._Rechunker(16000, 16000, 480)
+        out = list(rechunk(np.arange(960, dtype=np.float32), 5.0))
+        self.assertEqual(len(out), 2)
+        self.assertEqual(out[1][1], 5.0)
+        self.assertEqual(out[0][1], 5.0 - 480 / 16000)

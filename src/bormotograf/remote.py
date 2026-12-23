@@ -1,4 +1,5 @@
-"""Ответ на другой машине (`--ssh`, #224): помощник bormotograf там играет звук кусками.
+"""Звук другой машины (`--ssh`, #224): помощник bormotograf там играет ответ кусками и
+пишет микрофон и выход с отметками времени.
 
 Звук ответа уходит на ту машину кусками целиком, разрезанный по паузам речи:
 первый короткий, чтобы начать быстро, следующие докачиваются, пока играет
@@ -7,6 +8,12 @@
 отметки "начал" и "доиграл" - с той машины, а оборванный ответ (перебили,
 ssh упал) смолкает там сразу.
 
+Микрофон и выход той машины помощник (`bormotograf listen`) отдаёт блоками в
+LISTEN_RATE с отметкой времени той машины. Часы двух машин сводятся по самой
+малой разнице "пришло минус отмечено" за OFFSET_WINDOW_S: сеть звук только
+задерживает, поэтому минимум - это расхождение часов без задержки сети, и
+зависания не сдвигают время фраз. Звук поднимается до частоты журнала здесь.
+
 Если на той машине стоит bormo (`uv tool install`) и его помощник совпадает с
 нужным по хешу, берётся он. Иначе нужный помощник копируется в каталог bormo
 той машины (~/.cache/bormotograf/helper) под именем с хешем: файл этой
@@ -14,8 +21,10 @@ ssh упал) смолкает там сразу.
 с PyPI (скачивается один раз в каталог bormo этой машины).
 """
 
+import collections
 import hashlib
 import shlex
+import struct
 import subprocess
 import sys
 import threading
@@ -35,6 +44,8 @@ PIECE_S = (3.0, 6.0)  # следующие: успевают докачатьс�
 PAUSE_FRAME_S = 0.02  # резать - по самому тихому кадру такой длины в окне
 STOP_S = 0.5  # перебили: звук на той машине смолкает не позже (буфер устройства и сеть)
 QUIT_WAIT_S = 2.0  # после закрытия stdin помощник выходит сам за столько, иначе - kill
+LISTEN_RATE = 16000  # микрофон по сети: 32 КБ/с вместо 96 при частоте журнала, распознаванию хватает
+OFFSET_WINDOW_S = 120  # расхождение часов двух машин - минимум за столько: дрейф часов успевает учесться
 SSH_TIMEOUT_S = 120  # проверка и копирование помощника: медленная сеть, но не вечно
 HELPER_DIR = "${XDG_CACHE_HOME:-$HOME/.cache}/bormotograf/helper"
 # помощник bormo, поставленного на той машине `uv tool install`
@@ -116,6 +127,111 @@ class _Session:
             self.proc.wait()
         for pipe in (self.proc.stdout, self.proc.stderr):
             pipe.close()
+
+
+def frames(host, stop, output=False, rate=LISTEN_RATE, block=None):
+    """(кадр float32 в rate по block сэмплов, время конца кадра по часам этой машины) с микрофона
+    машины host или, с output, с её выхода; связь оборвалась - SystemExit с причиной."""
+    block = block or int(rate * 0.02)
+    command = [*SSH, host, f"{shlex.quote(helper(host))} listen --rate {LISTEN_RATE}" + (" --output" if output else "")]
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    errors = _collect_errors(proc, host)
+    clock, rechunk = _Clock(), _Rechunker(LISTEN_RATE, rate, block)
+    try:
+        while not stop.is_set():
+            header = proc.stdout.read(12)
+            if len(header) < 12:
+                break
+            end, size = struct.unpack("<dI", header)
+            pcm = proc.stdout.read(size)
+            if len(pcm) < size:
+                break
+            yield from rechunk(np.frombuffer(pcm, "<i2").astype(np.float32) / 32768, clock.local(end))
+        if not stop.is_set():
+            raise SystemExit(f"захват звука по ssh с {host} прервался: {_reason(proc, errors)}")
+    finally:
+        _close_listen(proc)
+
+
+class _Clock:
+    """Время этой машины по отметке той: минимум "пришло минус отмечено" за OFFSET_WINDOW_S."""
+
+    def __init__(self):
+        self.recent = collections.deque()  # (пришло, разница)
+
+    def local(self, remote_t):
+        now = time.time()
+        self.recent.append((now, now - remote_t))
+        while self.recent[0][0] < now - OFFSET_WINDOW_S:
+            self.recent.popleft()
+        return remote_t + min(d for _, d in self.recent)
+
+
+class _Rechunker:
+    """Блоки в частоте источника - в кадры по block сэмплов в частоте rate, со временем конца кадра."""
+
+    def __init__(self, source_rate, rate, block):
+        self.factor = rate / source_rate
+        self.block = block
+        self.rate = rate
+        self.last = np.zeros(1, np.float32)  # последний сэмпл: стык блоков без ступеньки
+        self.pending = np.zeros(0, np.float32)
+
+    def __call__(self, samples, end_t):
+        if self.factor != 1:
+            joined = np.concatenate([self.last, samples])
+            count = int(round(len(samples) * self.factor))
+            positions = np.arange(1, count + 1) / self.factor  # в сэмплах источника от прошлого последнего
+            self.last = samples[-1:]
+            samples = np.interp(positions, np.arange(len(joined)), joined).astype(np.float32)
+        self.pending = np.concatenate([self.pending, samples])
+        whole = len(self.pending) // self.block * self.block
+        for i in range(0, whole, self.block):
+            left = len(self.pending) - (i + self.block)  # сэмплов позже конца этого кадра
+            yield self.pending[i:i + self.block], end_t - left / self.rate
+        self.pending = self.pending[whole:]
+
+
+def _collect_errors(proc, host):
+    """Последние строки stderr ssh и помощника: причина сбоя для клиента, а не только для журнала."""
+    errors = []
+
+    def drain():
+        for raw in proc.stderr:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if line:
+                errors[:] = [*errors[-4:], line]
+                print(f"# ssh {host}: {line}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=drain, daemon=True).start()
+    return errors
+
+
+def _reason(proc, errors):
+    try:
+        code = proc.wait(5)
+    except subprocess.TimeoutExpired:
+        code = None
+    time.sleep(0.1)  # последние строки stderr
+    return "; ".join(errors) or f"код выхода {code}"
+
+
+def _close_listen(proc):
+    """Закрыть stdin - помощник выходит сам; ssh не вышел - TERM, потом KILL (#211)."""
+    for pipe in (proc.stdin, proc.stdout):
+        try:
+            pipe.close()
+        except OSError:
+            pass
+    try:
+        proc.wait(QUIT_WAIT_S)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+        try:
+            proc.wait(5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
 
 
 def to_transport(audio, rate):

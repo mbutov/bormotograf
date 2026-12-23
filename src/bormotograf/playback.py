@@ -9,6 +9,7 @@
 
 import contextlib
 import json
+import threading
 import time
 from pathlib import Path
 
@@ -25,6 +26,7 @@ def state_dir():
     return path
 
 
+MARK_KEEP_S = 1.0  # пока ответ звучит, отметка продлевается так часто
 MARK_SLACK_S = 5  # отметка "сейчас играет" живёт не дольше фразы и этого запаса
 
 
@@ -40,11 +42,17 @@ def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None
     # машина - только у ответа на другой машине (#136): строку из двух чисел прежние версии
     # (фоновый процесс прежней версии, занятый звонком) читают по-прежнему
     where = f" {host}" if host else ""
-    now.write_text(f"{started} {started + len(samples) / rate + MARK_SLACK_S}{where}")
+    until = started + len(samples) / rate + MARK_SLACK_S
+    now.write_text(f"{started} {until}{where}")
+    done = threading.Event()
+    keeper = threading.Thread(target=_keep_mark, args=(now, started, until, where, done), daemon=True)
+    keeper.start()
     try:
         return audio.play(samples, rate, speaker, host, stop, on_start)
     finally:
         start = started
+        done.set()
+        keeper.join()
         now.unlink(missing_ok=True)
         with open(state_dir() / "log", "a") as log:
             log.write(f"{start} {time.time()}{where}\n")
@@ -52,6 +60,20 @@ def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None
 
         # эху нужны последние 20 строк, а записи звонка (#144) - все ответы за неё: держать тысячи
         trim(state_dir() / "log", limit=1 << 20, keep=256 << 10)
+
+
+def _keep_mark(now, started, until, where, done):
+    """Ответ ещё звучит - отметка "сейчас играет" не истекает: по ssh на медленной сети или
+    занятой машине ответ звучит дольше своей длины плюс MARK_SLACK_S (#224). Упал процесс -
+    продлевать некому, отметка истечёт сама."""
+    while not done.wait(MARK_KEEP_S):
+        until = max(until, time.time() + MARK_SLACK_S)
+        fresh = now.with_name(f"tmp.{now.name}")  # не now.*: читатель не увидит недописанную
+        try:
+            fresh.write_text(f"{started} {until}{where}")
+            fresh.replace(now)
+        except OSError:  # каталог отметок убрали - продлевать нечего
+            return
 
 
 ANY_HOST = object()

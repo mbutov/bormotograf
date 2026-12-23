@@ -88,11 +88,13 @@ class Writer:
         self.clock = open(self.path / "clock", "a", encoding="utf-8")
         self.next_mark = 0
 
-    def write(self, frame):
+    def write(self, frame, t=None):
+        """Дописать кадр; t - время его конца, если источник знает его сам (--ssh, #224),
+        иначе - сейчас."""
         pcm = (np.clip(frame, -1, 1) * 32767).astype("<i2")
         if self.count >= self.next_mark:
             # время конца кадра, который сейчас пишется
-            self.clock.write(f"{self.count + len(pcm)} {time.time():.4f}\n")
+            self.clock.write(f"{self.count + len(pcm)} {time.time() if t is None else t:.4f}\n")
             self.clock.flush()
             self.next_mark += self.rate // MARKS_PER_S
         while len(pcm):

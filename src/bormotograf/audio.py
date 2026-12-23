@@ -12,14 +12,11 @@ bormotograf (native.py, macOS 14.2+), а в более старой систем
 """
 
 import os
-import subprocess
 import sys
-import threading
 import time
 
 import numpy as np
 
-from .ssh import SSH
 from .stt import FRAME, RATE
 
 
@@ -212,57 +209,15 @@ def frames(device, stop, rate=RATE, block=FRAME, raw=False):
 
 
 def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
-    """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там).
+    """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там): пишет помощник
+    bormotograf на той машине (remote.py, #224).
 
     output - то, что играет на её выходе по умолчанию (monitor-источник).
     """
-    device = "-d @DEFAULT_MONITOR@ " if output else ""
-    command = (
-        f"XDG_RUNTIME_DIR=/run/user/$(id -u) exec parec {device}--format=s16le "
-        f"--rate={rate} --channels=1 --latency-msec=30"
-    )
-    proc = subprocess.Popen([*SSH, host, command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
-    errors = []  # последние строки stderr ssh и parec: причина сбоя для клиента, а не только для журнала
+    from . import remote
 
-    def drain():
-        for raw in proc.stderr:
-            line = raw.decode("utf-8", errors="replace").strip()
-            if line:
-                errors[:] = [*errors[-4:], line]
-                print(f"# ssh {host}: {line}", file=sys.stderr, flush=True)
-
-
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
-    size = block * 2
-    try:
-        while not stop.is_set():
-            data = proc.stdout.read(size)
-            if len(data) < size:
-                break
-            yield np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768
-        if not stop.is_set():  # звук кончился сам: ssh не подключился, нет parec, связь оборвалась
-            try:
-                code = proc.wait(5)
-            except subprocess.TimeoutExpired:
-                code = None
-            reader.join(1)
-            hint = " (на той машине нет parec: нужен pulseaudio-utils)" if code == 127 else ""
-            reason = "; ".join(errors) or f"код выхода {code}"
-            raise SystemExit(f"захват звука по ssh с {host} прервался: {reason}{hint}")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-        try:
-            proc.wait(5)
-        except subprocess.TimeoutExpired:  # ssh не выходит по TERM - не висеть на нём (#211)
-            proc.kill()
-            proc.wait()
-        reader.join(1)
-        proc.stdout.close()
-        if not reader.is_alive():  # чтение ещё идёт (потомок ssh держит stderr) - close ждал бы его
-            proc.stderr.close()
+    for frame, _ in remote.frames(host, stop, output=output, rate=rate, block=block):
+        yield frame
 
 
 PLAY_CHUNK_S = 0.1  # прерываемое воспроизведение: проверять stop так часто

@@ -13,9 +13,10 @@
 * macOS: приложение "Бормотограф" (`bormotograf host`) - разрешения на
   микрофон, звук и экран получает оно, а не терминал.
 * Windows: иконка и сведения о версии в `bormotograf.exe`.
-* Linux: ответ bormo с другой машины (`--ssh`, `bormotograf play`) - звук
-  кусками из ssh, без разрывов на неровной сети (PulseAudio или
-  pipewire-pulse, libpulse-simple загружается при запуске).
+* Linux: звук для bormo на другой машине (`--ssh`): ответ кусками из ssh
+  без разрывов на неровной сети (`bormotograf play`), микрофон и выход с
+  отметками времени этой машины (`bormotograf listen`); PulseAudio или
+  pipewire-pulse, libpulse-simple загружается при запуске.
 
 Исполняемый файл `bormotograf` лежит в пакете `bormotograf_native`, а не среди
 команд окружения: там `bormo` и `bormotograf` - команды самого bormotograf.

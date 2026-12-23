@@ -76,8 +76,10 @@ def main():
 
         name, frames = open_device(args.kind, args.spec, args.ssh, args.raw)
         writer = journal.Writer(args.path, name, journal.CAPTURE_RATE)
-        for frame in frames(stop):
-            writer.write(frame)
+        for item in frames(stop):
+            # звук другой машины - со временем конца кадра по её отметке (#224)
+            frame, t = item if isinstance(item, tuple) else (item, None)
+            writer.write(frame, t)
     except KeyboardInterrupt:
         pass
     except BaseException as e:  # noqa: BLE001 - нет устройства и т.п.

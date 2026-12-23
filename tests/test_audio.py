@@ -212,6 +212,26 @@ class SshFramesTest(unittest.TestCase):
         self.assertIn("No route to host", str(e.exception.code))
         self.assertIn("laptop", str(e.exception.code))
 
+    def test_timed_blocks_from_helper(self):
+        """Помощник той машины отдаёт блоки со временем: кадры в нужной частоте, обрыв - с причиной (#224)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "listen.py"
+            script.write_text(
+                "import struct, sys, time\n"
+                "for i in range(10):\n"
+                "    sys.stdout.buffer.write(struct.pack('<dI', time.time(), 640) + bytes(640))\n"
+                "sys.stdout.flush(); sys.stderr.write('Connection to laptop closed\\n'); sys.exit(255)\n")
+            ssh = Path(tmp) / "ssh"
+            ssh.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}"\n')
+            ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
+            got = []
+            with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
+                    mock.patch("bormotograf.remote.helper", return_value="/fake/bormotograf"), \
+                    self.assertRaises(SystemExit) as e:
+                got.extend(audio.ssh_frames("laptop", threading.Event()))  # до обрыва - остаются
+        self.assertEqual(sum(len(f) for f in got) // audio.FRAME, 3200 // audio.FRAME)  # 10 блоков по 20 мс
+        self.assertIn("Connection to laptop closed", str(e.exception.code))
+
     def test_host_is_not_an_option(self):
         """--ssh '-oProxyCommand=...': имя машины после "--", ssh не примет его за параметр (#69)."""
         with tempfile.TemporaryDirectory() as tmp:

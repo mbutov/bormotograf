@@ -1105,6 +1105,8 @@ def open_device(kind, spec=None, host=None, raw=False):
 
     if host:
         name = host if kind == "mic" else f"{host}: выход"
-        return name, lambda stop: audio.ssh_frames(host, stop, output=kind == "out", rate=rate, block=block)
+        from . import remote
+
+        return name, lambda stop: remote.frames(host, stop, output=kind == "out", rate=rate, block=block)
     device = audio.microphone(spec) if kind == "mic" else audio.loopback(spec)
     return device.name, lambda stop: audio.frames(device, stop, rate=rate, block=block, raw=raw and kind == "mic")
