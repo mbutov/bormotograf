@@ -19,7 +19,7 @@ import time
 
 import numpy as np
 
-from .mute import SSH
+from .ssh import SSH
 from .stt import FRAME, RATE
 
 

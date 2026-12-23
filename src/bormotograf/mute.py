@@ -23,6 +23,7 @@ import sys
 import threading
 
 from . import models, sysmute
+from .ssh import SSH
 
 TAIL_S = 0.4  # после фразы: отражения в комнате ещё доходят до микрофона
 UNMUTE_TRIES, UNMUTE_PAUSE_S = 3, 0.5  # включить микрофон после фразы - с повторами
@@ -37,11 +38,6 @@ NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "w
 
 def supported(host=None):
     return bool(host) or sys.platform.startswith("linux") or sysmute.supported()
-
-# ssh к другой машине (--ssh): недоступная машина - отказ за 10 с, а не через минуты по TCP;
-# оборванная связь замечается за 15 с (три проверки по 5 с), захват и воспроизведение не висят (#211).
-# "--": значение --ssh, начинающееся с "-", - имя машины, а не параметр ssh (-oProxyCommand=...)
-SSH = ["ssh", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "--"]
 
 
 def target(mic=None, host=None):
