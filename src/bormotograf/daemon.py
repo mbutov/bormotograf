@@ -19,11 +19,11 @@ from . import models
 from .server import (
     IDLE_MIN,
     MAX_FILE_S,
-    _alive,
-    _info_path,
-    _read_info,
-    _version,
     asr_key,
+    info_path,
+    is_alive,
+    read_info,
+    runtime_version,
 )
 
 REQUEST_S = 2  # столько даётся клиенту на отправку запроса
@@ -394,8 +394,8 @@ def serve(idle_min=None):
     from . import playback, testing, tts
 
     idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
-    current = _read_info()
-    if _alive(current):
+    current = read_info()
+    if is_alive(current):
         print(f"фоновый процесс уже запущен: {current['pid']}", file=sys.stderr)
         return 0
     engines = {}
@@ -497,8 +497,8 @@ def serve(idle_min=None):
 
     def ready(srv):
         # клиенты читают файл раз в 0.2 с как раз сейчас: подмена с повторами (Windows), ключ - сразу 0600
-        models.write_json(_info_path(), {"pid": os.getpid(), "port": srv.port, "key": srv.key,
-                                         "version": _version(), "worker": os.environ.get(supervisor.WORKER_ID)},
+        models.write_json(info_path(), {"pid": os.getpid(), "port": srv.port, "key": srv.key,
+                                         "version": runtime_version(), "worker": os.environ.get(supervisor.WORKER_ID)},
                           private=True)
         print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
               file=sys.stderr, flush=True)
@@ -516,7 +516,7 @@ def serve(idle_min=None):
     except KeyboardInterrupt:  # Ctrl+C в терминале - обычная остановка, без стектрейса
         print("# фоновый процесс остановлен", file=sys.stderr)
     finally:
-        info = _read_info()
+        info = read_info()
         if info and info.get("pid") == os.getpid():
-            _info_path().unlink(missing_ok=True)
+            info_path().unlink(missing_ok=True)
     return 0

@@ -53,15 +53,17 @@ RELAY_S = 0.5  # пока ждёт ответа, клиент так часто 
 OPEN_WAIT_S = 60
 
 
-def _info_path():
+def info_path():
+    """Адрес, ключ, номер и версия фонового процесса: server.json в каталоге bormotograf."""
     return models.home() / "server.json"
 
 
-def _log_path():
+def log_path():
+    """Журнал фонового процесса: server.log в каталоге bormotograf."""
     return models.home() / "server.log"
 
 
-def _version():
+def runtime_version():
     """Версия bormo и отпечаток окружения: после обновления или установки
     torch для Silero старый процесс уступает место новому."""
     import hashlib
@@ -76,9 +78,10 @@ def _version():
     return f"{installed_version()} {hashlib.sha1(' '.join(names).encode()).hexdigest()[:12]}"
 
 
-def _read_info():
+def read_info():
+    """Содержимое server.json или None: процесс не запускался или файл испорчен."""
     try:
-        return json.loads(_info_path().read_text(encoding="utf-8"))
+        return json.loads(info_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -94,7 +97,7 @@ class Relay:
     DOWNLOAD = re.compile(r"скачиваю |\s+\d+ / \d+ МБ$|# Hugging Face недоступен|# .*в кэш Hugging Face")
 
     def __init__(self, path=None, stream=None):
-        self.path = Path(path or _log_path())
+        self.path = Path(path or log_path())
         self.stream = stream or sys.stderr
         try:
             self.pos = self.path.stat().st_size
@@ -144,7 +147,8 @@ def _call(info, message, timeout=None, relay=None):
     return json.loads(data)
 
 
-def _alive(info):
+def is_alive(info):
+    """Фоновый процесс из info (read_info) отвечает на ping."""
     try:
         return info is not None and _call(info, {"cmd": "ping"}, timeout=5).get("ok")
     except (OSError, ValueError):
@@ -178,7 +182,7 @@ def asr_key(asr):
 
 
 def _spawn(idle_min=None):
-    trim(_log_path())
+    trim(log_path())
     cmd = [sys.executable, "-m", "bormotograf.supervisor"]  # сторож запустит рабочий процесс
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
@@ -192,7 +196,7 @@ def _spawn(idle_min=None):
     for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR"):
         env.pop(name, None)
     # у процесса своя копия дескриптора: здесь лог закрывается сразу (в Windows открытый файл не удалить)
-    with open(_log_path(), "a", encoding="utf-8") as log:
+    with open(log_path(), "a", encoding="utf-8") as log:
         if sys.platform == "win32":
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
@@ -220,7 +224,7 @@ _why = None  # почему эта команда работает без фон
 
 
 def _no_server_note():
-    return _why or f"# фоновый процесс не запустился, см. {_log_path()}"
+    return _why or f"# фоновый процесс не запустился, см. {log_path()}"
 
 
 def _subscribers(info):
@@ -237,9 +241,9 @@ def _connect(idle_min=None):
     global _gave_up, _why
     if _gave_up:
         return None
-    info = _read_info()
-    if _alive(info):
-        if info.get("version") == _version():
+    info = read_info()
+    if is_alive(info):
+        if info.get("version") == runtime_version():
             return info
         busy = _subscribers(info)
         if busy:  # live на звонке или chat у другой версии bormo не обрывать: эта команда - без него
@@ -257,8 +261,8 @@ def _connect(idle_min=None):
     relay = Relay()
     try:
         while time.time() < deadline:
-            info = _read_info()
-            if info and info.get("version") == _version() and _alive(info):
+            info = read_info()
+            if info and info.get("version") == runtime_version() and is_alive(info):
                 return info
             relay.poll()
             if not spawned and not _supervisor_alive():  # сторожа нет - запустить, иначе ждать его рабочего
@@ -513,8 +517,8 @@ class RemoteRecognizer:
 
 def stop(quiet=False):
     """Остановить фоновый процесс и дождаться, пока он перестанет отвечать."""
-    info = _read_info()
-    if not _alive(info):
+    info = read_info()
+    if not is_alive(info):
         # рабочий не отвечает (загружается, завис, доигрывает), а сторож жив и поднял бы его снова
         if (_supervisor_call("stop") or {}).get("ok"):
             for _ in range(150):
@@ -556,8 +560,8 @@ def _wait(done, seconds):
 
 
 def status():
-    info = _read_info()
-    if not _alive(info):
+    info = read_info()
+    if not is_alive(info):
         print("фоновый процесс не запущен")
         return 1
     answer = _call(info, {"cmd": "ping"}, timeout=5)
@@ -569,14 +573,14 @@ def status():
 
 def start(idle_min=None):
     """bormo serve: запустить фоновый процесс отдельно от терминала и вернуть консоль."""
-    current = _read_info()
-    if _alive(current) and current.get("version") == _version():
+    current = read_info()
+    if is_alive(current) and current.get("version") == runtime_version():
         print(f"фоновый процесс уже запущен: {current['pid']}, порт {current['port']}", file=sys.stderr)
         return 0
     info = _connect(idle_min)
     if not info:
         print(_why.lstrip("# ") + "; заменить его - bormo serve --stop, потом bormo serve" if _why
-              else f"фоновый процесс не запустился, журнал: {_log_path()}", file=sys.stderr)
+              else f"фоновый процесс не запустился, журнал: {log_path()}", file=sys.stderr)
         return 1
     idle = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
     print(f"фоновый процесс {info['pid']} запущен, порт {info['port']}, выход после {idle:g} мин простоя; "

@@ -375,9 +375,9 @@ class OtherVersionTest(unittest.TestCase):
             return ping
 
         info = {"pid": 1, "port": 1, "key": "k", "version": "0.5.0 abc"}
-        with mock.patch.object(self.srv, "_read_info", return_value=info), \
-                mock.patch.object(self.srv, "_alive", return_value=True), \
-                mock.patch.object(self.srv, "_version", return_value="0.6.1 def"), \
+        with mock.patch.object(self.srv, "read_info", return_value=info), \
+                mock.patch.object(self.srv, "is_alive", return_value=True), \
+                mock.patch.object(self.srv, "runtime_version", return_value="0.6.1 def"), \
                 mock.patch.object(self.srv, "_call", side_effect=call), \
                 mock.patch.object(self.srv, "_supervisor_alive", return_value=True), \
                 mock.patch.object(self.srv, "START_TIMEOUT_S", 0.3):
@@ -466,7 +466,7 @@ class ConnectTest(unittest.TestCase):
             self.assertIsNone(server._connect())
             self.assertLess(time.time() - started, 10)  # а не START_TIMEOUT_S
             self.assertEqual(spawn.call_count, 1)
-            with mock.patch.object(server, "_read_info", side_effect=AssertionError("второй раз не ждём")):
+            with mock.patch.object(server, "read_info", side_effect=AssertionError("второй раз не ждём")):
                 self.assertIsNone(server._connect())
 
 
@@ -564,8 +564,8 @@ class StopTest(unittest.TestCase):
                 state["alive"] = False
             return {"ok": True} if supervisor else None
 
-        with mock.patch.object(server, "_read_info", return_value={"pid": 123, "port": 1, "key": "k"}), \
-                mock.patch.object(server, "_alive", return_value=True), \
+        with mock.patch.object(server, "read_info", return_value={"pid": 123, "port": 1, "key": "k"}), \
+                mock.patch.object(server, "is_alive", return_value=True), \
                 mock.patch.object(server, "_call", return_value={"ok": True}), \
                 mock.patch.object(server.models, "pid_alive", side_effect=lambda pid: state["alive"]), \
                 mock.patch.object(server, "_supervisor_call", side_effect=supervisor_call), \

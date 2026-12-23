@@ -232,10 +232,10 @@ def _install():
 
 
 def _log_tail():
-    from .server import _log_path
+    from .server import log_path
 
     try:
-        with open(_log_path(), "rb") as log:
+        with open(log_path(), "rb") as log:
             log.seek(0, os.SEEK_END)
             log.seek(max(log.tell() - (256 << 10), 0))
             lines = log.read().decode("utf-8", "replace").splitlines()[-LOG_LINES:]
