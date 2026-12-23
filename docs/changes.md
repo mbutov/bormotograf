@@ -48,6 +48,10 @@ description: "Что нового в каждой версии Бормотог�
   `playback.py`, `aec.py`, `config.py`, `audiofile.py`, `uvtool.py`,
   `agentscan.py`, `procs.py`, `ssh.py`.
   Поведение bormo не меняется.
+* Для разработки: отсев эха собран в `echo.py` (бывший `aec.py`, части
+  `hub.py` и `transcribe.py`), сложные функции фонового процесса, `cli`,
+  `record`, `chat`, `live` разобраны на шаги - пометок сложности в коде
+  больше нет.
 
 ## 0.17.0
 

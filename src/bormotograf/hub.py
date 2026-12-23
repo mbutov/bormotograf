@@ -20,17 +20,17 @@
 собеседника при этом остаётся, а не выбрасывается вместе с эхом.
 
 Голос агента: фоновый процесс сам играет ответы `say` и помнит их сэмплы
-(Said). Если выход не слушается (`chat`), микрофон очищается от них тем же
+(echo.Said). Если выход не слушается (`chat`), микрофон очищается от них тем же
 подавителем, и пользователь, перебивший агента, остаётся слышен.
 
 Отсев, до распознавания:
 
 * микрофон, очищенный от голоса агента, - фраза намного тише этого голоса
-  (AEC_RESIDUAL_DB): его остаток;
+  (echo.AEC_RESIDUAL_DB): его остаток;
 * без такой очистки - фраза, больше чем наполовину пришедшаяся на
   воспроизведение `say`, - голос агента (из динамиков в микрофон и на выход);
 * фраза очищенного микрофона тише звука выхода больше чем на
-  AEC_RESIDUAL_DB - остаток эха (на записи с роликом в динамиках остатки
+  echo.AEC_RESIDUAL_DB - остаток эха (на записи с роликом в динамиках остатки
   были на 28-32 дБ тише выхода, речь пользователя - на 11-19 дБ);
 * без подавителя - фраза микрофона, чья громкость повторяет звук выхода с
   задержкой до ECHO_LAG_S (правило расшифровки записи по дорожкам).
@@ -42,7 +42,7 @@
 
 * interrupt - пользователь заговорил, пока агент отвечает, - ответ
   обрывается (Hub.on_interrupt): подавителю не приходится разделять двойную
-  речь, при которой он глушит и пользователя (BargeIn);
+  речь, при которой он глушит и пользователя (echo.BargeIn);
 * voice - только фразы голосом этого человека из справочника голосов: речь
   коллег рядом агенту не уходит (VOICE_THRESHOLD);
 * флаги микрофона (часть ключа источника, свой захват): raw - микрофон
@@ -55,7 +55,6 @@
 import collections
 import json
 import queue
-import re
 import subprocess
 import sys
 import threading
@@ -64,7 +63,7 @@ import uuid
 
 import numpy as np
 
-from . import aec, journal, stt
+from . import echo, journal, stt
 
 POLL_S = 0.03
 START_TIMEOUT_S = 10  # устройство не открылось за это время - захват заново, ждать вдвое дольше, потом ошибка
@@ -73,140 +72,15 @@ ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
 AEC_WAIT_S = 1.5  # выход не писал дольше - не ждать его
-AEC_RESIDUAL_DB = -22.0
-AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
 RESIDUAL_WINDOW_S = 0.5
 RESYNC_S = 0.03  # образец опоздал относительно часов микрофона больше - сдвинуть
 RESYNC_EARLY_S = 0.15  # опережение образца терпеть до этого: подавитель его вычитает, а сдвиг сбивает
-QUIET_DB = -50.0  # выход тише - собеседник молчит, сравнивать не с чем
 
 
-def level_db(samples):
-    return 10 * np.log10(np.mean(np.asarray(samples, dtype=np.float64) ** 2) + 1e-12)
-
-
-BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
-BARGE_SPEECH = 0.7  # из них речь - не меньше такой доли кадров
-BARGE_GRACE_S = 1.0  # первую секунду ответа подавитель ещё не сошёлся: эхо проходит почти целиком
-ECHO_WINDOW = 5  # образец голоса агента к кадру микрофона - за столько кадров: эхо приходит позже и с отзвуком
-ECHO_FIT = 300  # остаток эха (микрофон после подавителя минус образец) - медиана по стольким кадрам, 9 с ответа
-ECHO_MIN_FIT = 30  # меньше кадров - остаток эха ещё не известен
-ECHO_MARGIN_DB = 6.0  # речь пользователя поверх ответа - громче ожидаемого остатка эха на столько
 # голос из справочника: близость отпечатка фразы к человеку. На созвонах (13 записей,
 # эталон по содержанию, отпечаток человека из другой записи) фразы 1-4 с: 17% фраз
 # человека не проходят, проходят 4-9% фраз других людей
 VOICE_THRESHOLD = 0.45
-SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
-SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
-REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
-SIMILAR_WORD = 0.8  # искажённое эхо: слово агента с другим окончанием (difflib, "готова" - "готово" 0.83)
-SIMILAR_MIN_LEN = 4  # короткие слова ("да", "нет", "так") - только точно
-SAID_TEXT_MARGIN_S = 1.0  # слова ответа "около фразы": темп речи по ответу неровный, с запасом
-
-
-def to_rate(samples, rate):
-    """Звук say в частоту распознавания: фильтр и линейная интерполяция (образцу для AEC хватает)."""
-    samples = np.asarray(samples, dtype=np.float32)
-    if rate == stt.RATE:
-        return samples
-    if rate > stt.RATE:  # против наложения: всё выше новой половины частоты убрать
-        taps = 63
-        cutoff = 0.45 * stt.RATE / rate
-        n = np.arange(taps) - (taps - 1) / 2
-        h = 2 * cutoff * np.sinc(2 * cutoff * n) * np.hamming(taps)
-        samples = np.convolve(samples, (h / h.sum()).astype(np.float32), mode="same")
-    t = np.arange(int(len(samples) * stt.RATE / rate)) * rate / stt.RATE
-    return np.interp(t, np.arange(len(samples)), samples).astype(np.float32)
-
-
-class Said:
-    """Что сыграл агент (say) и когда, по машинам: образец голоса агента для подавителя эха.
-
-    Голос агента из динамиков попадает в микрофон. Его сэмплы известны точно,
-    поэтому микрофон очищается от них так же, как от звука собеседника, и
-    пользователь, перебивший агента, остаётся слышен.
-    """
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.items = {}  # машина (None - эта) -> [(начало по часам, звук 16 кГц, текст)]
-
-    def add(self, host, start, samples, text=""):
-        with self.lock:
-            items = self.items.setdefault(host, [])
-            items.append((start, samples, text or ""))
-            self._prune(items)
-
-    def _prune(self, items):
-        old = time.time() - SAID_KEEP_S
-        while items and items[0][0] + len(items[0][1]) / stt.RATE < old:
-            del items[0]
-
-    def active(self, host):
-        with self.lock:
-            items = self.items.get(host)
-            if items:
-                self._prune(items)
-            return bool(items)
-
-    def audio(self, host, t0, n):
-        """Голос агента с момента t0, n сэмплов; тишина там, где он молчал."""
-        out = np.zeros(n, dtype=np.float32)
-        with self.lock:
-            items = list(self.items.get(host, ()))
-        for start, samples, _ in items:
-            a = int(round((start - t0) * stt.RATE))
-            lo, hi = max(a, 0), min(a + len(samples), n)
-            if lo < hi:
-                out[lo:hi] += samples[lo - a:hi - a]
-        return out
-
-    def playing(self, host, t):
-        """Начало ответа, который звучит в момент t, или None."""
-        with self.lock:
-            for start, samples, _ in self.items.get(host, ()):
-                if start <= t < start + len(samples) / stt.RATE:
-                    return start
-        return None
-
-    def cut(self, host, t):
-        """Ответ оборван в момент t: дальше его нет ни в образце, ни в тексте."""
-        with self.lock:
-            items = self.items.get(host, [])
-            for k, (start, samples, text) in enumerate(items):
-                if start <= t < start + len(samples) / stt.RATE:
-                    keep = max(int((t - start) * stt.RATE), 0)
-                    # текст - в той же доле, что и звук: темп (букв в секунду) остаётся прежним
-                    items[k] = (start, samples[:keep], text[:len(text) * keep // max(len(samples), 1)])
-
-    def text(self, host, start, end):
-        """Что говорил агент, пока звучала фраза [start, end]: ответы, на которые она хотя бы
-        наполовину пришлась (с запасом на задержку звука).
-
-        Суфлёр: пользователь повторяет подсказку собеседнику сразу после неё. Такая фраза
-        лишь краем задевает ответ и не должна считаться его эхом.
-
-        Из ответа - только слова, звучавшие около фразы (по равномерному темпу, с запасом
-        SAID_TEXT_MARGIN_S), а не весь текст: эхо состоит только из них, а короткая реплика
-        пользователя поверх длинного ответа ("Нет, не так") почти вся есть где-то в ответе.
-        """
-        with self.lock:
-            items = list(self.items.get(host, ()))
-        need = (end - start) / 2
-        parts = []
-        for t, samples, text in items:
-            length = len(samples) / stt.RATE
-            if min(end, t + length + SAID_TAIL_S) - max(start, t) < need or not length:
-                continue
-            per_s = len(text) / length  # букв в секунду
-            a = int(max(start - t - SAID_TAIL_S - SAID_TEXT_MARGIN_S, 0) * per_s)
-            b = int(min(end - t + SAID_TEXT_MARGIN_S, length) * per_s)
-            while a > 0 and text[a - 1].isalnum():  # слово целиком
-                a -= 1
-            while b < len(text) and text[b].isalnum():
-                b += 1
-            parts.append(text[a:b])
-        return " ".join(parts)
 
 
 def voice_ok(voice_print, emb):
@@ -214,86 +88,6 @@ def voice_ok(voice_print, emb):
     if voice_print is None:
         return True
     return emb is not None and float(voice_print @ emb) >= VOICE_THRESHOLD
-
-
-def _same_word(word, known):
-    """Слово агента и в искажённом эхе: распознаватель меняет окончания ("готова" вместо "готово").
-
-    Короче SIMILAR_MIN_LEN букв - только точно; длиннее - похожесть не меньше SIMILAR_WORD
-    (не "сделай" и "сделать": пользователь отвечает словами агента)."""
-    if word in known:
-        return True
-    if len(word) < SIMILAR_MIN_LEN:
-        return False
-    from difflib import SequenceMatcher
-
-    return any(len(other) >= SIMILAR_MIN_LEN and SequenceMatcher(None, word, other).ratio() >= SIMILAR_WORD
-               for other in known)
-
-
-def repeats(phrase, said):
-    """Фраза почти целиком из слов агента: его голос, прошедший мимо подавителя."""
-    words = [w.replace("ё", "е") for w in re.findall(r"\w+", phrase.lower())]
-    known = {w.replace("ё", "е") for w in re.findall(r"\w+", said.lower())}
-    if not words or not known:
-        return False
-    return sum(_same_word(w, known) for w in words) >= REPEAT_SHARE * len(words)
-
-
-class BargeIn:
-    """Пользователь заговорил поверх ответа агента: микрофон после подавителя.
-
-    Перебил - если за BARGE_FRAMES кадров речь занимает BARGE_SPEECH кадров и
-    ответ звучит дольше BARGE_GRACE_S.
-
-    Пока остаток эха не известен (первые ECHO_MIN_FIT кадров), речь - ещё и
-    если подавитель срезал меньше AEC_REMOVED_DB: голос агента он срезает на
-    10-15 дБ от сырого микрофона, речь пользователя - на 1-5 дБ. Когда остаток
-    известен, это сравнение не нужно и мешает: в комнате с отзвуком AEC3 при
-    двойной речи срезает и пользователя на 9-13 дБ, а при громком динамике - на
-    15-20 дБ, и перебить не удавалось (#118).
-
-    Речь - кадр выше порога нарезчика и громче ожидаемого остатка эха на
-    ECHO_MARGIN_DB. Остаток эха - насколько микрофон после подавителя тише
-    образца голоса агента (медиана за ECHO_FIT кадров ответа, с первой его
-    секунды). Где подавитель не сходится (Mac mini, гарнитура на столе слышит
-    динамики громко, #92), эхо срезано на 0-5 дБ, выше порога нарезчика, и без
-    этой проверки ответ обрывался собственным голосом.
-    """
-
-    def __init__(self):
-        self.frames = collections.deque(maxlen=BARGE_FRAMES)
-        self.refs = collections.deque(maxlen=ECHO_WINDOW)  # мощность образца последних кадров
-        self.residual = collections.deque(maxlen=ECHO_FIT)  # после подавителя минус образец, дБ
-
-    def learn(self, after, ref):
-        """Кадр после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
-        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None)."""
-        self.refs.append(np.mean(ref.astype(np.float64) ** 2))
-        ref_db = 10 * np.log10(max(self.refs) + 1e-12)
-        after_db = level_db(after)
-        if ref_db > QUIET_DB:  # агент звучит: в микрофоне его эхо (и, может быть, пользователь)
-            self.residual.append(after_db - ref_db)
-        if len(self.residual) < ECHO_MIN_FIT or ref_db <= QUIET_DB:
-            return after_db, None
-        return after_db, ref_db + float(np.median(self.residual))
-
-    def push(self, raw, after, threshold, ref=None):
-        """Кадр до и после подавителя (и образец голоса агента к нему); True - пользователь говорит."""
-        after_db, echo_db = self.learn(after, ref) if ref is not None else (level_db(after), None)
-        speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
-        self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
-                            np.mean(after.astype(np.float64) ** 2), echo_db is not None))
-        if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
-            return False
-        if all(f[3] for f in self.frames):  # остаток эха известен во всём окне: речь уже громче его
-            return True
-        before = 10 * np.log10(sum(f[1] for f in self.frames) + 1e-12)
-        kept = 10 * np.log10(sum(f[2] for f in self.frames) + 1e-12)
-        return kept - before > -AEC_REMOVED_DB
-
-    def reset(self):
-        self.frames.clear()
 
 
 class Capture:
@@ -585,7 +379,7 @@ class Source:
         if started is None:
             barge.reset()
             return
-        if t - started < BARGE_GRACE_S:  # первая секунда: перебивать нельзя, но остаток эха - запомнить
+        if t - started < echo.BARGE_GRACE_S:  # первая секунда: перебивать нельзя, но остаток эха - запомнить
             barge.learn(after, ref)
             barge.reset()
             return
@@ -727,7 +521,7 @@ class _ReadState:
         self.seg = seg
         self.buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
         self.canceller = self.paired = None
-        self.barge = BargeIn()
+        self.barge = echo.BargeIn()
         self.next_alive_check = 0.0
         self.idle = False  # только запись: фразы никому не нужны
 
@@ -755,7 +549,7 @@ class Hub:
         self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
         self.speech_subs = {}  # ключ источника -> {id подписки: send}: начало и конец речи
         self.start_capture = start_capture or default_capture()
-        self.echo_canceller = aec.default_canceller() if echo_canceller == "default" else echo_canceller
+        self.echo_canceller = echo.default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
         self.embed_lock = threading.Lock()  # отпечатки считают поток фраз и подписка
         self.sources = {}  # ключ -> Source
@@ -763,7 +557,7 @@ class Hub:
         self.orphans = {}  # ключ -> до какого времени ждать подписчиков
         self.raw = {}  # id подписки записи -> send: ей только сказать, что процесс остановлен
         self.phrases = queue.Queue()
-        self.said = Said()
+        self.said = echo.Said()
         self.ids = 0
         threading.Thread(target=self._worker, daemon=True).start()
         for desc in adopt:
@@ -1007,21 +801,21 @@ class Hub:
 
     def played(self, samples, rate, host=None, start=None, text=""):
         """Агент начинает играть samples (на машине host): образец для микрофона той машины."""
-        self.said.add(host, time.time() if start is None else start, to_rate(samples, rate), text)
+        self.said.add(host, time.time() if start is None else start, echo.to_rate(samples, rate), text)
 
     def _agent_voice(self, source, started, samples):
         """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя."""
-        tail = int(SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
-        reference = self.said.audio(source.key[2], started - SAID_TAIL_S, len(samples) + tail)
+        tail = int(echo.SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
+        reference = self.said.audio(source.key[2], started - echo.SAID_TAIL_S, len(samples) + tail)
         return self._residual(source, started, samples, reference, tail, "голос агента")
 
     def _residual(self, source, started, samples, reference, tail, what):
         """После подавителя во фразе остался только остаток вычтенного звука (reference - образец
-        с SAID_TAIL_S до начала фразы, tail сэмплов запаса на задержку).
+        с echo.SAID_TAIL_S до начала фразы, tail сэмплов запаса на задержку).
 
         Остаток - если в каждом окне RESIDUAL_WINDOW_S, где что-то слышно, фраза и намного тише
-        образца (AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал больше
-        AEC_REMOVED_DB. Одного сравнения с образцом мало: это цифровой звук, а на тихом
+        образца (echo.AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал больше
+        echo.AEC_REMOVED_DB. Одного сравнения с образцом мало: это цифровой звук, а на тихом
         микрофоне (массив микрофонов ноутбука) живой пользователь тоже тише его на 20 дБ и
         больше. По окнам - потому что остаток эха и пользователь бывают одной фразой.
         """
@@ -1030,19 +824,19 @@ class Hub:
         step = int(RESIDUAL_WINDOW_S * stt.RATE)
         verdicts = []
         for i in range(0, n - step // 5, step):
-            after = level_db(samples[i:i + step])
-            if after <= QUIET_DB:
+            after = echo.level_db(samples[i:i + step])
+            if after <= echo.QUIET_DB:
                 continue
-            ref_db = level_db(reference[i:i + step + tail])
-            before = level_db(raw[i:i + step]) if len(raw) > i else after
-            verdicts.append(ref_db > QUIET_DB and after - ref_db < AEC_RESIDUAL_DB
-                            and after - before < -AEC_REMOVED_DB)
+            ref_db = echo.level_db(reference[i:i + step + tail])
+            before = echo.level_db(raw[i:i + step]) if len(raw) > i else after
+            verdicts.append(ref_db > echo.QUIET_DB and after - ref_db < echo.AEC_RESIDUAL_DB
+                            and after - before < -echo.AEC_REMOVED_DB)
             debug(f"mic: фраза {started:.2f} +{i / stt.RATE:.1f} с: после подавителя {after:.1f} дБ,"
                   f" до {before:.1f} дБ, {what} {ref_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
         if not verdicts:
             # ни одного слышного окна: остаток (вычтено всё), только если образец в это время звучал;
             # иначе это тихая речь при молчащем агенте и выходе - её выбрасывать нельзя
-            return level_db(reference) > QUIET_DB
+            return echo.level_db(reference) > echo.QUIET_DB
         return all(verdicts)
 
     def paired_out(self, mic):
@@ -1064,7 +858,6 @@ class Hub:
 
     def _echo_of_out(self, source, started, samples, aec):
         """Фраза микрофона - эхо собеседника из динамиков."""
-        from .transcribe import ECHO_ENVELOPE, echo_similarity
 
         out = self.paired_out(source)
         if out is None:
@@ -1072,9 +865,9 @@ class Hub:
         end = started + len(samples) / stt.RATE
         reader = journal.Reader(out.path, rate=stt.RATE)  # своё чтение: у потока выхода своя позиция
         if aec == "out":  # микрофон уже очищен: остаток эха - намного тише выхода
-            reference = reader.audio(started - SAID_TAIL_S, end)
-            return self._residual(source, started, samples, reference, int(SAID_TAIL_S * stt.RATE), "выход")
-        return echo_similarity(samples, reader.audio(started, end)) > ECHO_ENVELOPE
+            reference = reader.audio(started - echo.SAID_TAIL_S, end)
+            return self._residual(source, started, samples, reference, int(echo.SAID_TAIL_S * stt.RATE), "выход")
+        return echo.echo_similarity(samples, reader.audio(started, end)) > echo.ECHO_ENVELOPE
 
     def _worker(self):
         while True:
@@ -1096,7 +889,7 @@ class Hub:
         samples = stt.normalize(samples) if source.gain else samples
         texts = {None: self.recognize(samples, None)}  # и для памяти недавних фраз
         end = started + len(samples) / stt.RATE
-        if source.kind == "mic" and texts[None] and repeats(texts[None], self.said.text(source.key[2], started, end)):
+        if source.kind == "mic" and texts[None] and echo.repeats(texts[None], self.said.text(source.key[2], started, end)):
             debug(f"mic: фраза {serial} - слова агента, отброшена: {texts[None]}")
             return
         emb = self._phrase_print(source, samples) if texts[None] else None

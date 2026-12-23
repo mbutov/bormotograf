@@ -261,8 +261,8 @@ class SaidTest(unittest.TestCase):
 
             with mock.patch.object(audiofile, "decode", return_value=np.zeros(10, np.float32)), \
                     mock.patch.object(transcribe, "phrases", side_effect=fake_phrases), \
-                    mock.patch.object(transcribe, "cancel_echo", side_effect=lambda mic, out: mic), \
-                    mock.patch.object(transcribe, "drop_echo", return_value=[]) as drop:
+                    mock.patch.object(transcribe.echo, "cancel_echo", side_effect=lambda mic, out: mic), \
+                    mock.patch.object(transcribe.echo, "drop_echo", return_value=[]) as drop:
                 got = transcribe.by_tracks(target, [audiofile.MIC_TRACK, audiofile.THEM_TRACK], None, False, 0,
                                            "", "я", "собеседник", said=playback.said_in(target))
             self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])

@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from bormotograf.transcribe import drop_echo
+from bormotograf.echo import drop_echo
 
 RATE = 16000
 
@@ -37,13 +37,13 @@ class EchoTest(unittest.TestCase):
         self.assertEqual(drop_echo([(0.0, 3.0, "Привет")], [(0.0, 3.0, "Привет")]), [])
 
 
-@unittest.skipUnless(__import__("bormotograf.aec", fromlist=["aec"]).default_canceller(), "нет пакета livekit")
+@unittest.skipUnless(__import__("bormotograf.echo", fromlist=["echo"]).default_canceller(), "нет пакета livekit")
 class CancelEchoTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record очищается от звука собеседников."""
 
     def test_echo_removed_user_kept(self):
         from bormotograf import stt
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
         from tests.test_hub import voiced
 
         out = voiced([0.5, 1.5, 2.5, 3.5, 4.5], 6.0, 120, seed=4)
@@ -60,7 +60,7 @@ class CancelEchoTest(unittest.TestCase):
     def test_headphones_user_kept(self):
         """Наушники: эха нет, подавитель после прогрева не трогает голос с первой фразы (#122)."""
         from bormotograf import stt
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
         from tests.test_hub import voiced
 
         out = voiced([0.5, 1.5, 2.5], 4.0, 120, seed=4)
@@ -71,7 +71,7 @@ class CancelEchoTest(unittest.TestCase):
             self.assertGreater(stt.level_db(clean[a:b]), stt.level_db(mic[a:b]) - 4, t)
 
     def test_silent_out_unchanged(self):
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
         from tests.test_hub import voiced
 
         mic = voiced([0.8, 2.0], 3.0, 210, seed=5)

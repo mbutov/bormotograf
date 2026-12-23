@@ -13,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import aec, hub, journal, stt
+from bormotograf import echo, hub, journal, stt
 from tests.room import Room
 
 
@@ -460,7 +460,7 @@ class HubTest(unittest.TestCase):
 
         self.hub.on_interrupt = on_interrupt
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_interrupt_when_user_speaks(self):
         stopped = []
         self.stop_like_server(stopped, lambda host: time.time() - FakeCapture.world)
@@ -471,28 +471,28 @@ class HubTest(unittest.TestCase):
         self.assertTrue(2.6 < stopped[0] < 4.5, stopped)
         self.assertEqual([e["who"] for e in events], ["mic"])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_interrupt_on_quiet_mic(self):
         stopped = []
         self.stop_like_server(stopped)
         self.agent_echo(user_at=2.5, coupling=0.0066, user_level=0.021, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_alone_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.assertEqual(self.agent_echo(interrupt=True, agent_s=4.0), [])
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_alone_on_quiet_mic_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.assertEqual(self.agent_echo(coupling=0.0066, interrupt=True, agent_s=4.0), [])
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_interrupt_while_out_listened(self):
         """Выход той же машины слушается (live, record): перебивание всё равно работает (#131)."""
         stopped = []
@@ -502,14 +502,14 @@ class HubTest(unittest.TestCase):
         # и фраза, которой перебили, дошла: отсев по времени воспроизведения её не выбросил
         self.assertEqual([e["who"] for e in events], ["mic"])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_alone_while_out_listened_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.agent_echo(interrupt=True, agent_s=4.0, out=True)
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_not_on_listened_out_does_not_interrupt_itself(self):
         """Слушается выход, а say играет на другом устройстве: эхо агента - не перебивание."""
         stopped = []
@@ -571,7 +571,7 @@ class HubTest(unittest.TestCase):
             self.hub.subscribe([("mic", None, None)], mine.append, since=0, voice="Я Сам")
         self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_voice_subtracted(self):
         self.assertEqual(self.agent_echo(), [])
 
@@ -585,13 +585,13 @@ class HubTest(unittest.TestCase):
         self.hub.echo_canceller = Deaf
         self.assertEqual(self.agent_echo(), [])
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_user_interrupting_agent_heard(self):
         events = self.agent_echo(user_at=2.0, interrupt=True)
         self.assertEqual([e["who"] for e in events], ["mic"])  # раньше пропадала вместе с голосом агента
         self.assertAlmostEqual(events[0]["t"] - FakeCapture.opened[0].t0, 2.0, delta=0.4)
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_user_on_quiet_mic_heard(self):
         # тихий микрофон: пользователь на 23 дБ тише цифрового образца голоса агента
         events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021, interrupt=True)
@@ -650,7 +650,7 @@ class HubTest(unittest.TestCase):
         self.assertGreater(peak, 0)
         self.assertTrue(volume.closed)
 
-    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])
 
@@ -661,7 +661,7 @@ class HubTest(unittest.TestCase):
 
         rng = np.random.default_rng(1)
         phrase = (rng.normal(0, 1, stt.RATE) * 10 ** (-54 / 20)).astype(np.float32)  # -54 дБ: ниже QUIET_DB
-        tail = int(hub.SAID_TAIL_S * stt.RATE)
+        tail = int(echo.SAID_TAIL_S * stt.RATE)
         silent = np.zeros(len(phrase) + tail, dtype=np.float32)
         loud = np.full(len(phrase) + tail, 0.1, dtype=np.float32)
         self.assertFalse(self.hub._residual(Quiet, time.time(), phrase, silent, tail, "голос агента"))
@@ -684,7 +684,7 @@ class HubTest(unittest.TestCase):
         self.assertFalse(self.hub.said.audio(None, end + 0.01, stt.RATE // 10).any())
 
     def test_said_reference(self):
-        said = hub.Said()
+        said = echo.Said()
         voice = np.ones(stt.RATE, dtype=np.float32)
         now = time.time()
         said.add(None, now, voice)
@@ -692,20 +692,20 @@ class HubTest(unittest.TestCase):
         self.assertEqual(window[: stt.RATE // 2].sum(), 0)  # до начала - тишина
         self.assertEqual(window[stt.RATE // 2:].sum(), stt.RATE // 2)
         self.assertFalse(said.audio("laptop", now - 0.5, 100).any())  # другая машина
-        resampled = hub.to_rate(np.sin(np.arange(22050) * 2 * np.pi * 440 / 22050), 22050)
+        resampled = echo.to_rate(np.sin(np.arange(22050) * 2 * np.pi * 440 / 22050), 22050)
         self.assertEqual(len(resampled), stt.RATE)
 
     def test_agent_words_dropped(self):
-        self.assertTrue(hub.repeats("Сейчас я расскажу, как устроен", "Сейчас я расскажу, как устроен фоновый процесс."))
-        self.assertFalse(hub.repeats("Плюс добавила задачку по", "Сейчас я расскажу, как устроен фоновый процесс."))
-        self.assertFalse(hub.repeats("стоп", ""))
+        self.assertTrue(echo.repeats("Сейчас я расскажу, как устроен", "Сейчас я расскажу, как устроен фоновый процесс."))
+        self.assertFalse(echo.repeats("Плюс добавила задачку по", "Сейчас я расскажу, как устроен фоновый процесс."))
+        self.assertFalse(echo.repeats("стоп", ""))
         # искажённое эхо: распознаватель поменял окончание (#92, лаптоп по --ssh)
-        self.assertTrue(hub.repeats("Готова.", "Готово. Я прогнал все тесты."))
-        self.assertTrue(hub.repeats("Я прогнала все тест", "Готово. Я прогнал все тесты."))
+        self.assertTrue(echo.repeats("Готова.", "Готово. Я прогнал все тесты."))
+        self.assertTrue(echo.repeats("Я прогнала все тест", "Готово. Я прогнал все тесты."))
         # а ответ пользователя словами агента - не эхо
-        self.assertFalse(hub.repeats("Да, сделай отчёт", "Сделать отчёт за неделю?"))
-        self.assertFalse(hub.repeats("Нет", "Нету данных."))  # короткие слова - только точно
-        said = hub.Said()
+        self.assertFalse(echo.repeats("Да, сделай отчёт", "Сделать отчёт за неделю?"))
+        self.assertFalse(echo.repeats("Нет", "Нету данных."))  # короткие слова - только точно
+        said = echo.Said()
         now = time.time()
         said.add(None, now, np.zeros(stt.RATE, np.float32), "Привет.")
         self.assertEqual(said.text(None, now + 0.5, now + 1.4), "Привет.")  # эхо доходит с задержкой
@@ -716,7 +716,7 @@ class HubTest(unittest.TestCase):
         middle = said.text(None, now + 12, now + 13)
         self.assertIn("соберу", middle)
         self.assertNotIn("не так", middle)
-        self.assertFalse(hub.repeats("Нет, не так.", middle))  # пользователь перебил - его реплика остаётся
+        self.assertFalse(echo.repeats("Нет, не так.", middle))  # пользователь перебил - его реплика остаётся
         self.assertIn("не так", said.text(None, now + 19, now + 21))  # а эхо этих слов отсеется
         said.cut(None, now + 15)
         self.assertNotIn("Потом", said.text(None, now + 14, now + 15.5))  # оборванного нет и в тексте

@@ -1,0 +1,392 @@
+"""Эхо: как отличить звук из динамиков в микрофоне от речи пользователя (#217).
+
+* Подавитель WebRTC AEC3 (пакет livekit, необязательный): вычитает из
+  микрофона звук выхода или голос агента.
+* Said - что и когда сыграл агент: образец для подавителя и текст ответа;
+  repeats - фраза микрофона повторяет слова ответа, это его эхо.
+* BargeIn - пользователь перебил ответ агента: речь громче ожидаемого
+  остатка эха.
+* Запись звонка по дорожкам: echo_similarity, drop_echo, cancel_echo -
+  фразы собеседника, услышанные микрофоном.
+
+Пользуются фоновый процесс (hub.py, живой звук) и расшифровка записи
+(transcribe.py); здесь - только звук и текст, без устройств и подписок.
+"""
+
+import collections
+import re
+import threading
+import time
+
+import numpy as np
+
+from . import stt
+
+AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
+
+
+def default_canceller():
+    """Подавитель эха, если пакет livekit есть; иначе None - отсев по похожести громкости."""
+    try:
+        import livekit.rtc  # noqa: F401
+    except ImportError:
+        return None
+    return EchoCanceller
+
+
+class EchoCanceller:
+    """WebRTC AEC3: вычитает звук выхода (ref) из микрофона, кадры по 10 мс."""
+
+    def __init__(self):
+        from livekit import rtc
+
+        self.rtc = rtc
+        self.apm = rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
+
+    def _frame(self, x):
+        pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16)
+        return self.rtc.AudioFrame(pcm.tobytes(), stt.RATE, 1, AEC_FRAME)
+
+    def process(self, mic, ref):
+        out = np.empty(len(mic), dtype=np.float32)
+        for k in range(0, len(mic) - AEC_FRAME + 1, AEC_FRAME):
+            self.apm.process_reverse_stream(self._frame(ref[k:k + AEC_FRAME]))
+            frame = self._frame(mic[k:k + AEC_FRAME])
+            self.apm.process_stream(frame)
+            out[k:k + AEC_FRAME] = np.frombuffer(bytes(frame.data), dtype=np.int16) / 32768
+        return out
+
+
+def level_db(samples):
+    return 10 * np.log10(np.mean(np.asarray(samples, dtype=np.float64) ** 2) + 1e-12)
+
+
+BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
+
+
+BARGE_SPEECH = 0.7  # из них речь - не меньше такой доли кадров
+
+
+BARGE_GRACE_S = 1.0  # первую секунду ответа подавитель ещё не сошёлся: эхо проходит почти целиком
+
+
+ECHO_WINDOW = 5  # образец голоса агента к кадру микрофона - за столько кадров: эхо приходит позже и с отзвуком
+
+
+ECHO_FIT = 300  # остаток эха (микрофон после подавителя минус образец) - медиана по стольким кадрам, 9 с ответа
+
+
+ECHO_MIN_FIT = 30  # меньше кадров - остаток эха ещё не известен
+
+
+ECHO_MARGIN_DB = 6.0  # речь пользователя поверх ответа - громче ожидаемого остатка эха на столько
+
+
+SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
+
+
+SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
+
+
+REPEAT_SHARE = 0.6  # столько слов фразы микрофона из текста агента - это его голос
+
+
+SIMILAR_WORD = 0.8  # искажённое эхо: слово агента с другим окончанием (difflib, "готова" - "готово" 0.83)
+
+
+SIMILAR_MIN_LEN = 4  # короткие слова ("да", "нет", "так") - только точно
+
+
+SAID_TEXT_MARGIN_S = 1.0  # слова ответа "около фразы": темп речи по ответу неровный, с запасом
+
+
+def to_rate(samples, rate):
+    """Звук say в частоту распознавания: фильтр и линейная интерполяция (образцу для AEC хватает)."""
+    samples = np.asarray(samples, dtype=np.float32)
+    if rate == stt.RATE:
+        return samples
+    if rate > stt.RATE:  # против наложения: всё выше новой половины частоты убрать
+        taps = 63
+        cutoff = 0.45 * stt.RATE / rate
+        n = np.arange(taps) - (taps - 1) / 2
+        h = 2 * cutoff * np.sinc(2 * cutoff * n) * np.hamming(taps)
+        samples = np.convolve(samples, (h / h.sum()).astype(np.float32), mode="same")
+    t = np.arange(int(len(samples) * stt.RATE / rate)) * rate / stt.RATE
+    return np.interp(t, np.arange(len(samples)), samples).astype(np.float32)
+
+
+class Said:
+    """Что сыграл агент (say) и когда, по машинам: образец голоса агента для подавителя эха.
+
+    Голос агента из динамиков попадает в микрофон. Его сэмплы известны точно,
+    поэтому микрофон очищается от них так же, как от звука собеседника, и
+    пользователь, перебивший агента, остаётся слышен.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = {}  # машина (None - эта) -> [(начало по часам, звук 16 кГц, текст)]
+
+    def add(self, host, start, samples, text=""):
+        with self.lock:
+            items = self.items.setdefault(host, [])
+            items.append((start, samples, text or ""))
+            self._prune(items)
+
+    def _prune(self, items):
+        old = time.time() - SAID_KEEP_S
+        while items and items[0][0] + len(items[0][1]) / stt.RATE < old:
+            del items[0]
+
+    def active(self, host):
+        with self.lock:
+            items = self.items.get(host)
+            if items:
+                self._prune(items)
+            return bool(items)
+
+    def audio(self, host, t0, n):
+        """Голос агента с момента t0, n сэмплов; тишина там, где он молчал."""
+        out = np.zeros(n, dtype=np.float32)
+        with self.lock:
+            items = list(self.items.get(host, ()))
+        for start, samples, _ in items:
+            a = int(round((start - t0) * stt.RATE))
+            lo, hi = max(a, 0), min(a + len(samples), n)
+            if lo < hi:
+                out[lo:hi] += samples[lo - a:hi - a]
+        return out
+
+    def playing(self, host, t):
+        """Начало ответа, который звучит в момент t, или None."""
+        with self.lock:
+            for start, samples, _ in self.items.get(host, ()):
+                if start <= t < start + len(samples) / stt.RATE:
+                    return start
+        return None
+
+    def cut(self, host, t):
+        """Ответ оборван в момент t: дальше его нет ни в образце, ни в тексте."""
+        with self.lock:
+            items = self.items.get(host, [])
+            for k, (start, samples, text) in enumerate(items):
+                if start <= t < start + len(samples) / stt.RATE:
+                    keep = max(int((t - start) * stt.RATE), 0)
+                    # текст - в той же доле, что и звук: темп (букв в секунду) остаётся прежним
+                    items[k] = (start, samples[:keep], text[:len(text) * keep // max(len(samples), 1)])
+
+    def text(self, host, start, end):
+        """Что говорил агент, пока звучала фраза [start, end]: ответы, на которые она хотя бы
+        наполовину пришлась (с запасом на задержку звука).
+
+        Суфлёр: пользователь повторяет подсказку собеседнику сразу после неё. Такая фраза
+        лишь краем задевает ответ и не должна считаться его эхом.
+
+        Из ответа - только слова, звучавшие около фразы (по равномерному темпу, с запасом
+        SAID_TEXT_MARGIN_S), а не весь текст: эхо состоит только из них, а короткая реплика
+        пользователя поверх длинного ответа ("Нет, не так") почти вся есть где-то в ответе.
+        """
+        with self.lock:
+            items = list(self.items.get(host, ()))
+        need = (end - start) / 2
+        parts = []
+        for t, samples, text in items:
+            length = len(samples) / stt.RATE
+            if min(end, t + length + SAID_TAIL_S) - max(start, t) < need or not length:
+                continue
+            per_s = len(text) / length  # букв в секунду
+            a = int(max(start - t - SAID_TAIL_S - SAID_TEXT_MARGIN_S, 0) * per_s)
+            b = int(min(end - t + SAID_TEXT_MARGIN_S, length) * per_s)
+            while a > 0 and text[a - 1].isalnum():  # слово целиком
+                a -= 1
+            while b < len(text) and text[b].isalnum():
+                b += 1
+            parts.append(text[a:b])
+        return " ".join(parts)
+
+
+def _same_word(word, known):
+    """Слово агента и в искажённом эхе: распознаватель меняет окончания ("готова" вместо "готово").
+
+    Короче SIMILAR_MIN_LEN букв - только точно; длиннее - похожесть не меньше SIMILAR_WORD
+    (не "сделай" и "сделать": пользователь отвечает словами агента)."""
+    if word in known:
+        return True
+    if len(word) < SIMILAR_MIN_LEN:
+        return False
+    from difflib import SequenceMatcher
+
+    return any(len(other) >= SIMILAR_MIN_LEN and SequenceMatcher(None, word, other).ratio() >= SIMILAR_WORD
+               for other in known)
+
+
+def repeats(phrase, said):
+    """Фраза почти целиком из слов агента: его голос, прошедший мимо подавителя."""
+    words = [w.replace("ё", "е") for w in re.findall(r"\w+", phrase.lower())]
+    known = {w.replace("ё", "е") for w in re.findall(r"\w+", said.lower())}
+    if not words or not known:
+        return False
+    return sum(_same_word(w, known) for w in words) >= REPEAT_SHARE * len(words)
+
+
+class BargeIn:
+    """Пользователь заговорил поверх ответа агента: микрофон после подавителя.
+
+    Перебил - если за BARGE_FRAMES кадров речь занимает BARGE_SPEECH кадров и
+    ответ звучит дольше BARGE_GRACE_S.
+
+    Пока остаток эха не известен (первые ECHO_MIN_FIT кадров), речь - ещё и
+    если подавитель срезал меньше AEC_REMOVED_DB: голос агента он срезает на
+    10-15 дБ от сырого микрофона, речь пользователя - на 1-5 дБ. Когда остаток
+    известен, это сравнение не нужно и мешает: в комнате с отзвуком AEC3 при
+    двойной речи срезает и пользователя на 9-13 дБ, а при громком динамике - на
+    15-20 дБ, и перебить не удавалось (#118).
+
+    Речь - кадр выше порога нарезчика и громче ожидаемого остатка эха на
+    ECHO_MARGIN_DB. Остаток эха - насколько микрофон после подавителя тише
+    образца голоса агента (медиана за ECHO_FIT кадров ответа, с первой его
+    секунды). Где подавитель не сходится (Mac mini, гарнитура на столе слышит
+    динамики громко, #92), эхо срезано на 0-5 дБ, выше порога нарезчика, и без
+    этой проверки ответ обрывался собственным голосом.
+    """
+
+    def __init__(self):
+        self.frames = collections.deque(maxlen=BARGE_FRAMES)
+        self.refs = collections.deque(maxlen=ECHO_WINDOW)  # мощность образца последних кадров
+        self.residual = collections.deque(maxlen=ECHO_FIT)  # после подавителя минус образец, дБ
+
+    def learn(self, after, ref):
+        """Кадр после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
+        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None)."""
+        self.refs.append(np.mean(ref.astype(np.float64) ** 2))
+        ref_db = 10 * np.log10(max(self.refs) + 1e-12)
+        after_db = level_db(after)
+        if ref_db > QUIET_DB:  # агент звучит: в микрофоне его эхо (и, может быть, пользователь)
+            self.residual.append(after_db - ref_db)
+        if len(self.residual) < ECHO_MIN_FIT or ref_db <= QUIET_DB:
+            return after_db, None
+        return after_db, ref_db + float(np.median(self.residual))
+
+    def push(self, raw, after, threshold, ref=None):
+        """Кадр до и после подавителя (и образец голоса агента к нему); True - пользователь говорит."""
+        after_db, echo_db = self.learn(after, ref) if ref is not None else (level_db(after), None)
+        speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
+        self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
+                            np.mean(after.astype(np.float64) ** 2), echo_db is not None))
+        if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
+            return False
+        if all(f[3] for f in self.frames):  # остаток эха известен во всём окне: речь уже громче его
+            return True
+        before = 10 * np.log10(sum(f[1] for f in self.frames) + 1e-12)
+        kept = 10 * np.log10(sum(f[2] for f in self.frames) + 1e-12)
+        return kept - before > -AEC_REMOVED_DB
+
+    def reset(self):
+        self.frames.clear()
+
+
+AEC_RESIDUAL_DB = -22.0
+
+
+AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
+
+
+QUIET_DB = -50.0  # выход тише - собеседник молчит, сравнивать не с чем
+
+
+ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом
+
+
+ECHO_LAG_S = 0.5  # задержка эха: буфер вывода и путь от динамика до микрофона
+
+
+AEC_WARM_S = 10.0  # подавитель сначала проходит столько записи вхолостую: узнаёт путь эха (#122)
+
+
+QUIET_OUT_DB = -50.0  # собеседник тише - вычитать нечего
+
+
+ECHO_ENVELOPE = 0.6  # огибающие так похожи - эхо, даже если текст распознан иначе
+
+
+ECHO_ENVELOPE_TEXT = 0.3  # при совпадении слов: "Кирилл, привет" в ответ на "Привет" - не эхо
+
+
+def _words(text):
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def _envelope(samples, frame=320):
+    """Громкость по 20 мс, логарифм."""
+    n = len(samples) // frame
+    return np.log(np.mean(samples[: n * frame].reshape(n, frame) ** 2, axis=1) + 1e-8)
+
+
+def echo_similarity(mic, out):
+    """Сходство огибающих фразы микрофона и выхода за то же время, 0..1.
+
+    Эхо повторяет громкость выхода с задержкой до ECHO_LAG_S; от уровней
+    микрофона и выхода сходство не зависит. Своя речь на фоне собеседника
+    и тишина на выходе дают около нуля.
+    """
+    a, b = _envelope(mic), _envelope(out)
+    best = 0.0
+    for lag in range(int(ECHO_LAG_S * stt.RATE / 320) + 1):
+        x, y = a[lag:], b[: len(b) - lag]
+        n = min(len(x), len(y))
+        if n < 10 or np.std(x[:n]) < 1e-3 or np.std(y[:n]) < 1e-3:
+            continue
+        best = max(best, float(np.corrcoef(x[:n], y[:n])[0, 1]))
+    return best
+
+
+def drop_echo(mine, theirs, mic=None, out=None):
+    """Убрать фразы микрофона, повторяющие собеседника в то же время.
+
+    Со звуком дорожек (mic, out) эхо - фраза, чья громкость повторяет выход,
+    или со словами собеседника и хоть немного похожей громкостью. Без звука -
+    только по словам.
+    """
+    kept = []
+    for start, end, text in mine:
+        words = _words(text)
+        same_words = any(
+            s - ECHO_GAP_S < end and start < e + ECHO_GAP_S and len(words & _words(t)) * 2 >= len(words)
+            for s, e, t in theirs
+        )
+        if mic is not None and out is not None:
+            a, b = int(start * stt.RATE), int(end * stt.RATE)
+            similar = echo_similarity(mic[a:b], out[a:b])
+            echo = similar > ECHO_ENVELOPE or (same_words and similar > ECHO_ENVELOPE_TEXT)
+        else:
+            echo = same_words
+        if words and not echo:
+            kept.append((start, end, text))
+    return kept
+
+
+def cancel_echo(mic, out):
+    """Микрофон без звука собеседников из динамиков: подавитель эха WebRTC AEC3, как в live.
+
+    Дорожки записи bormo record идут по одним часам, звук собеседников - образец
+    для вычитания. Без этого речь пользователя, звучавшая поверх эха, пропадала
+    вместе с ним: фраза целиком повторяет громкость выхода и отсеивается как эхо.
+
+    Подавитель - всегда, когда собеседник звучит: есть ли эхо, по громкости не
+    понять - в гулкой комнате и когда пользователь часто говорит поверх
+    собеседника, огибающие эха и наушников почти одинаковы (#122). Сначала он
+    проходит начало записи (AEC_WARM_S) вхолостую: пока он не узнал путь эха,
+    он глушит и пользователя - в наушниках первые фразы целиком. Без пакета
+    livekit или когда собеседник молчит - микрофон как есть.
+    """
+    canceller = default_canceller()
+    if canceller is None or not len(out) or stt.level_db(out) <= QUIET_OUT_DB:
+        return mic
+    n = -(-len(mic) // AEC_FRAME) * AEC_FRAME  # подавитель берёт кадры по 10 мс
+    padded = np.pad(mic, (0, n - len(mic)))
+    ref = np.zeros(n, dtype=np.float32)
+    ref[:min(len(out), n)] = out[:n]
+    aec = canceller()
+    warm = min(n, int(AEC_WARM_S * stt.RATE) // AEC_FRAME * AEC_FRAME)
+    aec.process(padded[:warm], ref[:warm])
+    return aec.process(padded, ref)[:len(mic)]

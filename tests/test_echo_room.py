@@ -2,8 +2,8 @@
 
 Звучит "агент" (образец), микрофон слышит его эхо через модель комнаты: отзвук,
 искажения и полосу динамика, расхождение часов, шум. Пользователь говорит поверх.
-Проверяется обработка: WebRTC AEC3 (aec.EchoCanceller), решение о перебивании
-(hub.BargeIn) и очистка дорожки микрофона записи (transcribe.cancel_echo).
+Проверяется обработка: WebRTC AEC3 (echo.EchoCanceller), решение о перебивании
+(echo.BargeIn) и очистка дорожки микрофона записи (echo.cancel_echo).
 """
 
 import unittest
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from bormotograf import aec, hub, stt
+from bormotograf import echo, hub, stt
 from tests.room import ROOMS, Room
 from tests.test_hub import voiced
 
@@ -54,7 +54,7 @@ def barge_in(raw, after, ref):
     source = SimpleNamespace(key=("mic", None, None, ()), reader=SimpleNamespace(time_of=lambda index: index / R),
                              hub=SimpleNamespace(said=said, interrupt=lambda host, t: fired.append(t)))
     seg = stt.Segmenter(lambda *_: None, clock=lambda: 0.0)
-    barge = hub.BargeIn()
+    barge = echo.BargeIn()
     for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
         frame = slice(k, k + stt.FRAME)
         seg.push(after[frame])
@@ -64,12 +64,12 @@ def barge_in(raw, after, ref):
     return None
 
 
-@unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+@unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RoomEchoTest(unittest.TestCase):
     def run_room(self, room, near=None):
         ref = agent()
         raw = room.mic(ref, near)
-        return ref, raw, aec.EchoCanceller().process(raw, ref)
+        return ref, raw, echo.EchoCanceller().process(raw, ref)
 
     def test_echo_removed(self):
         """Эхо срезано на 20 дБ, а в шуме - до уровня шума."""
@@ -121,13 +121,13 @@ class RoomEchoTest(unittest.TestCase):
         self.assertIsNotNone(barge_in(raw, out, ref))
 
 
-@unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
+@unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RecordingRoomTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record: звук собеседников вычитается в любой комнате."""
 
     def test_cancel_echo(self):
         """Короткая запись: пользователь сказал одну фразу поверх собеседника."""
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
 
         out, near = agent(), user()
         for name, room in ROOMS.items():
@@ -142,7 +142,7 @@ class RecordingRoomTest(unittest.TestCase):
     def test_cancel_echo_double_talk(self):
         """Пользователь говорит поверх собеседника каждые 1.5 с: по громкости эхо не отличить
         от наушников, подавитель всё равно вычитает его (#122) и голос сохраняет с первой фразы."""
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
 
         total = 12.0
         out = voiced(list(np.arange(0.0, total - 0.5, 0.6)), total, 120, seed=4)
@@ -161,7 +161,7 @@ class RecordingRoomTest(unittest.TestCase):
 
     def test_headphones(self):
         """Наушники: эха нет, голос пользователя не тронут с первой фразы."""
-        from bormotograf.transcribe import cancel_echo
+        from bormotograf.echo import cancel_echo
 
         out = agent()
         starts = [0.3, 1.8, 4.0]

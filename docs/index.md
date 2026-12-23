@@ -1808,9 +1808,10 @@ uv sync
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
   [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/procs.py) - как узнать процесс bormo.
 * [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/hub.py) -
-  звук в фоновом процессе: подписки `chat` и `live`, фразы, отсев эха.
-* [aec.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/aec.py) -
-  подавитель эха WebRTC AEC3.
+  звук в фоновом процессе: подписки `chat` и `live`, фразы.
+* [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/echo.py) -
+  эхо: подавитель WebRTC AEC3, сыгранное агентом, перебивание, эхо
+  собеседника на дорожках записи.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/playback.py) -
   отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
   записи выбрасывает подсказки агента.
@@ -1891,7 +1892,7 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 * команды: `agents`, `mcpsetup`, `report`, `update`, `stopall`, `check`,
   `live`, `record`, `avrecord`, `talk`, `agentscan`;
 * фоновый процесс изнутри: `daemon`, `hub`, `capture`;
-* обработка: `transcribe`, `speakers`, `tts`, `playback`, `aec`,
+* обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
   `audiofile`;
 * клиент фонового процесса: `server`;
 * сторож: `supervisor`;
