@@ -118,7 +118,7 @@ DEVICE = "УСТРОЙСТВО"  # часть имени или id из bormo de
 FILE = "ФАЙЛ"
 
 
-def build_parser():
+def build_parser():  # noqa: PLR0915
     """Все команды и ключи; описания и примеры команд - clihelp.COMMANDS."""
     clihelp.russian()
     parser = clihelp.Parser(prog="bormo", usage="bormo КОМАНДА [ключи]", description=clihelp.top_description(),
@@ -267,7 +267,7 @@ def build_parser():
     return parser
 
 
-def _main():
+def _main():  # noqa: C901, PLR0912, PLR0915
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")

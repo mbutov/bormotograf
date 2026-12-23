@@ -845,7 +845,7 @@ def close_screens(portal, grabbers, channels):
         shutil.rmtree(channels, ignore_errors=True)
 
 
-def record(reconfigure=False, out=None):
+def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
     busy = running()

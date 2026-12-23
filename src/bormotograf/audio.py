@@ -291,7 +291,7 @@ def _wait_start(proc, spawned, on_start, begun):
         on_start(time.time() if ok else spawned)
 
 
-def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
+def play(audio, rate, spec=None, host=None, stop=None, on_start=None):  # noqa: C901
     """Проигрывает float32-звук здесь или на другой машине по ssh.
 
     stop - событие: выставлено - замолчать (пользователь перебил агента).

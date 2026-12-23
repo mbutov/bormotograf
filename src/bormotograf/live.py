@@ -14,7 +14,7 @@ from datetime import datetime
 from . import audio, stt
 
 
-def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):
+def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):  # noqa: C901
     """mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук клавиш не продлевает фразу),
     "nogain" (без усиления тихого микрофона), "sysgain" (и подстраивать громкость входа в системе)."""
     import os

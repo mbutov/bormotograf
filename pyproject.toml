@@ -81,6 +81,54 @@ ignore = [
 ]
 # в тестах подмена (mock.patch) и проверяемый блок - отдельные with
 per-file-ignores = {"tests/*" = ["SIM117"]}
+# Сложность функций (#214): ветвления (C901, PLR0912) и длина (PLR0915). Функции
+# выше порогов, которые уже есть, помечены noqa в строке def и разбираются
+# отдельными задачами; новых быть не должно.
+extend-select = ["C901", "PLR0912", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.pylint]
+max-branches = 20
+max-statements = 80
+
+# Слои модулей (#214): модуль импортирует только свой слой и слои ниже, в том
+# числе внутри функций. Проверка - lint-imports (import-linter, версия
+# закреплена в .github/workflows/test.yml), описание слоёв - docs/index.md,
+# раздел "Разработка".
+[tool.importlinter]
+root_package = "bormotograf"
+
+[[tool.importlinter.contracts]]
+name = "Слои bormotograf"
+type = "layers"
+containers = ["bormotograf"]
+# сверху вниз; ":" - модули одного слоя: могут импортировать друг друга, но без циклов
+layers = [
+    "cli",
+    "mcp",
+    # команды
+    "agents : mcpsetup : report : update : stopall : check : live : record : avrecord : talk : agentscan",
+    # фоновый процесс изнутри
+    "daemon : hub : capture",
+    # обработка: распознавание файлов, голоса, синтез, эхо
+    "transcribe : speakers : tts : playback : aec : audiofile",
+    # клиент фонового процесса
+    "server",
+    "supervisor",
+    # устройства и система
+    "audio : mute : micvolume : native : journal : sysmute : wayland : procs",
+    # основа
+    "models : config : stt : speech : testing : uvtool : ssh",
+]
+
+# Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -
+# в модуле ниже.
+[[tool.importlinter.contracts]]
+name = "Без циклов между модулями bormotograf"
+type = "acyclic_siblings"
+ancestors = ["bormotograf"]
 
 # Помощник bormotograf (native/) - участник рабочей области uv: uv sync собирает
 # его из исходников (нужен Rust).

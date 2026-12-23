@@ -477,7 +477,7 @@ class Source:
         """Цифровое усиление тихого микрофона (по умолчанию; флаг nogain - без него)."""
         return self.kind == "mic" and "nogain" not in self.flags
 
-    def _read_loop(self):
+    def _read_loop(self):  # noqa: C901
         if self.kind == "mic" and "sysgain" in self.flags and self.volume is None:
             from . import micvolume
 
@@ -760,7 +760,7 @@ class Hub:
             for source in closing:
                 source.close()
 
-    def subscribe(self, specs, send, asr=None, since=None, raw=False, mic_flags=(), interrupt=False, voice=None,
+    def subscribe(self, specs, send, asr=None, since=None, raw=False, mic_flags=(), interrupt=False, voice=None,  # noqa: C901
                   speech=False):
         """specs: [(kind, spec, host)]; send(dict) - в соединение клиента; since - время
         последней полученной фразы: переподключившемуся клиенту прислать пропущенные.
@@ -1029,7 +1029,7 @@ class Hub:
             return self._residual(source, started, samples, reference, int(SAID_TAIL_S * stt.RATE), "выход")
         return echo_similarity(samples, reader.audio(started, end)) > ECHO_ENVELOPE
 
-    def _worker(self):
+    def _worker(self):  # noqa: C901
         while True:
             source, started, samples, aec, serial = self.phrases.get()
             end = started + len(samples) / stt.RATE

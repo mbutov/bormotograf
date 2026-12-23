@@ -232,7 +232,7 @@ class Server:
             conn.sendall(b'{"ok": false, "error": "unknown command"}\n')
             conn.close()
 
-    def _listen(self, conn, msg):
+    def _listen(self, conn, msg):  # noqa: C901
         """listen: подписка на источники звука, фразы - строками JSON, пока клиент не закрыл соединение.
 
         Первой строкой клиент ждёт ответ на подписку. Пропущенные фразы и предупреждение об
@@ -389,7 +389,7 @@ def _closed(conn):
         return True
 
 
-def serve(idle_min=None):
+def serve(idle_min=None):  # noqa: C901, PLR0915
     """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
     from . import playback, testing, tts
 

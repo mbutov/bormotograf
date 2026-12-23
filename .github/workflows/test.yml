@@ -32,14 +32,22 @@ jobs:
       # линтер: версия закреплена, набор правил по умолчанию меняется от версии к версии
       - if: runner.os == 'Linux'
         run: uvx ruff@0.17.6 check .
+      # слои модулей (#214, контракт - в pyproject.toml): только чтение исходников, пакет не ставится
+      - if: runner.os == 'Linux'
+        run: uvx --from import-linter==2.18 lint-imports
+        env:
+          PYTHONPATH: src
       # Python - как у установщиков: для самого нового у sherpa-onnx может не быть готового пакета,
       # и тесты шли бы на самосборной библиотеке (в macOS - Python 3.15 из Homebrew)
       # помощник на Rust (native/, #104): формат, предупреждения, тесты - во всех системах
       - run: cargo fmt --check
         working-directory: native
       # --locked: устаревший lock-файл - ошибка, а не молчаливое обновление зависимостей
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      # сложность и длина функций (#214), пороги - в .github/clippy/clippy.toml
+      - run: cargo clippy --locked --all-targets -- -D warnings -W clippy::cognitive_complexity -W clippy::too_many_lines
         working-directory: native
+        env:
+          CLIPPY_CONF_DIR: ${{ github.workspace }}/.github/clippy
       - run: cargo test --locked
         working-directory: native
       # uv sync собирает и нативного помощника (участник рабочей области uv)
@@ -49,4 +57,4 @@ jobs:
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests
-      - run: uv run --no-sync python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server"
+      - run: uv run --no-sync python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server, bormotograf.daemon, bormotograf.playback, bormotograf.aec, bormotograf.config, bormotograf.uvtool, bormotograf.audiofile, bormotograf.agentscan, bormotograf.ssh, bormotograf.procs"

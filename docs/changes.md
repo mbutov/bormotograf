@@ -12,6 +12,14 @@ description: "Что нового в каждой версии Бормотог�
 * `bormo update` с Silero больше не выводит предупреждение uv "The
   `--torch-backend` option is experimental".
   torch для процессора ставится с индекса PyTorch, набор пакетов прежний.
+* Для разработки: слои модулей записаны и проверяются в CI (import-linter),
+  как и сложность функций (ruff, clippy), - см. "Разработка", "Слои
+  модулей".
+  Модули больше не импортируют друг друга по кругу: общее вынесено в
+  модули ниже - `daemon.py` (фоновый процесс изнутри, из `server.py`),
+  `playback.py`, `aec.py`, `config.py`, `audiofile.py`, `uvtool.py`,
+  `agentscan.py`, `procs.py`, `ssh.py`.
+  Поведение bormo не меняется.
 
 ## 0.17.0
 

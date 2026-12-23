@@ -236,7 +236,7 @@ def _subscribers(info):
     return answer["listening"] if "listening" in answer else answer.get("queued", 0)
 
 
-def _connect(idle_min=None):
+def _connect(idle_min=None):  # noqa: C901
     """Данные живого процесса текущей версии; при необходимости запустить его."""
     global _gave_up, _why
     if _gave_up:

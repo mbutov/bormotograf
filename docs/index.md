@@ -1783,13 +1783,21 @@ uv sync
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py) -
   устройства, запись, воспроизведение.
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py) -
-  фоновый процесс `bormo serve`: озвучка и распознавание.
+  фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
+  [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/daemon.py) - он же изнутри: очереди озвучки и
+  распознавания, подписки.
 * [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/supervisor.py) -
   сторож фонового процесса: перезапуск рабочего, процессы захвата.
 * [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stopall.py) -
-  `bormo stop`: запись, фоновый процесс и остальные процессы bormo.
+  `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
+  [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/procs.py) - как узнать процесс bormo.
 * [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/hub.py) -
-  звук в фоновом процессе: подписки `chat` и `live`, фразы, подавитель эха.
+  звук в фоновом процессе: подписки `chat` и `live`, фразы, отсев эха.
+* [aec.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/aec.py) -
+  подавитель эха WebRTC AEC3.
+* [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/playback.py) -
+  отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
+  записи выбрасывает подсказки агента.
 * [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/capture.py),
   [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/journal.py) -
   процесс захвата звука и журнал, в который он пишет.
@@ -1800,11 +1808,12 @@ uv sync
 * [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/micvolume.py) -
   `--mic-gain system`: подстройка громкости входа в системе.
 * [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py) -
-  `chat` и `say`, очередь ответов, отсев эха.
+  `chat` и `say`, очередь ответов.
 * [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py) -
   расшифровка звонка.
 * [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py) -
-  распознавание файлов, запись по дорожкам, отсев эха.
+  распознавание файлов, запись по дорожкам, отсев эха;
+  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audiofile.py) - чтение звука из файлов, дорожки записи.
 * [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py) -
   запись звонка через ffmpeg,
   [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/avrecord.py) -
@@ -1814,9 +1823,12 @@ uv sync
 * [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
   MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
 * [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py) -
-  проверка новой версии и `bormo update`.
+  проверка новой версии и `bormo update`;
+  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/uvtool.py) - поиск uv и установка torch для Silero.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py) -
   где лежат модели и откуда скачиваются.
+* [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/config.py) -
+  настройки пользователя (`config.json`).
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormotograf` на Rust (пакет `bormotograf-native`): то, что требует API
@@ -1834,7 +1846,9 @@ uv sync
   выпуске): сервер типа uv, Claude Desktop ставит bormotograf с PyPI сам.
 * [tests](https://github.com/mbutov/bormotograf/tree/main/tests) - тесты:
   `.venv/bin/python -m unittest discover -s tests`,
-  линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`).
+  линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`),
+  слои и циклы модулей -
+  `PYTHONPATH=src uvx --from import-linter==2.18 lint-imports` (см. ниже).
   `test_chain.py` - связка целиком: настоящие сторож, рабочий процесс и
   клиенты с подменными устройствами и моделями
   ([testing.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/testing.py),
@@ -1850,3 +1864,35 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 и голоса Piper в ней не синтезируют.
 Проверено в Linux, Windows 11 и macOS 15 (Apple Silicon).
 О проблемах пишите в issues проекта.
+
+### Слои модулей
+
+Модуль импортирует только модули своего слоя и слоёв ниже, в том числе
+внутри функций.
+Слои сверху вниз:
+
+* `cli`, затем `mcp` - вход: команды и MCP-сервер;
+* команды: `agents`, `mcpsetup`, `report`, `update`, `stopall`, `check`,
+  `live`, `record`, `avrecord`, `talk`, `agentscan`;
+* фоновый процесс изнутри: `daemon`, `hub`, `capture`;
+* обработка: `transcribe`, `speakers`, `tts`, `playback`, `aec`,
+  `audiofile`;
+* клиент фонового процесса: `server`;
+* сторож: `supervisor`;
+* устройства и система: `audio`, `mute`, `micvolume`, `native`, `journal`,
+  `sysmute`, `wayland`, `procs`;
+* основа: `models`, `config`, `stt`, `speech`, `testing`, `uvtool`, `ssh`.
+
+Модули одного слоя могут импортировать друг друга, но не по кругу.
+Слои и запрет циклов записаны контрактами import-linter в `pyproject.toml`
+и проверяются в CI.
+Новой зависимости вверх по слоям или по кругу быть не должно: общее
+переносится в модуль ниже.
+
+Сложность функций проверяет ruff: ветвления (`C901` до 15, `PLR0912` до
+20) и длина (`PLR0915` до 80 операторов).
+Функции выше порогов, которые уже есть, помечены `noqa` и разбираются
+отдельными задачами.
+В помощнике на Rust то же проверяет clippy (`cognitive_complexity`,
+`too_many_lines`), пороги - в `.github/clippy/clippy.toml`: так их правка
+не меняет `native/` и не требует нового выпуска помощника.

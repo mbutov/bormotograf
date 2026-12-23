@@ -61,7 +61,7 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
 SPEECH_MARKS = {True: "# речь", False: "# тишина"}  # chat --speech-events: строки stderr для MCP listen
 
 
-def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None, speech=False):
+def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None, speech=False):  # noqa: C901, PLR0915
     """Печатает фразы владельца построчно, пока не прервут (Ctrl+C).
 
     Распознаёт фоновый процесс (`bormo serve`): микрофон слушается сразу,
