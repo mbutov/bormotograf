@@ -845,7 +845,8 @@ def close_screens(portal, grabbers, channels):
         shutil.rmtree(channels, ignore_errors=True)
 
 
-def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
+def record(reconfigure=False, out=None):
+    """bormo record: звук и экраны в файл, пока не остановят; код выхода."""
     if not (sys.platform.startswith("linux") or WINDOWS or MACOS):
         raise SystemExit("bormo record - только в Linux, Windows и macOS")
     busy = running()
@@ -854,18 +855,39 @@ def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
                          "остановить - bormo record --stop")
     if not MACOS:
         need_ffmpeg()
-    path = config_path()
-    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
-    if reconfigure or saved is None:
-        if not sys.stdin.isatty():
-            raise SystemExit("настройки записи не сохранены: один раз запустите bormo record в терминале")
-        settings = setup({**DEFAULTS, **(saved or {})})
-    else:
-        settings = {**DEFAULTS, **saved}
+    settings = _settings(reconfigure)
     use_av = without_ffmpeg(settings)
     if not use_av:
         need_ffmpeg()
+    target = _target(settings, out)
+    session = _Session(settings, target, use_av)
+    session.prepare()
+    _announce(target, session.videos, session.sounds, settings)
+    stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
+    write_pid(target)
+    started = time.time()
+    try:
+        code = session.run()
+    finally:
+        clear_pid()
+        session.close_screens()
+    session.release()
+    return _finish(target, code, started, session)
 
+
+def _settings(reconfigure):
+    """Настройки записи: сохранённые или, впервые и с --setup, - вопросами в терминале."""
+    path = config_path()
+    saved = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    if not reconfigure and saved is not None:
+        return {**DEFAULTS, **saved}
+    if not sys.stdin.isatty():
+        raise SystemExit("настройки записи не сохранены: один раз запустите bormo record в терминале")
+    return setup({**DEFAULTS, **(saved or {})})
+
+
+def _target(settings, out):
+    """Файл записи: -o или call-<дата>-<время>.mkv (.mka - без видео) в каталоге из настроек."""
     if out:
         target = Path(out)
     else:
@@ -875,62 +897,10 @@ def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
         target = folder / f"call-{datetime.now():%Y-%m-%d-%H%M%S}.{ext}"
     if target.exists():  # ffmpeg (-n) чужой файл не перезапишет и сразу выйдет
         raise SystemExit(f"файл {target} уже есть: укажите другой в -o")
-    held = hold_sources(settings)
-    keeper = threading.Event()
-    sounds = audio_inputs(settings)
-    writer = None
-    if use_av:  # файл пишет сам bormo: звук - сразу в него, время дорожек - от начала записи
-        from . import avrecord
+    return target
 
-        videos = video_inputs(settings)
-        writer = avrecord.Writer(target, videos, sounds, settings, RATE)
-        Feeder.started = writer.start()
-        JournalFeeder.wall = time.time()
-        sinks = [writer.sink(i) for i in range(len(sounds))]
-    else:
-        sinks = [None] * len(sounds)
-    if held:  # звук из журналов фонового процесса: тот же захват, что у live
-        hold_conn, journals = held
-        feeders = [JournalFeeder(journals[label], device, sink)
-                   for (label, device, _), sink in zip(sounds, sinks)]
 
-        def keep():
-            """Рабочий процесс перезапустился - снова взять источники: сторож отдаст те же журналы."""
-            nonlocal hold_conn
-            while not keeper.is_set():
-                stopped = False
-                try:
-                    while data := hold_conn.recv(1024):
-                        stopped = stopped or b'"stopped"' in data
-                except OSError:
-                    pass
-                if keeper.is_set() or stopped:  # остановлен намеренно: не поднимать заново, журналы кончатся -
-                    return  # запись перейдёт на свои устройства
-                deadline = time.time() + 60
-                while not keeper.is_set() and time.time() < deadline:
-                    time.sleep(1)
-                    again = hold_sources(settings)
-                    if again:
-                        hold_conn = again[0]
-                        break
-                else:
-                    return
-
-        threading.Thread(target=keep, daemon=True).start()
-    else:
-        hold_conn = None
-        # Windows и macOS: ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
-        feeders = [Feeder(device, sink) for (_, device, _), sink in zip(sounds, sinks)] if WINDOWS or MACOS else []
-    portal, grabbers, screens_in, channels = None, [], None, None
-    if not use_av:
-        if settings["video"] == "wayland":
-            portal, screens_in, channels = open_screens(settings, saved is not None or path.exists())
-        try:
-            cmd, videos, sounds = command(settings, target, feeders, screens_in)
-        except BaseException:
-            close_screens(portal, grabbers, channels)
-            raise
-
+def _announce(target, videos, sounds, settings):
     print(f"\nЗапись в {target}", file=sys.stderr)
     for label, w, h, *_ in videos:
         print(f"  видео: {label} {w}x{h}, {settings['fps']} кадров/с", file=sys.stderr)
@@ -940,49 +910,13 @@ def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
         print("  звук: вместе", file=sys.stderr)
     print("Предупредите собеседников о записи. Остановить - q или Ctrl+C.\n", file=sys.stderr, flush=True)
 
-    stop_path().unlink(missing_ok=True)  # просьба остановить, оставшаяся от прошлой записи
-    write_pid(target)
-    started = time.time()
-    try:
-        if use_av:
-            code = record_av(writer, videos, feeders, settings)
-        elif WINDOWS:
-            # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
-            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
-                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
-        elif MACOS:
-            # запись экрана - с разрешения Бормотограф.app, а не терминала (#110); файл открыт здесь и отдан
-            # ffmpeg открытым: иначе каталог в "Документах" потребовал бы у приложения доступ к ним (#111)
-            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-            try:
-                # своя сессия: Ctrl+C терминала получает только bormo и передаёт ffmpeg один раз через
-                # host; иначе ffmpeg получал сигнал и от терминала, и пересланный, и после нескольких
-                # выходил, не закрыв файл (#153)
-                proc = subprocess.Popen(native.hosted([*cmd[:-1], "-f", "matroska", "-fd", str(fd), "fd:"]),
-                                        pass_fds=(fd,), start_new_session=True)
-            finally:
-                os.close(fd)
-        else:
-            if portal:  # GStreamer пишет в каналы, которые откроет ffmpeg
-                grabbers += [wayland.grabber(portal.fd, node, settings["fps"], screen[5])
-                             for (node, *_), screen in zip(portal.streams, screens_in)]
-            proc = subprocess.Popen(cmd)
-        for grab, screen in zip(grabbers, screens_in or []):
-            threading.Thread(target=watch_grabber, args=(grab, screen[5], proc), daemon=True).start()
-        if not use_av:
-            code = wait(proc, feeders)
-    finally:
-        clear_pid()
-        close_screens(portal, grabbers, channels)
-    for feeder in feeders:
-        feeder.close()
-    keeper.set()
-    if hold_conn:
-        hold_conn.close()  # источники больше не нужны записи
+
+def _finish(target, code, started, session):
+    """Убрать пустой файл, отметить подсказки агента к записи, сказать, как расшифровать; код выхода."""
     if MACOS and target.exists() and not target.stat().st_size:  # ffmpeg не начал писать: файл открывали мы
         target.unlink()
-    if use_av and code and videos and not writer.frames_written():  # экран не дал ни кадра (нет разрешения?)
-        target.unlink(missing_ok=True)
+    if session.writer and code and session.videos and not session.writer.frames_written():
+        target.unlink(missing_ok=True)  # экран не дал ни кадра (нет разрешения?)
     if not target.exists():
         return code or 1
     playback.save_said(target, _audio_start(started), time.time())
@@ -992,3 +926,124 @@ def record(reconfigure=False, out=None):  # noqa: C901, PLR0912, PLR0915
         file=sys.stderr,
     )
     return 0 if code in (0, 255) else code  # 255 - остановлен по q/Ctrl+C
+
+
+class _Session:
+    """Одна запись: источники звука и экрана, писатель файла (PyAV или ffmpeg) и их остановка."""
+
+    def __init__(self, settings, target, use_av):
+        self.settings, self.target, self.use_av = settings, target, use_av
+        self.keeper = threading.Event()  # запись кончилась: источники фонового процесса больше не держать
+        self.hold_conn = None
+        self.writer = None
+        self.videos, self.sounds, self.feeders = [], audio_inputs(settings), []
+        self.portal, self.grabbers, self.screens_in, self.channels = None, [], None, None
+        self.cmd = None
+
+    def prepare(self):
+        """Источники, писатель и команда ffmpeg - до объявления, что пишется."""
+        held = hold_sources(self.settings)
+        sinks = self._open_writer()
+        if held:  # звук из журналов фонового процесса: тот же захват, что у live
+            self.hold_conn, journals = held
+            self.feeders = [JournalFeeder(journals[label], device, sink)
+                            for (label, device, _), sink in zip(self.sounds, sinks)]
+            threading.Thread(target=self._keep, daemon=True).start()
+        elif WINDOWS or MACOS:  # ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
+            self.feeders = [Feeder(device, sink) for (_, device, _), sink in zip(self.sounds, sinks)]
+        if not self.use_av:
+            self._prepare_ffmpeg()
+
+    def _open_writer(self):
+        """PyAV: файл пишет сам bormo, звук - сразу в него; приёмники звука по дорожкам."""
+        if not self.use_av:
+            return [None] * len(self.sounds)
+        from . import avrecord
+
+        self.videos = video_inputs(self.settings)
+        self.writer = avrecord.Writer(self.target, self.videos, self.sounds, self.settings, RATE)
+        Feeder.started = self.writer.start()  # время дорожек - от начала записи
+        JournalFeeder.wall = time.time()
+        return [self.writer.sink(i) for i in range(len(self.sounds))]
+
+    def _prepare_ffmpeg(self):
+        if self.settings["video"] == "wayland":
+            self.portal, self.screens_in, self.channels = open_screens(self.settings, config_path().exists())
+        try:
+            self.cmd, self.videos, self.sounds = command(self.settings, self.target, self.feeders, self.screens_in)
+        except BaseException:
+            self.close_screens()
+            raise
+
+    def _keep(self):
+        """Рабочий процесс перезапустился - снова взять источники: сторож отдаст те же журналы."""
+        while not self.keeper.is_set():
+            if self._held_until_closed():  # остановлен намеренно: не поднимать заново, журналы кончатся -
+                return  # запись перейдёт на свои устройства
+            if not self._hold_again():
+                return
+
+    def _held_until_closed(self):
+        """Ждать, пока фоновый процесс закроет соединение; True - нарочно (stopped) или запись кончилась."""
+        stopped = False
+        try:
+            while data := self.hold_conn.recv(1024):
+                stopped = stopped or b'"stopped"' in data
+        except OSError:
+            pass
+        return self.keeper.is_set() or stopped
+
+    def _hold_again(self):
+        """До минуты пробовать снова взять источники у перезапущенного рабочего процесса."""
+        deadline = time.time() + 60
+        while not self.keeper.is_set() and time.time() < deadline:
+            time.sleep(1)
+            again = hold_sources(self.settings)
+            if again:
+                self.hold_conn = again[0]
+                return True
+        return False
+
+    def run(self):
+        """Писать до остановки; код выхода писателя."""
+        if self.use_av:
+            return record_av(self.writer, self.videos, self.feeders, self.settings)
+        proc = self._start_ffmpeg()
+        for grab, screen in zip(self.grabbers, self.screens_in or []):
+            threading.Thread(target=watch_grabber, args=(grab, screen[5], proc), daemon=True).start()
+        return wait(proc, self.feeders)
+
+    def _start_ffmpeg(self):
+        if WINDOWS:
+            # своя группа процессов: Ctrl+C получает только bormo и останавливает по порядку
+            return subprocess.Popen(self.cmd, stdin=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
+        if MACOS:
+            return self._start_ffmpeg_macos()
+        if self.portal:  # GStreamer пишет в каналы, которые откроет ffmpeg
+            self.grabbers += [wayland.grabber(self.portal.fd, node, self.settings["fps"], screen[5])
+                              for (node, *_), screen in zip(self.portal.streams, self.screens_in)]
+        return subprocess.Popen(self.cmd)
+
+    def _start_ffmpeg_macos(self):
+        # запись экрана - с разрешения Бормотограф.app, а не терминала (#110); файл открыт здесь и отдан
+        # ffmpeg открытым: иначе каталог в "Документах" потребовал бы у приложения доступ к ним (#111)
+        fd = os.open(self.target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        try:
+            # своя сессия: Ctrl+C терминала получает только bormo и передаёт ffmpeg один раз через
+            # host; иначе ffmpeg получал сигнал и от терминала, и пересланный, и после нескольких
+            # выходил, не закрыв файл (#153)
+            return subprocess.Popen(native.hosted([*self.cmd[:-1], "-f", "matroska", "-fd", str(fd), "fd:"]),
+                                    pass_fds=(fd,), start_new_session=True)
+        finally:
+            os.close(fd)
+
+    def close_screens(self):
+        close_screens(self.portal, self.grabbers, self.channels)
+
+    def release(self):
+        """Закрыть подачу звука и отдать источники фонового процесса."""
+        for feeder in self.feeders:
+            feeder.close()
+        self.keeper.set()
+        if self.hold_conn:
+            self.hold_conn.close()  # источники больше не нужны записи
