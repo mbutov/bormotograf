@@ -6,6 +6,7 @@
 распознавание, подписки.
 """
 
+import functools
 import json
 import os
 import queue
@@ -232,7 +233,7 @@ class Server:
             conn.sendall(b'{"ok": false, "error": "unknown command"}\n')
             conn.close()
 
-    def _listen(self, conn, msg):  # noqa: C901
+    def _listen(self, conn, msg):
         """listen: подписка на источники звука, фразы - строками JSON, пока клиент не закрыл соединение.
 
         Первой строкой клиент ждёт ответ на подписку. Пропущенные фразы и предупреждение об
@@ -240,89 +241,39 @@ class Server:
         всё это копится и уходит после ответа, фразы - по времени. Иначе клиент принимал первую
         фразу за отказ и не мог переподключиться именно тогда, когда было что досылать.
         """
-        lock = threading.Lock()
-        held = []  # события до ответа на подписку; None - ответ ушёл, дальше - в очередь соединения
-        # своя очередь и поток записи: клиент, который не читает (Ctrl+Z), не держит фразы остальным
-        outbox = queue.Queue(maxsize=OUTBOX_MAX)
-
-        def write(event):
-            conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
-
-        def drop():
-            """Клиент давно не читает: закрыть, очнувшись, он переподключится и получит пропущенное."""
-            try:
-                conn.shutdown(socket.SHUT_RDWR)  # в Linux и macOS будит recv ниже
-                if sys.platform == "win32":  # в Windows recv будит только закрытие
-                    conn.close()
-            except OSError:
-                pass
-
-        def send(event):
-            with lock:
-                if held is not None:
-                    held.append(event)
-                    return
-            try:
-                outbox.put_nowait(event)
-            except queue.Full:
-                drop()
-
-        def writer():
-            while True:
-                event = outbox.get()
-                if event is None:
-                    return
-                try:
-                    write(event)
-                except OSError:
-                    drop()  # клиент ушёл - подписку снимет цикл ниже
-                    return
-
-        def answer(first):
-            nonlocal held
-            # под блокировкой - только забрать накопленное: писать под ней - поток рассылки ждал бы в send()
-            # клиента, который не читает. Новые фразы тем временем копятся в outbox, а поток записи
-            # запускается после answer(), то есть они уйдут после накопленного; outbox переполнится - drop()
-            with lock:
-                events, held = held, None
-            try:
-                write(first)
-                phrases = sorted((e for e in events if "t" in e), key=lambda e: e["t"])
-                for event in [e for e in events if "t" not in e] + phrases:
-                    write(event)
-            except OSError:
-                pass
-
+        client = _Subscriber(conn)
         sid = None
         try:
-            specs = [(kind, msg.get("mic") if kind == "mic" else msg.get("speaker"),
-                      msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
-            try:
-                if msg.get("asr") and msg["asr"] not in models.ASR:  # иначе на этом падала бы каждая фраза
-                    raise SystemExit(f"нет модели распознавания {msg['asr']}, есть: {', '.join(models.ASR)}")
-                sid, names, paths = self.hub.subscribe(specs, send, asr_key(msg.get("asr")), msg.get("since"),
-                                                       bool(msg.get("raw")), msg.get("mic_flags") or (),
-                                                       bool(msg.get("interrupt")), msg.get("voice"),
-                                                       bool(msg.get("speech")))
-            except SystemExit as e:
-                answer({"ok": False, "error": str(e)})
+            sid = self._subscribe(msg, client)
+            if sid is None:
                 return
-            answer({"ok": True, "names": names, "paths": paths})
-            threading.Thread(target=writer, daemon=True).start()
-            while True:  # клиент ничего не шлёт, ждём закрытия
-                if not conn.recv(1024):
-                    break
+            client.start_writer()
+            while conn.recv(1024):  # клиент ничего не шлёт, ждём закрытия
+                pass
         except OSError:
             pass
         finally:
             if sid is not None:
                 self.hub.unsubscribe(sid)
-            try:
-                outbox.put_nowait(None)  # поток записи - закончить
-            except queue.Full:
-                pass  # он уже вышел или выйдет на закрытом соединении
-            conn.close()
+            client.close()
             self._touch(-1, listening=True)
+
+    def _subscribe(self, msg, client):
+        """Подписать клиента на источники из msg и ответить ему; номер подписки или None - отказ."""
+        specs = [(kind, msg.get("mic") if kind == "mic" else msg.get("speaker"),
+                  msg.get("ssh")) for kind in msg.get("sources") or ["mic"]]
+        try:
+            if msg.get("asr") and msg["asr"] not in models.ASR:  # иначе на этом падала бы каждая фраза
+                raise SystemExit(f"нет модели распознавания {msg['asr']}, есть: {', '.join(models.ASR)}")
+            sid, names, paths = self.hub.subscribe(specs, client.send, asr_key(msg.get("asr")), msg.get("since"),
+                                                   bool(msg.get("raw")), msg.get("mic_flags") or (),
+                                                   bool(msg.get("interrupt")), msg.get("voice"),
+                                                   bool(msg.get("speech")))
+        except SystemExit as e:
+            client.answer({"ok": False, "error": str(e)})
+            return None
+        client.answer({"ok": True, "names": names, "paths": paths})
+        return sid
 
     def run(self, on_ready=None, on_leaving=None):
         """on_leaving() - запросы больше не принимаются, процесс доигрывает принятое и выходит."""
@@ -374,6 +325,78 @@ def _tell_supervisor(key, command):
             pass
 
 
+class _Subscriber:
+    """Соединение подписчика listen: события до ответа на подписку копятся, потом идут через свою
+    очередь и поток записи - клиент, который не читает (Ctrl+Z), не держит фразы остальным."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.lock = threading.Lock()
+        self.held = []  # события до ответа на подписку; None - ответ ушёл, дальше - в outbox
+        self.outbox = queue.Queue(maxsize=OUTBOX_MAX)
+
+    def _write(self, event):
+        self.conn.sendall((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def _drop(self):
+        """Клиент давно не читает: закрыть, очнувшись, он переподключится и получит пропущенное."""
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)  # в Linux и macOS будит recv в _listen
+            if sys.platform == "win32":  # в Windows recv будит только закрытие
+                self.conn.close()
+        except OSError:
+            pass
+
+    def send(self, event):
+        """Событие от hub: до ответа - в накопленное, после - в очередь соединения."""
+        with self.lock:
+            if self.held is not None:
+                self.held.append(event)
+                return
+        try:
+            self.outbox.put_nowait(event)
+        except queue.Full:
+            self._drop()
+
+    def answer(self, first):
+        """Ответ на подписку, затем накопленное: предупреждения, потом фразы по времени.
+
+        Под блокировкой - только забрать накопленное: писать под ней - поток рассылки ждал бы в send()
+        клиента, который не читает. Новые фразы тем временем копятся в outbox, а поток записи
+        запускается после answer(), то есть они уйдут после накопленного; outbox переполнится - _drop().
+        """
+        with self.lock:
+            events, self.held = self.held, None
+        try:
+            self._write(first)
+            phrases = sorted((e for e in events if "t" in e), key=lambda e: e["t"])
+            for event in [e for e in events if "t" not in e] + phrases:
+                self._write(event)
+        except OSError:
+            pass
+
+    def start_writer(self):
+        threading.Thread(target=self._writer, daemon=True).start()
+
+    def _writer(self):
+        while True:
+            event = self.outbox.get()
+            if event is None:
+                return
+            try:
+                self._write(event)
+            except OSError:
+                self._drop()  # клиент ушёл - подписку снимет _listen
+                return
+
+    def close(self):
+        try:
+            self.outbox.put_nowait(None)  # поток записи - закончить
+        except queue.Full:
+            pass  # он уже вышел или выйдет на закрытом соединении
+        self.conn.close()
+
+
 class LocalOnly(Exception):
     """Запрос лучше выполнить в самой команде (длинный файл)."""
 
@@ -389,130 +412,23 @@ def _closed(conn):
         return True
 
 
-def serve(idle_min=None):  # noqa: C901, PLR0915
+def serve(idle_min=None):
     """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
-    from . import playback, testing, tts
+    from . import playback, tts
+    from .hub import Hub
 
     idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
     current = read_info()
     if is_alive(current):
         print(f"фоновый процесс уже запущен: {current['pid']}", file=sys.stderr)
         return 0
-    engines = {}
-
-    def synth_for(engine, voice=None):
-        key = tts.voice_key(engine, voice)  # без скорости: она - в вызове
-        if key not in engines:
-            engines[key] = testing.Synth() if os.environ.get(testing.MODELS) else tts.engine(*key)
-        return engines[key]
-
-    def synthesize(text, engine, voice, speed):
-        synth = synth_for(engine, voice)
-        return synth(text, speed), synth.rate
-
-    recognizers = {}
-    asr_lock = threading.Lock()  # одна модель на запросы и на фразы подписок
-
-    def recognizer(name):
-        from . import stt
-
-        name = name or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
-        if name not in recognizers:
-            recognizers[name] = (testing.Recognizer(name) if os.environ.get(testing.MODELS)
-                                 else stt.Recognizer(model=name))
-        return recognizers[name]
-
-    def recognize_phrase(samples, asr):
-        with asr_lock:
-            return recognizer(asr)(samples)
-
-    def recognize(msg):
-        from . import audiofile, transcribe
-
-        if msg["cmd"] == "recognize":
-            import base64
-
-            import numpy as np
-
-            return recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
-        seconds = audiofile.duration(msg["path"])
-        if not seconds or seconds > MAX_FILE_S:  # без длительности в заголовке (webm, незакрытый mkv) - как длинный
-            raise LocalOnly
-        with asr_lock:
-            return transcribe.labeled_phrases(msg["path"], recognizer(msg.get("asr")), me=msg.get("me") or "я",
-                                              them=msg.get("them") or "собеседник",
-                                              said=[tuple(x) for x in msg.get("said") or ()])
-
-    def warm(kind, msg):
-        if kind == "tts":
-            synth_for("piper")
-        else:
-            recognizer(msg.get("asr"))
-
-    from . import supervisor
-    from .hub import Hub
-
-    adopt = ()
-    if supervisor.address():
-        supervisor.watch_stdin()  # сторожа нет - выйти
-        try:
-            captures = supervisor.call({"cmd": "captures"})
-        except OSError:
-            captures = []
-        adopt = [c for c in captures if c.get("alive")]
-        for dead in (c for c in captures if not c.get("alive")):  # умер без рабочего: журнал - удалить (#137)
-            try:
-                supervisor.call({"cmd": "release", "path": dead["path"]})
-            except (OSError, KeyError):
-                pass
-        if adopt:
-            print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
-    extractor = []
-
-    def embed(samples):
-        """Нормированный отпечаток голоса фразы (chat --voice)."""
-        from . import speakers
-
-        if not extractor:
-            extractor.append(speakers.extractor())
-        return speakers.embed(extractor[0], samples)
-
-    hub = Hub(recognize_phrase, playback.is_echo, adopt=adopt, embed=embed)
-
-    def play(samples, rate, speaker=None, host=None, text="", stop=None):
-        # образец голоса агента (вычесть из микрофона) - с момента, когда звук начался: по ssh это
-        # отметка помощника на той машине, когда первый кусок пришёл и заиграл
-        def started(t):
-            hub.played(samples, rate, host, start=t, text=text)
-
-        # кусками, с проверкой stop, - только если кто-то слушает с interrupt; иначе как всегда, целиком
-        stop = stop if hub.interrupts_on(host) else None
-        if os.environ.get(testing.AUDIO):  # проверка связки целиком: без устройства
-            started(time.time())
-            return testing.play(samples, rate, text, stop)
-        return playback.play_marked(samples, rate, speaker, host, stop, started)
-
-    server = Server(synthesize, play, tts.write_audio, idle_min, recognize, warm, hub)
+    engines = _Engines()
+    hub = Hub(engines.recognize_phrase, playback.is_echo, adopt=_adopt_captures(), embed=engines.embed)
+    server = Server(engines.synthesize, _Player(hub).play, tts.write_audio, idle_min, engines.recognize,
+                    engines.warm, hub)
     hub.on_interrupt = server.interrupt
-
-    def ready(srv):
-        # клиенты читают файл раз в 0.2 с как раз сейчас: подмена с повторами (Windows), ключ - сразу 0600
-        models.write_json(info_path(), {"pid": os.getpid(), "port": srv.port, "key": srv.key,
-                                         "version": runtime_version(), "worker": os.environ.get(supervisor.WORKER_ID)},
-                          private=True)
-        print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
-              file=sys.stderr, flush=True)
-
-    def leaving():
-        """Сторожу: выхожу сам, ping больше не отвечу - не считать зависшим и не перезапускать."""
-        if supervisor.address():
-            try:
-                supervisor.call({"cmd": "leaving"})
-            except OSError:
-                pass
-
     try:
-        server.run(ready, leaving)
+        server.run(functools.partial(_ready, idle_min=idle_min), _leaving)
     except KeyboardInterrupt:  # Ctrl+C в терминале - обычная остановка, без стектрейса
         print("# фоновый процесс остановлен", file=sys.stderr)
     finally:
@@ -520,3 +436,139 @@ def serve(idle_min=None):  # noqa: C901, PLR0915
         if info and info.get("pid") == os.getpid():
             info_path().unlink(missing_ok=True)
     return 0
+
+
+class _Engines:
+    """Модели фонового процесса: синтез по голосам, распознавание по моделям, отпечатки голоса.
+
+    Загружаются при первом обращении и держатся до выхода; с BORMO_TEST_MODELS - подмены.
+    """
+
+    def __init__(self):
+        self.synths, self.recognizers, self.extractor = {}, {}, None
+        self.asr_lock = threading.Lock()  # одна модель на запросы и на фразы подписок
+
+    def synth_for(self, engine, voice=None):
+        from . import testing, tts
+
+        key = tts.voice_key(engine, voice)  # без скорости: она - в вызове
+        if key not in self.synths:
+            self.synths[key] = testing.Synth() if os.environ.get(testing.MODELS) else tts.engine(*key)
+        return self.synths[key]
+
+    def synthesize(self, text, engine, voice, speed):
+        synth = self.synth_for(engine, voice)
+        return synth(text, speed), synth.rate
+
+    def recognizer(self, name):
+        from . import stt, testing
+
+        name = name or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
+        if name not in self.recognizers:
+            self.recognizers[name] = (testing.Recognizer(name) if os.environ.get(testing.MODELS)
+                                      else stt.Recognizer(model=name))
+        return self.recognizers[name]
+
+    def recognize_phrase(self, samples, asr):
+        with self.asr_lock:
+            return self.recognizer(asr)(samples)
+
+    def recognize(self, msg):
+        """Ответ на recognize (звук фразы) и transcribe (короткий файл); длинный файл - LocalOnly."""
+        from . import audiofile, transcribe
+
+        if msg["cmd"] == "recognize":
+            import base64
+
+            import numpy as np
+
+            return self.recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
+        seconds = audiofile.duration(msg["path"])
+        if not seconds or seconds > MAX_FILE_S:  # без длительности в заголовке (webm, незакрытый mkv) - как длинный
+            raise LocalOnly
+        with self.asr_lock:
+            return transcribe.labeled_phrases(msg["path"], self.recognizer(msg.get("asr")), me=msg.get("me") or "я",
+                                              them=msg.get("them") or "собеседник",
+                                              said=[tuple(x) for x in msg.get("said") or ()])
+
+    def warm(self, kind, msg):
+        if kind == "tts":
+            self.synth_for("piper")
+        else:
+            self.recognizer(msg.get("asr"))
+
+    def embed(self, samples):
+        """Нормированный отпечаток голоса фразы (chat --voice)."""
+        from . import speakers
+
+        if self.extractor is None:
+            self.extractor = speakers.extractor()
+        return speakers.embed(self.extractor, samples)
+
+
+class _Player:
+    """Воспроизведение ответа с отметками для hub: образец голоса агента и обрыв по перебиванию."""
+
+    def __init__(self, hub):
+        self.hub = hub
+
+    def play(self, samples, rate, speaker=None, host=None, text="", stop=None):
+        from . import playback, testing
+
+        # образец голоса агента (вычесть из микрофона) - с момента, когда звук начался: по ssh это
+        # отметка помощника на той машине, когда первый кусок пришёл и заиграл
+        def started(t):
+            self.hub.played(samples, rate, host, start=t, text=text)
+
+        # кусками, с проверкой stop, - только если кто-то слушает с interrupt; иначе как всегда, целиком
+        stop = stop if self.hub.interrupts_on(host) else None
+        if os.environ.get(testing.AUDIO):  # проверка связки целиком: без устройства
+            started(time.time())
+            return testing.play(samples, rate, text, stop)
+        return playback.play_marked(samples, rate, speaker, host, stop, started)
+
+
+def _adopt_captures():
+    """Захваты звука, которые сторож держит от прежнего рабочего процесса: живые - подхватить,
+    мёртвые - отпустить (их журналы удалятся, #137)."""
+    from . import supervisor
+
+    if not supervisor.address():
+        return ()
+    supervisor.watch_stdin()  # сторожа нет - выйти
+    try:
+        captures = supervisor.call({"cmd": "captures"})
+    except OSError:
+        captures = []
+    for dead in (c for c in captures if not c.get("alive")):
+        try:
+            supervisor.call({"cmd": "release", "path": dead["path"]})
+        except (OSError, KeyError):
+            pass
+    adopt = [c for c in captures if c.get("alive")]
+    if adopt:
+        print(f"# подхватываю захваты звука: {len(adopt)}", file=sys.stderr, flush=True)
+    return adopt
+
+
+def _ready(srv, idle_min):
+    """Процесс слушает: записать адрес и ключ для клиентов."""
+    from . import supervisor
+
+    # клиенты читают файл раз в 0.2 с как раз сейчас: подмена с повторами (Windows), ключ - сразу 0600
+    models.write_json(info_path(), {"pid": os.getpid(), "port": srv.port, "key": srv.key,
+                                     "version": runtime_version(), "worker": os.environ.get(supervisor.WORKER_ID)},
+                      private=True)
+    print(f"# фоновый процесс {os.getpid()}, порт {srv.port}, выход после {idle_min:g} мин простоя",
+          file=sys.stderr, flush=True)
+
+
+def _leaving():
+    """Сторожу: выхожу сам, ping больше не отвечу - не считать зависшим и не перезапускать."""
+    from . import supervisor
+
+    if supervisor.address():
+        try:
+            supervisor.call({"cmd": "leaving"})
+        except OSError:
+            pass

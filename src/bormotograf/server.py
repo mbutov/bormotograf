@@ -236,27 +236,42 @@ def _subscribers(info):
     return answer["listening"] if "listening" in answer else answer.get("queued", 0)
 
 
-def _connect(idle_min=None):  # noqa: C901
+def _connect(idle_min=None):
     """Данные живого процесса текущей версии; при необходимости запустить его."""
-    global _gave_up, _why
+    global _gave_up
     if _gave_up:
         return None
     info = read_info()
     if is_alive(info):
         if info.get("version") == runtime_version():
             return info
-        busy = _subscribers(info)
-        if busy:  # live на звонке или chat у другой версии bormo не обрывать: эта команда - без него
-            _gave_up = True
-            _why = (f"# фоновый процесс другой версии bormo ({info.get('version', '?').split()[0]}) "
-                    f"слушает для {busy} клиентов, работаю без него")
+        if not _retire(info):
             return None
-        try:  # после обновления bormo старый процесс уступает место новому (и сторож с ним)
-            _call(info, {"cmd": "stop"}, timeout=30)
-        except (OSError, ValueError):
-            pass
-    lock = models.home() / "server.lock"
-    owner, spawned, seen = False, False, False
+    info = _start_and_wait(idle_min)
+    _gave_up = info is None
+    return info
+
+
+def _retire(info):
+    """Процесс другой версии уступает место этой; False - он занят слушателями, работать без него."""
+    global _gave_up, _why
+    busy = _subscribers(info)
+    if busy:  # live на звонке или chat у другой версии bormo не обрывать: эта команда - без него
+        _gave_up = True
+        _why = (f"# фоновый процесс другой версии bormo ({info.get('version', '?').split()[0]}) "
+                f"слушает для {busy} клиентов, работаю без него")
+        return False
+    try:  # после обновления bormo старый процесс уступает место новому (и сторож с ним)
+        _call(info, {"cmd": "stop"}, timeout=30)
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+def _start_and_wait(idle_min):
+    """Запустить сторожа (если его нет) и ждать рабочий процесс текущей версии; None - не дождались."""
+    lock = _SpawnLock()
+    spawned = seen = False
     deadline = time.time() + START_TIMEOUT_S
     relay = Relay()
     try:
@@ -266,20 +281,7 @@ def _connect(idle_min=None):  # noqa: C901
                 return info
             relay.poll()
             if not spawned and not _supervisor_alive():  # сторожа нет - запустить, иначе ждать его рабочего
-                if not owner:
-                    try:
-                        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                        os.close(fd)
-                        owner = True
-                    except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
-                        try:
-                            owner = time.time() - lock.stat().st_mtime > START_TIMEOUT_S
-                        except OSError:  # тот say как раз закончил и убрал отметку
-                            time.sleep(0.2)
-                            continue
-                        if owner:
-                            lock.touch()
-                if owner:
+                if lock.take():
                     _spawn(idle_min)
                     spawned = True
                     relay = Relay()  # _spawn обрезает журнал
@@ -287,13 +289,39 @@ def _connect(idle_min=None):  # noqa: C901
                 alive = _supervisor_alive()
                 seen = seen or alive
                 if seen and not alive:  # сторож сдался (рабочий процесс падает снова и снова): ждать нечего
-                    break
+                    return None
             time.sleep(0.2)
-        _gave_up = True
         return None
     finally:
-        if owner:
-            lock.unlink(missing_ok=True)
+        lock.release()
+
+
+class _SpawnLock:
+    """Отметка server.lock: из одновременных команд фоновый процесс запускает одна."""
+
+    def __init__(self):
+        self.path = models.home() / "server.lock"
+        self.owner = False
+
+    def take(self):
+        """Взять отметку; False - её держит другая команда, пусть запускает она."""
+        if self.owner:
+            return True
+        try:
+            os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            self.owner = True
+        except FileExistsError:  # запускает другой say; зависшую отметку не ждём дольше таймаута
+            try:
+                self.owner = time.time() - self.path.stat().st_mtime > START_TIMEOUT_S
+            except OSError:  # тот say как раз закончил и убрал отметку
+                return False
+            if self.owner:
+                self.path.touch()
+        return self.owner
+
+    def release(self):
+        if self.owner:
+            self.path.unlink(missing_ok=True)
 
 
 def _request(message):
