@@ -6,18 +6,7 @@ import os
 import sys
 import traceback
 
-from . import clihelp, mcpsetup, models
-
-
-def version():
-    from importlib.metadata import PackageNotFoundError
-    from importlib.metadata import version as installed
-
-    try:
-        return installed("bormotograf")
-    except PackageNotFoundError:  # исходники без установки
-        return "неизвестна"
-
+from . import clihelp, installed_version, mcpsetup, models
 
 INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
 
@@ -134,7 +123,7 @@ def build_parser():
     clihelp.russian()
     parser = clihelp.Parser(prog="bormo", usage="bormo КОМАНДА [ключи]", description=clihelp.top_description(),
                                      epilog=clihelp.top_epilog(), formatter_class=clihelp.Formatter)
-    parser.add_argument("-V", "--version", action="version", version=f"bormotograf {version()}")
+    parser.add_argument("-V", "--version", action="version", version=f"bormotograf {installed_version()}")
     sub = parser.add_subparsers(dest="command", required=True, metavar="КОМАНДА", help=argparse.SUPPRESS)
 
     def command(name):
@@ -289,9 +278,9 @@ def _main():
     if args.command == "help":
         sys.exit(clihelp.show_help(parser, args.topic))
     if args.command == "man":
-        sys.exit(clihelp.show_man(parser, version(), args.roff))
+        sys.exit(clihelp.show_man(parser, installed_version(), args.roff))
     if args.command != "mcp":  # страница man - рядом с программой и той же версии, что она
-        clihelp.refresh(parser, version())
+        clihelp.refresh(parser, installed_version())
     if getattr(args, "asr", None) and args.command != "setup":  # у setup - список моделей
         os.environ["BORMO_ASR"] = args.asr
     elif hasattr(args, "asr") and os.environ.get("BORMO_ASR") not in (None, "", *models.ASR):
@@ -311,15 +300,15 @@ def _main():
             if args.target:
                 parser.error("--check-period - без версии")
             sys.exit(update.set_check_period(args.check_period))
-        sys.exit(update.run(version(), args.target, agents=not args.no_agents))
-    update.notify(version())
+        sys.exit(update.run(installed_version(), args.target, agents=not args.no_agents))
+    update.notify(installed_version())
     if args.command == "setup":
         try:
             setup(args.asr, args.voice, args.silero, args.speakers, args.full)
         except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
             raise SystemExit(f"не удалось скачать модели: {e}\n"
                              "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
-        print(f"bormotograf {version()}, модели в {models.hf_cache()} и {models.home()}")
+        print(f"bormotograf {installed_version()}, модели в {models.hf_cache()} и {models.home()}")
     elif args.command == "devices":
         from .audio import list_devices, remember
 

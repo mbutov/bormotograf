@@ -76,14 +76,14 @@ def _version():
     torch для Silero старый процесс уступает место новому."""
     import hashlib
 
-    from .cli import version
+    from . import installed_version
 
     packages = Path(__file__).resolve().parent.parent  # site-packages окружения bormo
     try:
         names = sorted(p.name for p in packages.iterdir() if p.name.endswith(".dist-info"))
     except OSError:
         names = []
-    return f"{version()} {hashlib.sha1(' '.join(names).encode()).hexdigest()[:12]}"
+    return f"{installed_version()} {hashlib.sha1(' '.join(names).encode()).hexdigest()[:12]}"
 
 
 # --- клиент ----------------------------------------------------------------

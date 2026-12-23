@@ -65,9 +65,9 @@ def _platform():
 
 
 def _version():
-    from .cli import version
+    from . import installed_version
 
-    return version()
+    return installed_version()
 
 
 def command_line(argv):

@@ -56,9 +56,9 @@ def _short(path):
 
 
 def _version():
-    from .cli import version
+    from . import installed_version
 
-    return version()
+    return installed_version()
 
 
 def skill_dirs():

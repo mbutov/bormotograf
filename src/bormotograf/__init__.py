@@ -8,6 +8,18 @@ except PackageNotFoundError:  # исходники без установки
     __version__ = "неизвестна"
 
 
+def installed_version():
+    """Версия установленного пакета на момент вызова.
+
+    После `bormo update` долгоживущий процесс (MCP-сервер, chat) видит здесь уже
+    новую версию, а в __version__ - ту, с которой он запущен.
+    """
+    try:
+        return version("bormotograf")
+    except PackageNotFoundError:
+        return __version__
+
+
 def _runtime_dir():
     """Linux: без XDG_RUNTIME_DIR - стандартный /run/user/<uid>, если он есть.
 

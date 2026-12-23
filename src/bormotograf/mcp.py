@@ -614,12 +614,12 @@ class Server:
             return  # прочие уведомления: initialized и т.п.
         if method == "initialize":
             wanted = params.get("protocolVersion")
-            from .cli import version
+            from . import installed_version
 
             self.reply(id_, {
                 "protocolVersion": wanted if wanted in PROTOCOLS else PROTOCOLS[0],
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "bormotograf", "title": "Бормотограф", "version": version(),
+                "serverInfo": {"name": "bormotograf", "title": "Бормотограф", "version": installed_version(),
                                "websiteUrl": "https://mbutov.github.io/bormotograf/"},
                 "instructions": INSTRUCTIONS,
             })
