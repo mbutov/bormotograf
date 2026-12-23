@@ -89,7 +89,7 @@ def silero_model():
 
 class Silero:
     def __init__(self, voice="xenia"):
-        from .update import ensure_torch
+        from .uvtool import ensure_torch
 
         ensure_torch()
         import torch

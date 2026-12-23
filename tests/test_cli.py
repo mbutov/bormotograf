@@ -61,7 +61,7 @@ class SetupTest(unittest.TestCase):
                 mock.patch("bormotograf.models.vad", side_effect=record("vad")), \
                 mock.patch("bormotograf.models.voice", side_effect=record("voice")), \
                 mock.patch("bormotograf.models.embedding", side_effect=record("speakers")), \
-                mock.patch("bormotograf.update.ensure_torch", side_effect=record("torch")), \
+                mock.patch("bormotograf.uvtool.ensure_torch", side_effect=record("torch")), \
                 mock.patch("bormotograf.tts.silero_model", side_effect=record("silero")), \
                 mock.patch("bormotograf.models.hf_cache", return_value="hf"), \
                 mock.patch("bormotograf.models.home", return_value="home"):
@@ -130,7 +130,7 @@ class SayTest(unittest.TestCase):
 
     def test_voice_chooses_engine_and_silero_installs_here(self):
         with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer, \
-                mock.patch("bormotograf.update.ensure_torch") as torch, \
+                mock.patch("bormotograf.uvtool.ensure_torch") as torch, \
                 mock.patch("bormotograf.tts.silero_model") as model:
             run("say", "--voice", "xenia", "текст")
         self.assertEqual(answer.call_args.kwargs["engine"], "silero")

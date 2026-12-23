@@ -157,14 +157,14 @@ class UpdateRunTest(unittest.TestCase):
     def run_update(self, **kw):
         import io
 
-        from bormotograf import update
+        from bormotograf import update, uvtool
 
         with mock.patch.object(update, "fetch_versions", return_value=["0.12.0", "0.13.0"]), \
-                mock.patch.object(update, "_remember"), mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(update, "_remember"), mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
                 mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(update, "_torch_installed", return_value=False), \
-                mock.patch.object(update, "_uv_env", return_value={}), \
-                mock.patch.object(update, "_uv_output", return_value="/home/u/.local/bin\n"), \
+                mock.patch.object(uvtool, "torch_installed", return_value=False), \
+                mock.patch.object(uvtool, "uv_env", return_value={}), \
+                mock.patch.object(uvtool, "uv_output", return_value="/home/u/.local/bin\n"), \
                 mock.patch.object(update.sys, "platform", "linux"), mock.patch("bormotograf.server.stop"), \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):

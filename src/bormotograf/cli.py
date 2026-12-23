@@ -91,10 +91,10 @@ def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
     if speakers or full:
         models.embedding()
     if silero or full or any(v in models.SILERO_VOICES for v in voices):
-        from . import update
+        from . import uvtool
         from .tts import silero_model
 
-        update.ensure_torch()
+        uvtool.ensure_torch()
         silero_model()
 
 
@@ -342,9 +342,10 @@ def _main():
                 raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")
             server.check_target(out)
         if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
+            from . import uvtool
             from .tts import silero_model
 
-            update.ensure_torch()
+            uvtool.ensure_torch()
             silero_model()
         from .speech import speakable
 

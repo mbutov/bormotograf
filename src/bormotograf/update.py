@@ -10,21 +10,19 @@
 0 - не проверять; BORMO_NO_UPDATE_CHECK=1 - не проверять в этом запуске.
 
 bormo update ставит пакет с PyPI через uv (`uv tool install`), Silero (torch)
-сохраняет, если он уже стоит. ensure_torch ставит torch при первом
-`bormo say --engine silero`.
+сохраняет, если он уже стоит. Поиск uv и установка torch - в uvtool.py.
 """
 
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from . import models
+from . import models, uvtool
 from .config import config_path, load_config, save_config
 
 PACKAGE = "bormotograf"
@@ -37,7 +35,6 @@ PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
 TIMEOUT_S = 10  # проверка в фоне, команду не держит
 FETCH_TIMEOUT_S = 30
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
-PYTORCH_CPU = "https://download.pytorch.org/whl/cpu"
 
 
 def parse(version):
@@ -148,76 +145,13 @@ def notify(current):
 # --- bormo update ------------------------------------------------------------
 
 
-def _find_uv():
-    found = shutil.which("uv")
-    if found:
-        return found
-    name = "uv.exe" if sys.platform == "win32" else "uv"
-    for folder in (Path.home() / ".local" / "bin", Path.home() / ".cargo" / "bin"):
-        if (folder / name).is_file():
-            return str(folder / name)
-    return None
-
-
-def _uv_output(uv, *args):
-    return subprocess.run([uv, *args], capture_output=True, text=True, encoding="utf-8",
-                          errors="replace", check=True).stdout
-
-
 def _uv_tool_install(uv):
     """True, если bormotograf поставлен `uv tool install`."""
     try:
-        tools = Path(_uv_output(uv, "tool", "dir").strip()).resolve()
+        tools = Path(uvtool.uv_output(uv, "tool", "dir").strip()).resolve()
     except (OSError, subprocess.CalledProcessError):
         return False
     return Path(sys.prefix).resolve().parent == tools
-
-
-def _uv_env(uv):
-    """Сертификаты системы: за прокси компании PyPI открывается только с ними."""
-    env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
-    if "UV_SYSTEM_CERTS" in env or "UV_NATIVE_TLS" in env:
-        return env
-    try:
-        modern = "--system-certs" in _uv_output(uv, "help")
-    except (OSError, subprocess.CalledProcessError):
-        modern = True
-    env["UV_SYSTEM_CERTS" if modern else "UV_NATIVE_TLS"] = "1"
-    return env
-
-
-def _torch_installed():
-    import importlib.util
-
-    return importlib.util.find_spec("torch") is not None
-
-
-def _torch_args():
-    """torch для процессора: сборка под видеокарту весит несколько гигабайт.
-
-    Индекс PyTorch, а не `--torch-backend cpu`: на `uv tool install` тот выводит
-    предупреждение "experimental" при каждом обновлении. Пакеты выбираются те же."""
-    return ["--index", PYTORCH_CPU, "--index-strategy", "unsafe-best-match"]
-
-
-def ensure_torch():
-    """torch для Silero - при первом `say --engine silero`: в окружение bormotograf
-    добавляются только новые пакеты, сама утилита не переставляется (в Windows
-    её файлы заняты). `bormo update` потом сохраняет torch."""
-    if _torch_installed():
-        return
-    uv = _find_uv()
-    if not uv:
-        raise SystemExit(f"для Silero нужен torch: {sys.executable} -m pip install torch --index-url {PYTORCH_CPU}")
-    print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
-          file=sys.stderr, flush=True)
-    command = [uv, "pip", "install", "--python", sys.executable, "torch", *_torch_args()]
-    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv), check=False).returncode
-    import importlib
-
-    importlib.invalidate_caches()
-    if code or not _torch_installed():
-        raise SystemExit(f"не удалось поставить torch (код {code}), команда: {' '.join(command)}")
 
 
 # Windows: запущенный bormo.exe (запускатель uv) держит свой файл открытым, его
@@ -274,14 +208,14 @@ def _install_after_exit(uv, command, ok, fail, after=None):
     if not python:
         return False
     try:
-        exe = Path(_uv_output(uv, "tool", "dir", "--bin").strip()) / "bormo.exe"
+        exe = Path(uvtool.uv_output(uv, "tool", "dir", "--bin").strip()) / "bormo.exe"
     except (OSError, subprocess.CalledProcessError):
         return False
     busy = (f"{PACKAGE} не обновлён: bormo ещё работает в другом окне (chat, live, record или mcp). "
             f"Закройте его и повторите bormo update")
     job = {"pid": os.getpid(), "exe": str(exe), "command": command, "ok": ok, "fail": fail, "busy": busy,
            "after": after}
-    subprocess.Popen([python, "-I", "-c", HELPER, json.dumps(job)], env=_uv_env(uv),
+    subprocess.Popen([python, "-I", "-c", HELPER, json.dumps(job)], env=uvtool.uv_env(uv),
                      stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
     return True
@@ -323,7 +257,7 @@ for where, path, version in job["copies"]:
 def _tool_python(uv):
     """Python окружения bormotograf, которое ставит uv tool install, или None."""
     try:
-        folder = Path(_uv_output(uv, "tool", "dir").strip()) / PACKAGE
+        folder = Path(uvtool.uv_output(uv, "tool", "dir").strip()) / PACKAGE
     except (OSError, subprocess.CalledProcessError):
         return None
     return str(folder / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python"))
@@ -346,7 +280,7 @@ def _downgrade_command(uv, target):
 def _agents_command(uv):
     """bormo agents --update новой версии: после установки обновить подключения к агентам (#168)."""
     try:
-        folder = Path(_uv_output(uv, "tool", "dir", "--bin").strip())
+        folder = Path(uvtool.uv_output(uv, "tool", "dir", "--bin").strip())
     except (OSError, subprocess.CalledProcessError):
         return None
     return [str(folder / ("bormo.exe" if sys.platform == "win32" else "bormo")), "agents", "--update"]
@@ -376,7 +310,7 @@ def run(current, wanted=None, agents=True):
         print(f"установлена {PACKAGE} {current}, она новее выпущенной {target}")
         return 0
 
-    uv = _find_uv()
+    uv = uvtool.find_uv()
     if not uv or not _uv_tool_install(uv):
         print(f"{PACKAGE} поставлен не через uv tool install, обновить: pipx upgrade {PACKAGE} "
               f"или pip install -U {PACKAGE}", file=sys.stderr)
@@ -384,7 +318,7 @@ def run(current, wanted=None, agents=True):
     from . import server
 
     server.stop(quiet=True)  # в Windows его файлы заняты, обновить их нельзя
-    silero = _torch_installed()
+    silero = uvtool.torch_installed()
     # Python 3.13, как в установщике: для самого нового у sherpa-onnx может не
     # быть готового пакета
     # --refresh-package: список версий с PyPI заново, кэш uv может не знать новую - и у помощника,
@@ -393,7 +327,7 @@ def run(current, wanted=None, agents=True):
                "--refresh-package", f"{PACKAGE}-native",
                f"{PACKAGE}[silero]=={target}" if silero else f"{PACKAGE}=={target}"]
     if silero:
-        command += _torch_args()
+        command += uvtool.torch_args()
     ok = f"готово: {PACKAGE} {target}, что нового - {CHANGES}"
     fail = f"uv завершился с кодом {{code}}, команда: {' '.join(command)}"
     # откат: копии скилла запоминаются до установки - потом в пакете уже старый код
@@ -404,7 +338,7 @@ def run(current, wanted=None, agents=True):
               file=sys.stderr, flush=True)
         return 0
     print(f"ставлю {PACKAGE} {target}", file=sys.stderr, flush=True)
-    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=_uv_env(uv), check=False).returncode
+    code = subprocess.run(command, stdin=subprocess.DEVNULL, env=uvtool.uv_env(uv), check=False).returncode
     if code:
         print(fail.format(code=code), file=sys.stderr)
         return code

@@ -11,7 +11,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import config, update
+from bormotograf import config, update, uvtool
 
 
 class UpdateTest(unittest.TestCase):
@@ -129,10 +129,10 @@ class RunTest(unittest.TestCase):
     def test_install_command(self):
         with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
                 mock.patch.object(update, "_remember"), \
-                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
                 mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(update, "_torch_installed", return_value=False), \
-                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(uvtool, "torch_installed", return_value=False), \
+                mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(update, "_agents_command", return_value=None), \
                 mock.patch.object(update.sys, "platform", "linux"), \
                 mock.patch("bormotograf.server.stop") as stop, \
@@ -152,10 +152,10 @@ class RunTest(unittest.TestCase):
         предупреждает "experimental" (#213)."""
         with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
                 mock.patch.object(update, "_remember"), \
-                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
                 mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(update, "_torch_installed", return_value=True), \
-                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(uvtool, "torch_installed", return_value=True), \
+                mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(update, "_agents_command", return_value=None), \
                 mock.patch.object(update.sys, "platform", "linux"), \
                 mock.patch("bormotograf.server.stop"), \
@@ -166,17 +166,17 @@ class RunTest(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertIn("bormotograf[silero]==0.12.0", command)
         self.assertNotIn("--torch-backend", command)
-        self.assertEqual(command[-4:], ["--index", update.PYTORCH_CPU, "--index-strategy", "unsafe-best-match"])
+        self.assertEqual(command[-4:], ["--index", uvtool.PYTORCH_CPU, "--index-strategy", "unsafe-best-match"])
 
 
     def test_downgrade_replaces_newer_skill_after_install(self):
         """Откат (#176): после установки - agents --update новой версии и замена копий скилла новее неё."""
         with mock.patch.object(update, "fetch_versions", return_value=["0.13.0", "0.14.0"]), \
                 mock.patch.object(update, "_remember"), \
-                mock.patch.object(update, "_find_uv", return_value="/bin/uv"), \
+                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
                 mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(update, "_torch_installed", return_value=False), \
-                mock.patch.object(update, "_uv_env", return_value={}), \
+                mock.patch.object(uvtool, "torch_installed", return_value=False), \
+                mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(update, "_agents_command", return_value=["bormo", "agents", "--update"]), \
                 mock.patch.object(update, "_downgrade_command", return_value=["python", "откат"]) as downgrade, \
                 mock.patch.object(update, "_update_agents") as after, \
