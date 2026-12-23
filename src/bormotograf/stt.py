@@ -156,14 +156,16 @@ class Recognizer:
 
 
 def split(audio):
-    """Нарезка записи на фразы детектором речи: [(начало, с; звук)]."""
+    """Нарезка записи на фразы детектором речи: (начало, с; звук) по одной, по ходу записи.
+
+    По одной, а не списком: звук всех фраз сразу - ещё половина записи в памяти.
+    """
     vad, window = _vad()
-    segments = []
 
     def drain():
         while not vad.empty():
             segment = vad.front
-            segments.append((segment.start / RATE, np.array(segment.samples, dtype=np.float32)))
+            yield segment.start / RATE, np.array(segment.samples, dtype=np.float32)
             vad.pop()
 
     for start in range(0, len(audio), window):
@@ -171,10 +173,9 @@ def split(audio):
         if len(chunk) < window:
             chunk = np.pad(chunk, (0, window - len(chunk)))
         vad.accept_waveform(chunk)
-        drain()
+        yield from drain()
     vad.flush()
-    drain()
-    return segments
+    yield from drain()
 
 
 def level_db(frame):

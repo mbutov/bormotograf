@@ -15,24 +15,59 @@ MIC_TRACK = "микрофон"
 THEM_TRACK = "собеседники"
 MIX_TRACK = "вместе"
 
+DECODE_GUESS_S = 60  # длительности в заголовке нет (webm, незакрытый mkv): начать с такого массива
+
 
 def decode(path, index):
-    """Дорожка index файла: float32, 16 кГц, моно."""
+    """Дорожка index файла: float32, 16 кГц, моно.
+
+    Звук пишется сразу в один массив по длительности из заголовка: список кусков и
+    их склейка держали бы в памяти три копии записи (час - около 700 МБ вместо 230, #216).
+    """
     import av  # не при импорте модуля: av загружается долго, а клиенту фонового процесса не нужен
 
     # threads=1: иначе граф фильтров заводит пул потоков по числу ядер, а освобождает его только
     # сборщик циклов Python - в фоновом процессе потоки копились сотнями (#215)
     resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE, threads=1)
-    parts = []
     with av.open(str(path)) as container:
+        seconds = container.duration / av.time_base if container.duration else DECODE_GUESS_S
+        audio = Growing(int((seconds + 1) * stt.RATE))
         for frame in container.decode(audio=index):
             for out in resampler.resample(frame):
-                parts.append(out.to_ndarray().reshape(-1))
+                audio.add(out.to_ndarray().reshape(-1))
         for out in resampler.resample(None):
-            parts.append(out.to_ndarray().reshape(-1))
+            audio.add(out.to_ndarray().reshape(-1))
     del resampler
     gc.collect()  # граф фильтров - в циклических ссылках, см. tts.write_audio (#215)
-    return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, dtype=np.float32)
+    return audio.samples()
+
+
+class Growing:
+    """Звук, который дописывается кусками, в одном массиве float32.
+
+    Места не хватило - массив растёт в полтора раза; оказался вдвое больше звука
+    (длительность в заголовке завышена) - отдаётся копия по размеру.
+    """
+
+    def __init__(self, capacity):
+        self.data = np.empty(max(capacity, 1), dtype=np.float32)
+        self.size = 0
+
+    def add(self, chunk):
+        """Дописать кусок звука в конец."""
+        end = self.size + len(chunk)
+        if end > len(self.data):
+            grown = np.empty(max(end, len(self.data) * 3 // 2), dtype=np.float32)
+            grown[:self.size] = self.data[:self.size]
+            self.data = grown
+        self.data[self.size:end] = chunk
+        self.size = end
+
+    def samples(self):
+        """Весь записанный звук."""
+        if self.size < len(self.data) // 2:
+            return self.data[:self.size].copy()
+        return self.data[:self.size]
 
 
 def track_titles(path):

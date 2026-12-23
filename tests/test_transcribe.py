@@ -21,6 +21,50 @@ class Stream(io.StringIO):
         return self.tty
 
 
+class DecodeTest(unittest.TestCase):
+    """Чтение файла: звук сразу в один массив, без лишних копий записи в памяти."""
+
+    def test_peak_memory_about_one_copy(self):
+        import tracemalloc
+        import wave
+
+        seconds = 120
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "long.wav"
+            t = np.arange(seconds * 48000) / 48000
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(48000)
+                w.writeframes((np.sin(2 * np.pi * 440 * t) * 8000).astype("<i2").tobytes())
+            del t
+            tracemalloc.start()
+            try:
+                samples = audiofile.load(path)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(samples.dtype, np.float32)
+        self.assertAlmostEqual(len(samples) / stt.RATE, seconds, delta=0.1)
+        self.assertGreater(float(np.max(np.abs(samples))), 0.2)
+        # список кусков и склейка давали три копии записи (#216)
+        self.assertLess(peak, 1.5 * samples.nbytes)
+
+    def test_growing_array(self):
+        audio = audiofile.Growing(5)
+        for chunk in (np.ones(3, np.float32), np.full(4, 2, np.float32), np.full(10, 3, np.float32)):
+            audio.add(chunk)
+        np.testing.assert_array_equal(audio.samples(), [1] * 3 + [2] * 4 + [3] * 10)
+
+    def test_overestimated_length_compacted(self):
+        """Длительность в заголовке завышена: массив по размеру звука, а не по заголовку."""
+        audio = audiofile.Growing(1000)
+        audio.add(np.ones(10, np.float32))
+        samples = audio.samples()
+        self.assertEqual(len(samples), 10)
+        self.assertIsNone(samples.base)
+
+
 class ResamplerTest(unittest.TestCase):
     """Пересчёт частоты (чтение файла, say -o) не оставляет ни потоков ffmpeg, ни графов фильтров
     с буферами звука до сборщика циклов: в фоновом процессе копились сотни потоков и гигабайт (#215)."""
