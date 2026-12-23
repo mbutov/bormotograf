@@ -1795,6 +1795,9 @@ uv sync
   подготовка текста к синтезу.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py) -
   устройства, запись, воспроизведение.
+* [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/remote.py) -
+  звук другой машины (`--ssh`): доставка помощника, ответ кусками,
+  микрофон с отметками её времени.
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py) -
   фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
   [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/daemon.py) - он же изнутри: очереди озвучки и
@@ -1892,8 +1895,8 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
   `audiofile`;
 * клиент фонового процесса: `server`;
 * сторож: `supervisor`;
-* устройства и система: `audio`, `mute`, `micvolume`, `native`, `journal`,
-  `sysmute`, `wayland`, `procs`;
+* устройства и система: `audio`, `remote`, `mute`, `micvolume`, `native`,
+  `journal`, `sysmute`, `wayland`, `procs`;
 * основа: `models`, `config`, `stt`, `speech`, `testing`, `uvtool`, `ssh`.
 
 Модули одного слоя могут импортировать друг друга, но не по кругу.
@@ -1904,8 +1907,8 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 
 Сложность функций проверяет ruff: ветвления (`C901` до 15, `PLR0912` до
 20) и длина (`PLR0915` до 80 операторов).
-Функции выше порогов, которые уже есть, помечены `noqa` и разбираются
-отдельными задачами.
+Функций выше порогов нет, пометки `noqa` для них не ставятся: длинную
+функцию разбирают на шаги.
 В помощнике на Rust то же проверяет clippy (`cognitive_complexity`,
 `too_many_lines`), пороги - в `.github/clippy/clippy.toml`: так их правка
 не меняет `native/` и не требует нового выпуска помощника.

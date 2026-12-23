@@ -334,6 +334,8 @@ devices` - какие устройства по умолчанию, при не�
   синтез Piper и Silero.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py):
   устройства, запись, воспроизведение.
+- [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/remote.py):
+  звук другой машины (`--ssh`) через помощника bormotograf на ней.
 - [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py):
   проверка новой версии и `bormo update`;
   [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/uvtool.py) - поиск uv и установка torch для Silero.
