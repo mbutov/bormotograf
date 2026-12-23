@@ -84,7 +84,7 @@ def running():
     except (OSError, ValueError, KeyError, TypeError):
         return None
     if models.pid_alive(pid):
-        from .stopall import pid_is_bormo
+        from .procs import pid_is_bormo
 
         if pid_is_bormo(pid):
             return info

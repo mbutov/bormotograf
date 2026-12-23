@@ -45,7 +45,7 @@ class RecordStopRequestTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         # "запись" в этих тестах - сам процесс тестов: он не bormo record
-        patcher = mock.patch("bormotograf.stopall.pid_is_bormo", return_value=True)
+        patcher = mock.patch("bormotograf.procs.pid_is_bormo", return_value=True)
         self.is_bormo = patcher.start()
         self.addCleanup(patcher.stop)
         record.config_path().parent.mkdir(parents=True)

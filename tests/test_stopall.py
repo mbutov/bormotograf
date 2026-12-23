@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import stopall
+from bormotograf import procs, stopall
 
 APP = "/Users/u/Library/Application Support/bormotograf/Бормотограф.app/Contents/MacOS/bormotograf"
 
@@ -27,7 +27,7 @@ class IsBormoTest(unittest.TestCase):
             ("bormotograf.exe", '"C:\\venv\\Lib\\site-packages\\bormotograf_native\\bormotograf.exe" mic --aec'),
             ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf serve"),  # uvx bormotograf
         ]:
-            self.assertTrue(stopall.is_bormo(exe, line), line)
+            self.assertTrue(procs.is_bormo(exe, line), line)
 
     def test_other_processes(self):
         for exe, line in [
@@ -46,24 +46,24 @@ class IsBormoTest(unittest.TestCase):
             ("python3", "python3 -c import bormotograf /x/bormo"),
             ("python3", "python3 -m bormotograf-x"),
         ]:
-            self.assertFalse(stopall.is_bormo(exe, line), line)
+            self.assertFalse(procs.is_bormo(exe, line), line)
 
     def test_paths_with_spaces(self):
         """Путь к Python или к bormo с пробелом: в Linux аргументы в кавычках, в macOS ps - как есть (#130)."""
         py = "/home/John Smith/.local/share/uv/tools/bormotograf/bin/python"
-        self.assertTrue(stopall.is_bormo("python", f'"{py}" -m bormotograf.supervisor'))
-        self.assertTrue(stopall.is_bormo(py, f"{py} -m bormotograf.cli serve --foreground"))
-        self.assertTrue(stopall.is_bormo("python3", 'python3 "/Users/John Smith/.local/bin/bormo" chat'))
-        self.assertTrue(stopall.is_mcp(py, f"{py} -m bormotograf mcp"))
+        self.assertTrue(procs.is_bormo("python", f'"{py}" -m bormotograf.supervisor'))
+        self.assertTrue(procs.is_bormo(py, f"{py} -m bormotograf.cli serve --foreground"))
+        self.assertTrue(procs.is_bormo("python3", 'python3 "/Users/John Smith/.local/bin/bormo" chat'))
+        self.assertTrue(procs.is_mcp(py, f"{py} -m bormotograf mcp"))
 
     def test_pid_is_bormo(self):
-        self.assertFalse(stopall.pid_is_bormo(os.getpid()))  # процесс тестов - не bormo
+        self.assertFalse(procs.pid_is_bormo(os.getpid()))  # процесс тестов - не bormo
 
     def test_python_options_before_script(self):
         for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
                      "python3 -I -W ignore -m bormotograf.capture stream",
                      "python3 -mbormotograf.supervisor"]:
-            self.assertTrue(stopall.is_bormo("python3", line), line)
+            self.assertTrue(procs.is_bormo("python3", line), line)
 
 
 class IsMcpTest(unittest.TestCase):
@@ -74,14 +74,14 @@ class IsMcpTest(unittest.TestCase):
             ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" mcp'),
             ("python3", "python3 -m bormotograf mcp"),
         ]:
-            self.assertTrue(stopall.is_mcp(exe, line), line)
+            self.assertTrue(procs.is_mcp(exe, line), line)
 
     def test_mcp_as_a_word_of_another_command(self):
         for exe, line in [
             ("bormo", "python3 /home/u/.local/bin/bormo say слово mcp"),  # (#130)
             ("bormo", "python3 /home/u/.local/bin/bormo chat -o mcp"),
         ]:
-            self.assertFalse(stopall.is_mcp(exe, line), line)
+            self.assertFalse(procs.is_mcp(exe, line), line)
 
 
 class TargetsTest(unittest.TestCase):
@@ -116,13 +116,13 @@ class ProcessesTest(unittest.TestCase):
             self.addCleanup(proc.wait)
             self.addCleanup(proc.kill)
             time.sleep(0.3)
-            table = stopall.processes()
+            table = procs.processes()
             pids = {pid for pid, *_ in table}
             self.assertIn(os.getpid(), pids)
             self.assertIn(proc.pid, stopall.targets(table, os.getpid()))
 
             # остановка - только подменного: настоящие процессы bormo на этой машине не трогать
-            with mock.patch.object(stopall, "processes", return_value=[r for r in table if r[0] == proc.pid]), \
+            with mock.patch.object(procs, "processes", return_value=[r for r in table if r[0] == proc.pid]), \
                     mock.patch("bormotograf.record.running", return_value=None), \
                     mock.patch("bormotograf.server.stop") as server_stop, \
                     mock.patch.object(stopall, "GRACE_S", 0.5):  # свой потомок до wait - зомби, "жив"
@@ -134,8 +134,8 @@ class ProcessesTest(unittest.TestCase):
     @unittest.skipUnless(Path("/proc/self/stat").exists(), "только Linux")
     def test_linux_without_ps(self):
         """Linux: процессы из /proc - в минимальной системе ps нет (#123)."""
-        with mock.patch.object(stopall.subprocess, "run", side_effect=FileNotFoundError("ps")):
-            table = stopall.processes()
+        with mock.patch.object(procs.subprocess, "run", side_effect=FileNotFoundError("ps")):
+            table = procs.processes()
         me = next(row for row in table if row[0] == os.getpid())
         self.assertEqual(me[1], os.getppid())
         self.assertIn("unittest", me[3])
