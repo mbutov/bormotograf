@@ -6,6 +6,7 @@
 CC BY-NC-SA 4.0 - только некоммерческое использование.
 """
 
+import gc
 import re
 import wave
 from pathlib import Path
@@ -171,9 +172,14 @@ def write_audio(path, samples, rate):
         stream = container.add_stream(codec, rate=out_rate, layout="mono")
         if codec == "libopus":
             stream.codec_context.bit_rate = 32000  # речь: как голосовые Telegram
-        # свойства кодека - через codec_context: через поток PyAV 19.1 считает устаревшим (#161)
+        # свойства кодека - через codec_context: через поток PyAV 19.1 считает устаревшим (#161);
+        # threads=1 - без пула потоков, см. audiofile.decode (#215)
         resampler = av.AudioResampler(format=stream.codec_context.format.name, layout="mono", rate=out_rate,
-                                      frame_size=stream.codec_context.frame_size or None)
+                                      frame_size=stream.codec_context.frame_size or None, threads=1)
         for chunk in resampler.resample(frame) + resampler.resample(None):
             container.mux(stream.encode(chunk))
         container.mux(stream.encode(None))
+    # граф фильтров AudioResampler - в циклических ссылках, с ним ждут сборщика и буферы звука:
+    # в фоновом процессе после сотен say -o .ogg - гигабайт (#215)
+    del resampler
+    gc.collect()

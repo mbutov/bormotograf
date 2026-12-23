@@ -31,7 +31,8 @@ dependencies = [
     "sherpa-onnx-core>=1.13.8,<2",
     "numpy",
     "soundcard>=0.4.3",
-    "av>=12",
+    # AudioResampler(threads=...) - с PyAV 18: без него каждый пересчёт частоты оставлял пул потоков (#215)
+    "av>=18",
     "num2words>=0.5.14",
     "huggingface-hub>=0.34",
     # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)

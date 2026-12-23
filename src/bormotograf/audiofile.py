@@ -4,6 +4,8 @@
 первом чтении, а не при импорте: клиенту фонового процесса он не нужен.
 """
 
+import gc
+
 import numpy as np
 
 from . import stt
@@ -18,7 +20,9 @@ def decode(path, index):
     """Дорожка index файла: float32, 16 кГц, моно."""
     import av  # не при импорте модуля: av загружается долго, а клиенту фонового процесса не нужен
 
-    resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE)
+    # threads=1: иначе граф фильтров заводит пул потоков по числу ядер, а освобождает его только
+    # сборщик циклов Python - в фоновом процессе потоки копились сотнями (#215)
+    resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE, threads=1)
     parts = []
     with av.open(str(path)) as container:
         for frame in container.decode(audio=index):
@@ -26,6 +30,8 @@ def decode(path, index):
                 parts.append(out.to_ndarray().reshape(-1))
         for out in resampler.resample(None):
             parts.append(out.to_ndarray().reshape(-1))
+    del resampler
+    gc.collect()  # граф фильтров - в циклических ссылках, см. tts.write_audio (#215)
     return np.concatenate(parts).astype(np.float32) if parts else np.zeros(0, dtype=np.float32)
 
 

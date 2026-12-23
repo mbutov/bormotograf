@@ -119,7 +119,7 @@ silero = [
 
 [package.metadata]
 requires-dist = [
-    { name = "av", specifier = ">=12" },
+    { name = "av", specifier = ">=18" },
     { name = "bormotograf-native", editable = "native" },
     { name = "huggingface-hub", specifier = ">=0.34" },
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.8" },

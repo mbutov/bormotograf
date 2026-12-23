@@ -21,6 +21,52 @@ class Stream(io.StringIO):
         return self.tty
 
 
+class ResamplerTest(unittest.TestCase):
+    """Пересчёт частоты (чтение файла, say -o) не оставляет ни потоков ffmpeg, ни графов фильтров
+    с буферами звука до сборщика циклов: в фоновом процессе копились сотни потоков и гигабайт (#215)."""
+
+    @staticmethod
+    def threads():
+        return len(list(Path("/proc/self/task").iterdir()))
+
+    @staticmethod
+    def graphs():
+        import gc
+
+        return sum(type(o).__module__ == "av.filter.graph" for o in gc.get_objects())
+
+    def read_and_write(self):
+        """Потоки до и после трёх записей и чтений wav и ogg, сборщик циклов выключен."""
+        import gc
+
+        from bormotograf import tts
+
+        gc.collect()
+        gc.disable()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                speech = np.sin(np.arange(stt.RATE) / 10).astype(np.float32) * 0.3
+                before = self.threads() if Path("/proc/self/task").is_dir() else 0
+                for i in range(3):
+                    for suffix in (".wav", ".ogg"):
+                        path = Path(tmp) / f"say{i}{suffix}"
+                        tts.write_audio(path, speech, stt.RATE)
+                        audiofile.load(path)
+                after = self.threads() if Path("/proc/self/task").is_dir() else 0
+                left = self.graphs()
+        finally:
+            gc.enable()
+        return before, after, left
+
+    def test_no_filter_graphs_left(self):
+        self.assertEqual(self.read_and_write()[2], 0)
+
+    @unittest.skipUnless(Path("/proc/self/task").is_dir(), "потоки процесса видны только в Linux")
+    def test_no_threads_left(self):
+        before, after, _ = self.read_and_write()
+        self.assertLessEqual(after, before)
+
+
 class FreePathTest(unittest.TestCase):
     def test_existing_transcript_not_overwritten(self):
         """transcribe --speakers: занятое имя расшифровки - следующее свободное (#42)."""
