@@ -8,7 +8,8 @@ import time
 import unittest
 from pathlib import Path
 
-from bormotograf.server import LocalOnly, Relay, Server, _call
+from bormotograf.daemon import LocalOnly, Server
+from bormotograf.server import Relay, _call
 
 
 def call(server, message, wait=True):
@@ -227,9 +228,9 @@ class ServerTest(unittest.TestCase):
         """Соединение, которое молчит, не держит остальные запросы дольше срока на запрос."""
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf import daemon
 
-        with mock.patch.object(server, "REQUEST_S", 0.3):
+        with mock.patch.object(daemon, "REQUEST_S", 0.3):
             self.start()
             silent = socket.create_connection(("127.0.0.1", self.server.port))
             started = time.time()
@@ -254,7 +255,7 @@ class SlowSubscriberTest(unittest.TestCase):
         import socket
         from unittest import mock
 
-        from bormotograf import server as srv
+        from bormotograf import daemon
 
         sends = []
 
@@ -280,7 +281,7 @@ class SlowSubscriberTest(unittest.TestCase):
             self.assertTrue(json.loads(reader.readline())["ok"])
             return conn, reader
 
-        with mock.patch.object(srv, "OUTBOX_MAX", 50):
+        with mock.patch.object(daemon, "OUTBOX_MAX", 50):
             stuck, _ = subscribe()  # ответ на подписку прочитан, дальше не читает
             stuck.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
             alive, reader = subscribe()

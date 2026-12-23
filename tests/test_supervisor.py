@@ -209,7 +209,7 @@ class AdoptTest(unittest.TestCase):
 
         Раньше они уходили раньше ответа: клиент принимал первую фразу за отказ и после перезапуска
         рабочего процесса не мог переподключиться именно тогда, когда было что досылать."""
-        from bormotograf import server
+        from bormotograf import daemon, server
 
         def no_device(*args, **kwargs):
             raise AssertionError("новое устройство открываться не должно")
@@ -224,7 +224,7 @@ class AdoptTest(unittest.TestCase):
             with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
                 h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=no_device, echo_canceller=None,
                             adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
-                srv = server.Server(lambda *a: ("", 1), lambda *a: False, lambda *a: None, hub=h)
+                srv = daemon.Server(lambda *a: ("", 1), lambda *a: False, lambda *a: None, hub=h)
                 thread = threading.Thread(target=srv.run, daemon=True)
                 thread.start()
                 self.addCleanup(thread.join, 10)

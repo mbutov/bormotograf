@@ -375,7 +375,11 @@ def _main():
             sys.exit(server.stop())
         if args.status:
             sys.exit(server.status())
-        sys.exit(server.serve(args.idle) if args.foreground else server.start(args.idle))
+        if args.foreground:
+            from .daemon import serve
+
+            sys.exit(serve(args.idle))
+        sys.exit(server.start(args.idle))
     elif args.command == "stop":
         from .stopall import stop_all
 
