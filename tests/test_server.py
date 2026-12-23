@@ -1,7 +1,9 @@
 """Фоновый процесс озвучки на подменных синтезе и воспроизведении: python -m unittest discover -s tests"""
 import io
 import json
+import os
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -488,6 +490,43 @@ class SpawnEnvTest(unittest.TestCase):
         self.assertIsNone(server.asr_key(models.DEFAULT_ASR))  # явная модель по умолчанию - та же подписка
         self.assertIsNone(server.asr_key(None))
         self.assertEqual(server.asr_key("ru"), "ru")
+
+
+class DetachTest(unittest.TestCase):
+    """Фоновый процесс не потомок клиента, оборванный say не звучит заново (#225)."""
+
+    @unittest.skipIf(sys.platform == "win32", "в Windows - DETACHED_PROCESS, дерева по ppid нет")
+    def test_supervisor_is_not_child_of_client(self):
+        from unittest import mock
+
+        from bormotograf import server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            seen = Path(tmp) / "ppid"
+            fake = Path(tmp) / "python"  # вместо сторожа: пишет своего родителя
+            fake.write_text(f"#!/bin/sh\nsleep 0.3\necho $PPID > {seen}\n")
+            fake.chmod(0o755)
+            with mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}), \
+                    mock.patch.object(server.sys, "executable", str(fake)):
+                server._spawn()
+            for _ in range(50):
+                if seen.exists() and seen.read_text().strip():
+                    break
+                time.sleep(0.1)
+            self.assertNotEqual(int(seen.read_text()), os.getpid())
+
+    def test_say_not_repeated_after_lost_connection(self):
+        from unittest import mock
+
+        from bormotograf import server
+
+        lost = server.ConnectionLost("фоновый процесс закрыл соединение")
+        with mock.patch.object(server, "_connect", return_value={"port": 1, "key": "k"}), \
+                mock.patch.object(server, "_call", side_effect=lost):
+            with self.assertRaises(SystemExit) as e:
+                server.answer(cmd="say", text="длинная фраза")
+            self.assertIn("оборван", str(e.exception.code))
+            self.assertIsNone(server.answer(cmd="recognize", pcm=""))  # распознать можно и самому
 
 
 class FollowTest(unittest.TestCase):

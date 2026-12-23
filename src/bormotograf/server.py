@@ -123,8 +123,13 @@ class Relay:
                 print(line, file=self.stream, flush=True)
 
 
+class ConnectionLost(ConnectionError):
+    """Запрос ушёл, а соединение оборвалось до ответа: процесс мог успеть его начать (say)."""
+
+
 def _call(info, message, timeout=None, relay=None):
-    """Отправить запрос и дождаться ответа. Ошибка соединения - OSError.
+    """Отправить запрос и дождаться ответа. Ошибка соединения - OSError, обрыв после отправки -
+    ConnectionLost.
 
     relay - пока ответа нет, показывать загрузку моделей из журнала процесса.
     """
@@ -141,8 +146,10 @@ def _call(info, message, timeout=None, relay=None):
                     raise
                 relay.poll()
                 continue
+            except ConnectionError as e:
+                raise ConnectionLost(str(e)) from e
             if not chunk:
-                raise ConnectionError("фоновый процесс закрыл соединение")
+                raise ConnectionLost("фоновый процесс закрыл соединение")
             data += chunk
     return json.loads(data)
 
@@ -201,8 +208,12 @@ def _spawn(idle_min=None):
             flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, creationflags=flags)
         else:
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
-                             start_new_session=True)
+            # сторож - не потомок клиента: промежуточный sh запускает его в фоне и сразу выходит.
+            # Иначе убийство дерева процессов клиента (так останавливает фоновые задачи Claude Code)
+            # уносило сторожа и обрывало звучащий ответ (#225); своя сессия - от сигналов терминала
+            launcher = subprocess.Popen(["/bin/sh", "-c", '"$@" &', "sh", *cmd], stdin=subprocess.DEVNULL,
+                                        stdout=log, stderr=log, env=env, start_new_session=True)
+            launcher.wait()
 
 
 def _supervisor_call(cmd):
@@ -334,6 +345,10 @@ def _request(message):
         return None
     try:
         answer = _call(info, message, relay=Relay())
+    except ConnectionLost:
+        if message.get("cmd") == "say":  # заново с начала фраза прозвучала бы дважды (#225)
+            raise SystemExit("ответ оборван: фоновый процесс завершился посреди фразы") from None
+        return None
     except (OSError, ValueError):
         return None
     if answer.get("local"):
