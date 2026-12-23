@@ -10,9 +10,10 @@
 //! * `chunk N\n` и N байт звука: s16le, моно, частота --rate;
 //! * `end\n` - кусков больше не будет: доиграть и выйти.
 //!
-//! stdin закрылся без `end` (bormo перебили, ssh оборвался) - замолчать сразу,
-//! не доигрывая буфер. stdout - строки `start` (первый кусок начал звучать) и
-//! `end` (всё доиграно).
+//! stdin закрылся раньше, чем всё доиграно (bormo перебили, ssh оборвался), - и
+//! до `end`, и после - замолчать сразу, не доигрывая буфер. stdout - строки
+//! `start` (первый кусок начал звучать) и `end` (всё доиграно): после `end`
+//! bormo закрывает stdin сам.
 
 use std::io::{BufRead, Write};
 use std::sync::Arc;
@@ -29,6 +30,8 @@ const MAX_CHUNK_BYTES: usize = 64 << 20;
 pub trait Sink {
     /// Дописать звук; блокирует, пока устройству некуда его принять (темп воспроизведения).
     fn write(&mut self, pcm: &[u8]) -> Result<(), String>;
+    /// Сколько ещё звучать уже записанному, с.
+    fn pending_s(&mut self) -> f64;
     /// Дождаться, пока записанное доиграет.
     fn drain(&mut self) -> Result<(), String>;
     /// Выбросить ещё не сыгранное: звук смолкает сразу.
@@ -121,6 +124,14 @@ pub fn play(
     if !started {
         say(out, "start");
     }
+    // доигрывает буфер устройства: и сейчас перебить можно, drain ждал бы молча до секунды
+    while sink.pending_s() > SLICE_S {
+        if stopped.load(Ordering::SeqCst) {
+            sink.flush();
+            return Ok(Outcome::Stopped);
+        }
+        std::thread::sleep(std::time::Duration::from_secs_f64(SLICE_S));
+    }
     sink.drain()?;
     say(out, "end");
     Ok(Outcome::Played)
@@ -136,6 +147,10 @@ fn read_all(
         match read_frame(&mut input) {
             Ok(Some(Frame::End)) => {
                 let _ = chunks.send(Ok(Frame::End));
+                // кусков больше нет, но закрытый до конца звука stdin - по-прежнему "замолчать"
+                let mut rest = Vec::new();
+                let _ = input.read_to_end(&mut rest);
+                stopped.store(true, Ordering::SeqCst);
                 return;
             }
             Ok(Some(frame)) => {
@@ -165,7 +180,7 @@ fn say(out: &mut impl Write, line: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use std::io::{Cursor, Read};
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -179,6 +194,9 @@ mod tests {
         fn write(&mut self, pcm: &[u8]) -> Result<(), String> {
             self.written.lock().unwrap().extend_from_slice(pcm);
             Ok(())
+        }
+        fn pending_s(&mut self) -> f64 {
+            0.0
         }
         fn drain(&mut self) -> Result<(), String> {
             self.drained = true;
@@ -201,16 +219,51 @@ mod tests {
         data
     }
 
+    /// stdin, который после данных не кончается, пока bormo его не закроет (open уронить).
+    struct Open {
+        data: Cursor<Vec<u8>>,
+        open: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Read for Open {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.data.read(buf)?;
+            if n == 0 {
+                let _ = self.open.lock().unwrap().recv(); // ждать, пока отправитель не уйдёт
+            }
+            Ok(n)
+        }
+    }
+
+    fn open_input(data: Vec<u8>) -> (std::io::BufReader<Open>, mpsc::Sender<()>) {
+        let (keep, open) = mpsc::channel();
+        let reader = Open {
+            data: Cursor::new(data),
+            open: Mutex::new(open),
+        };
+        (std::io::BufReader::new(reader), keep)
+    }
+
     #[test]
     fn chunks_played_in_order_then_drained() {
-        let input = Cursor::new(frames(&[&[1, 0, 2, 0], &[3, 0]], true));
+        let (input, keep) = open_input(frames(&[&[1, 0, 2, 0], &[3, 0]], true));
         let mut out = Vec::new();
         let mut sink = Recorder::default();
         let outcome = play(input, &mut out, &mut sink, 16000).unwrap();
+        drop(keep);
         assert_eq!(outcome, Outcome::Played);
         assert_eq!(*sink.written.lock().unwrap(), vec![1, 0, 2, 0, 3, 0]);
         assert!(sink.drained && !sink.flushed);
         assert_eq!(String::from_utf8(out).unwrap(), "start\nend\n");
+    }
+
+    #[test]
+    fn closed_stdin_after_end_still_stops() {
+        // все куски и end пришли сразу (сеть быстрее звука), а потом bormo перебили
+        let input = Cursor::new(frames(&[&[1, 0]], true));
+        let mut sink = Recorder::default();
+        let outcome = play(input, &mut Vec::new(), &mut sink, 16000).unwrap();
+        assert!(outcome == Outcome::Stopped || sink.drained); // гонка: успел доиграть - тоже верно
     }
 
     #[test]

@@ -46,6 +46,9 @@ STOP_S = 0.5  # перебили: звук на той машине смолка
 QUIT_WAIT_S = 2.0  # после закрытия stdin помощник выходит сам за столько, иначе - kill
 LISTEN_RATE = 16000  # микрофон по сети: 32 КБ/с вместо 96 при частоте журнала, распознаванию хватает
 OFFSET_WINDOW_S = 120  # расхождение часов двух машин - минимум за столько: дрейф часов успевает учесться
+# без XDG_RUNTIME_DIR (ssh-сеанс без systemd-logind) libpulse не находит сокет PulseAudio и PipeWire:
+# каталог пользователя по умолчанию, как делали parec и pacat раньше
+RUNTIME_DIR = "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SSH_TIMEOUT_S = 120  # проверка и копирование помощника: медленная сеть, но не вечно
 HELPER_DIR = "${XDG_CACHE_HOME:-$HOME/.cache}/bormotograf/helper"
 # помощник bormo, поставленного на той машине `uv tool install`
@@ -64,7 +67,7 @@ def play(audio, rate, host, stop=None, on_start=None):
     """
     stop = stop or threading.Event()
     samples, rate = to_transport(audio, rate)
-    command = [*SSH, host, f"{shlex.quote(helper(host))} play --rate {rate}"]
+    command = [*SSH, host, f"{RUNTIME_DIR} {shlex.quote(helper(host))} play --rate {rate}"]
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     session = _Session(proc, on_start)
     threading.Thread(target=session.send, args=(pieces(samples, rate),), daemon=True).start()
@@ -91,7 +94,7 @@ class _Session:
                 self.proc.stdin.write(f"chunk {len(data)}\n".encode() + data)
                 self.proc.stdin.flush()
             self.proc.stdin.write(b"end\n")
-            self.proc.stdin.close()  # помощник после end stdin не читает, а ssh получит конец ввода
+            self.proc.stdin.flush()  # stdin - открытым до "доиграл": закрыть раньше - значит перебить
         except (BrokenPipeError, ValueError, OSError):  # закрыли (перебили) или ssh вышел
             pass
 
@@ -133,7 +136,8 @@ def frames(host, stop, output=False, rate=LISTEN_RATE, block=None):
     """(кадр float32 в rate по block сэмплов, время конца кадра по часам этой машины) с микрофона
     машины host или, с output, с её выхода; связь оборвалась - SystemExit с причиной."""
     block = block or int(rate * 0.02)
-    command = [*SSH, host, f"{shlex.quote(helper(host))} listen --rate {LISTEN_RATE}" + (" --output" if output else "")]
+    command = [*SSH, host, f"{RUNTIME_DIR} {shlex.quote(helper(host))} listen --rate {LISTEN_RATE}"
+               + (" --output" if output else "")]
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     errors = _collect_errors(proc, host)
     clock, rechunk = _Clock(), _Rechunker(LISTEN_RATE, rate, block)

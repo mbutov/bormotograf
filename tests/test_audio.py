@@ -267,7 +267,7 @@ mode = sys.argv[2]
 if mode == "fail":
     sys.stderr.write("ssh: connect to host laptop: No route to host\n"); sys.exit(255)
 rate = int(sys.argv[-1].rsplit(" ", 1)[-1])
-started = False
+started, began, played = False, 0.0, 0.0
 while True:
     line = sys.stdin.buffer.readline()
     if not line:
@@ -280,8 +280,13 @@ while True:
         log.write("stopped\n"); sys.exit(0)
     log.write(f"chunk {size}\n"); log.flush()
     if not started:
-        started = True; print("start", flush=True)
-    time.sleep(size / 2 / rate / 20)
+        started = True; print("start", flush=True); began = time.monotonic()
+    played += size / 2 / rate / 20
+# куски пришли быстрее звука: доигрывает, а закрытый до конца stdin - по-прежнему "замолчать"
+import select
+while time.monotonic() < began + played:
+    if select.select([sys.stdin], [], [], 0.02)[0] and not sys.stdin.buffer.read(1):
+        log.write("stopped\n"); sys.exit(0)
 print("end", flush=True)
 log.write("end\n")
 """
@@ -333,6 +338,15 @@ class SshPlayTest(unittest.TestCase):
         speech = np.zeros(16000 * 200, dtype=np.float32)  # 200 с, в подмене - 10 с
         self.assertTrue(audio.play(speech, 16000, host="laptop", stop=stop))
         self.assertLess(time.monotonic() - began, 3)
+        self.assertEqual(self.events()[-1], "stopped")
+
+    def test_interrupted_after_all_pieces_sent(self):
+        """Сеть быстрее звука: все куски и end ушли сразу, а перебили позже - звук всё равно обрывается."""
+        self.fake_ssh()
+        stop = threading.Event()
+        threading.Timer(0.3, stop.set).start()
+        speech = np.zeros(16000 * 40, dtype=np.float32)  # 40 с, в подмене - 2 с, пересылка - мгновенно
+        self.assertTrue(audio.play(speech, 16000, host="laptop", stop=stop))
         self.assertEqual(self.events()[-1], "stopped")
 
     def test_start_mark_from_remote(self):

@@ -215,6 +215,10 @@ impl Sink for Pulse {
         Ok(())
     }
 
+    fn pending_s(&mut self) -> f64 {
+        self.latency_s()
+    }
+
     fn drain(&mut self) -> Result<(), String> {
         self.call(b"pa_simple_drain\0", "звук не доиграл")
     }
