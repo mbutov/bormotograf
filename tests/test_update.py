@@ -11,7 +11,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import update
+from bormotograf import config, update
 
 
 class UpdateTest(unittest.TestCase):
@@ -58,13 +58,13 @@ class UpdateTest(unittest.TestCase):
             update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
             self.assertEqual(update.check_period(), 86400)
             update.set_check_period("0")
-            self.assertEqual(update.load_config(), {"update_check_period": "0"})
+            self.assertEqual(config.load_config(), {"update_check_period": "0"})
             with mock.patch.object(update, "fetch_versions") as fetch:
                 self.assertIsNone(update.notify("0.2.0"))
                 fetch.assert_not_called()  # 0 - и в сеть не ходит
             self.assertEqual(err.getvalue(), "")
             self.assertEqual(update.set_check_period("неделя"), 2)
-            self.assertEqual(update.load_config(), {"update_check_period": "0"})
+            self.assertEqual(config.load_config(), {"update_check_period": "0"})
             # кэш трёхдневной давности: при сроке 1w - из кэша, при 12h - заново с PyPI
             cache = update.models.home() / "update.json"
             cache.write_text(f'{{"checked": {time.time() - 3 * 86400}, "latest": "9.0.0"}}', encoding="utf-8")
@@ -74,7 +74,7 @@ class UpdateTest(unittest.TestCase):
                 fetch.assert_not_called()
             self.assertIn("bormo update --check-period 0", err.getvalue())
             update.set_check_period("12H")
-            self.assertEqual(update.load_config(), {"update_check_period": "12h"})
+            self.assertEqual(config.load_config(), {"update_check_period": "12h"})
             # кэш устарел: напоминание по нему сразу, PyPI - в фоне, новая версия - со следующего запуска
             with mock.patch.object(update, "fetch_versions", return_value={"9.1.0"}) as fetch:
                 update.notify("0.2.0").join(5)
@@ -85,7 +85,7 @@ class UpdateTest(unittest.TestCase):
                 self.assertIsNone(update.notify("0.2.0"))
                 fetch.assert_not_called()
             self.assertIn("9.1.0", err.getvalue())
-            update.save_config({"update_check_period": 5})
+            config.save_config({"update_check_period": 5})
             self.assertEqual(update.check_period(), 86400)  # испорченная - по умолчанию
 
     def test_notify_does_not_wait_for_network(self):

@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from . import models
+from .config import config_path, load_config, save_config
 
 PACKAGE = "bormotograf"
 PYPI = f"https://pypi.org/pypi/{PACKAGE}/json"
@@ -99,28 +100,6 @@ def refresh():
         found = cached()[1]  # не забывать уже известную новую версию (#209)
     _remember(found)
     return found
-
-
-def config_path():
-    """Настройки bormotograf - рядом с настройками записи (record.json)."""
-    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    return Path(base) / "bormotograf" / "config.json"
-
-
-def load_config():
-    try:
-        config = json.loads(config_path().read_text(encoding="utf-8"))
-        return config if isinstance(config, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def save_config(config):
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
 
 
 def check_period():

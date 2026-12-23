@@ -53,7 +53,7 @@ def _match(devices, spec, kind):
 
 def remembered():
     """Устройства, запомненные `bormo devices --mic/--speaker` (#169): {"mic": ..., "speaker": ...}."""
-    from .update import load_config
+    from .config import load_config
 
     devices = load_config().get("devices")
     return devices if isinstance(devices, dict) else {}
@@ -61,7 +61,7 @@ def remembered():
 
 def remember(mic=None, speaker_=None, reset=False):
     """Запомнить устройства по умолчанию (имя найденного устройства) или забыть их; строки итога."""
-    from .update import load_config, save_config
+    from .config import load_config, save_config
 
     config = load_config()
     devices = {} if reset else dict(config.get("devices") or {})
