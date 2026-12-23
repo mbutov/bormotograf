@@ -1034,10 +1034,11 @@ class Hub:
             source, started, samples, aec, serial = self.phrases.get()
             end = started + len(samples) / stt.RATE
             try:
-                # голос агента вычтен: отбросить только его остаток. И при слушаемом выходе с
-                # перебиванием: иначе фраза, которой пользователь перебил ответ, выбрасывалась вся
-                # вместе со временем воспроизведения (#131)
-                if aec == "said" or (aec == "out" and source.kind == "mic" and self.interrupting(source.key)):
+                # с перебиванием голос агента вычтен: отбросить только его остаток, иначе фраза,
+                # которой пользователь перебил ответ, выбрасывалась бы вся вместе со временем
+                # воспроизведения (#131). Без перебивания - по времени ответа: эхо из динамиков
+                # ноутбука подавитель срезает на 2-5 дБ, и его обрывки проходили речью (#181)
+                if self.interrupting(source.key) and (aec == "said" or (aec == "out" and source.kind == "mic")):
                     if self._agent_voice(source, started, samples):
                         continue
                 elif self.is_playback(started, end, source.key[2]):  # ответ на машине источника (#136)

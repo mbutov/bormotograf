@@ -575,16 +575,26 @@ class HubTest(unittest.TestCase):
     def test_agent_voice_subtracted(self):
         self.assertEqual(self.agent_echo(), [])
 
+    def test_agent_echo_dropped_when_canceller_fails(self):
+        """Подавитель почти не вычитает эхо (динамики ноутбука по ssh, #181): без перебивания
+        фразы, пришедшиеся на ответ, отбрасываются по времени ответа, а не проходят речью."""
+        class Deaf:
+            def process(self, mic, ref):
+                return mic
+
+        self.hub.echo_canceller = Deaf
+        self.assertEqual(self.agent_echo(), [])
+
     @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_user_interrupting_agent_heard(self):
-        events = self.agent_echo(user_at=2.0)
+        events = self.agent_echo(user_at=2.0, interrupt=True)
         self.assertEqual([e["who"] for e in events], ["mic"])  # раньше пропадала вместе с голосом агента
         self.assertAlmostEqual(events[0]["t"] - FakeCapture.opened[0].t0, 2.0, delta=0.4)
 
     @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_user_on_quiet_mic_heard(self):
         # тихий микрофон: пользователь на 23 дБ тише цифрового образца голоса агента
-        events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021)
+        events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021, interrupt=True)
         self.assertEqual([e["who"] for e in events], ["mic"])
 
     def test_very_quiet_mic_raised(self):
