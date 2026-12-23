@@ -229,7 +229,7 @@ def cancel_echo(mic, out):
     он глушит и пользователя - в наушниках первые фразы целиком. Без пакета
     livekit или когда собеседник молчит - микрофон как есть.
     """
-    from .hub import default_canceller
+    from .aec import default_canceller
 
     canceller = default_canceller()
     if canceller is None or not len(out) or stt.level_db(out) <= QUIET_OUT_DB:

@@ -64,7 +64,7 @@ import uuid
 
 import numpy as np
 
-from . import journal, stt
+from . import aec, journal, stt
 
 POLL_S = 0.03
 START_TIMEOUT_S = 10  # устройство не открылось за это время - захват заново, ждать вдвое дольше, потом ошибка
@@ -73,7 +73,6 @@ ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
 AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
 AEC_WAIT_S = 1.5  # выход не писал дольше - не ждать его
-AEC_FRAME = 160  # подавитель работает кадрами по 10 мс
 AEC_RESIDUAL_DB = -22.0
 AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
 RESIDUAL_WINDOW_S = 0.5
@@ -84,29 +83,6 @@ QUIET_DB = -50.0  # выход тише - собеседник молчит, с�
 
 def level_db(samples):
     return 10 * np.log10(np.mean(np.asarray(samples, dtype=np.float64) ** 2) + 1e-12)
-
-
-class EchoCanceller:
-    """WebRTC AEC3: вычитает звук выхода (ref) из микрофона, кадры по 10 мс."""
-
-    def __init__(self):
-        from livekit import rtc
-
-        self.rtc = rtc
-        self.apm = rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
-
-    def _frame(self, x):
-        pcm = (np.clip(x, -1, 1) * 32767).astype(np.int16)
-        return self.rtc.AudioFrame(pcm.tobytes(), stt.RATE, 1, AEC_FRAME)
-
-    def process(self, mic, ref):
-        out = np.empty(len(mic), dtype=np.float32)
-        for k in range(0, len(mic) - AEC_FRAME + 1, AEC_FRAME):
-            self.apm.process_reverse_stream(self._frame(ref[k:k + AEC_FRAME]))
-            frame = self._frame(mic[k:k + AEC_FRAME])
-            self.apm.process_stream(frame)
-            out[k:k + AEC_FRAME] = np.frombuffer(bytes(frame.data), dtype=np.int16) / 32768
-        return out
 
 
 BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
@@ -262,15 +238,6 @@ def repeats(phrase, said):
     if not words or not known:
         return False
     return sum(_same_word(w, known) for w in words) >= REPEAT_SHARE * len(words)
-
-
-def default_canceller():
-    """Подавитель эха, если пакет livekit есть; иначе None - отсев по похожести громкости."""
-    try:
-        import livekit.rtc  # noqa: F401
-    except ImportError:
-        return None
-    return EchoCanceller
 
 
 class BargeIn:
@@ -754,7 +721,7 @@ class Hub:
         self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
         self.speech_subs = {}  # ключ источника -> {id подписки: send}: начало и конец речи
         self.start_capture = start_capture or default_capture()
-        self.echo_canceller = default_canceller() if echo_canceller == "default" else echo_canceller
+        self.echo_canceller = aec.default_canceller() if echo_canceller == "default" else echo_canceller
         self.lock = threading.Lock()
         self.embed_lock = threading.Lock()  # отпечатки считают поток фраз и подписка
         self.sources = {}  # ключ -> Source

@@ -2,7 +2,7 @@
 
 Звучит "агент" (образец), микрофон слышит его эхо через модель комнаты: отзвук,
 искажения и полосу динамика, расхождение часов, шум. Пользователь говорит поверх.
-Проверяется обработка: WebRTC AEC3 (hub.EchoCanceller), решение о перебивании
+Проверяется обработка: WebRTC AEC3 (aec.EchoCanceller), решение о перебивании
 (hub.BargeIn) и очистка дорожки микрофона записи (transcribe.cancel_echo).
 """
 
@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from bormotograf import hub, stt
+from bormotograf import aec, hub, stt
 from tests.room import ROOMS, Room
 from tests.test_hub import voiced
 
@@ -64,12 +64,12 @@ def barge_in(raw, after, ref):
     return None
 
 
-@unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+@unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
 class RoomEchoTest(unittest.TestCase):
     def run_room(self, room, near=None):
         ref = agent()
         raw = room.mic(ref, near)
-        return ref, raw, hub.EchoCanceller().process(raw, ref)
+        return ref, raw, aec.EchoCanceller().process(raw, ref)
 
     def test_echo_removed(self):
         """Эхо срезано на 20 дБ, а в шуме - до уровня шума."""
@@ -121,7 +121,7 @@ class RoomEchoTest(unittest.TestCase):
         self.assertIsNotNone(barge_in(raw, out, ref))
 
 
-@unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+@unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
 class RecordingRoomTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record: звук собеседников вычитается в любой комнате."""
 

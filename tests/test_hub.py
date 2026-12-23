@@ -13,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import hub, journal, stt
+from bormotograf import aec, hub, journal, stt
 from tests.room import Room
 
 
@@ -460,7 +460,7 @@ class HubTest(unittest.TestCase):
 
         self.hub.on_interrupt = on_interrupt
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_interrupt_when_user_speaks(self):
         stopped = []
         self.stop_like_server(stopped, lambda host: time.time() - FakeCapture.world)
@@ -471,28 +471,28 @@ class HubTest(unittest.TestCase):
         self.assertTrue(2.6 < stopped[0] < 4.5, stopped)
         self.assertEqual([e["who"] for e in events], ["mic"])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_interrupt_on_quiet_mic(self):
         stopped = []
         self.stop_like_server(stopped)
         self.agent_echo(user_at=2.5, coupling=0.0066, user_level=0.021, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_alone_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.assertEqual(self.agent_echo(interrupt=True, agent_s=4.0), [])
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_alone_on_quiet_mic_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.assertEqual(self.agent_echo(coupling=0.0066, interrupt=True, agent_s=4.0), [])
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_interrupt_while_out_listened(self):
         """Выход той же машины слушается (live, record): перебивание всё равно работает (#131)."""
         stopped = []
@@ -502,14 +502,14 @@ class HubTest(unittest.TestCase):
         # и фраза, которой перебили, дошла: отсев по времени воспроизведения её не выбросил
         self.assertEqual([e["who"] for e in events], ["mic"])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_alone_while_out_listened_not_interrupted(self):
         stopped = []
         self.hub.on_interrupt = stopped.append
         self.agent_echo(interrupt=True, agent_s=4.0, out=True)
         self.assertEqual(stopped, [])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_not_on_listened_out_does_not_interrupt_itself(self):
         """Слушается выход, а say играет на другом устройстве: эхо агента - не перебивание."""
         stopped = []
@@ -571,17 +571,17 @@ class HubTest(unittest.TestCase):
             self.hub.subscribe([("mic", None, None)], mine.append, since=0, voice="Я Сам")
         self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_voice_subtracted(self):
         self.assertEqual(self.agent_echo(), [])
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_user_interrupting_agent_heard(self):
         events = self.agent_echo(user_at=2.0)
         self.assertEqual([e["who"] for e in events], ["mic"])  # раньше пропадала вместе с голосом агента
         self.assertAlmostEqual(events[0]["t"] - FakeCapture.opened[0].t0, 2.0, delta=0.4)
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_user_on_quiet_mic_heard(self):
         # тихий микрофон: пользователь на 23 дБ тише цифрового образца голоса агента
         events = self.agent_echo(user_at=2.0, coupling=0.0066, user_level=0.021)
@@ -640,7 +640,7 @@ class HubTest(unittest.TestCase):
         self.assertGreater(peak, 0)
         self.assertTrue(volume.closed)
 
-    @unittest.skipUnless(hub.default_canceller(), "нет пакета livekit")
+    @unittest.skipUnless(aec.default_canceller(), "нет пакета livekit")
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])
 
