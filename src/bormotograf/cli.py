@@ -118,7 +118,10 @@ DEVICE = "УСТРОЙСТВО"  # часть имени или id из bormo de
 FILE = "ФАЙЛ"
 
 
-def build_parser():  # noqa: PLR0915
+ASR_HELP = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
+
+
+def build_parser():
     """Все команды и ключи; описания и примеры команд - clihelp.COMMANDS."""
     clihelp.russian()
     parser = clihelp.Parser(prog="bormo", usage="bormo КОМАНДА [ключи]", description=clihelp.top_description(),
@@ -130,10 +133,18 @@ def build_parser():  # noqa: PLR0915
         return sub.add_parser(name, prog=f"bormo {name}", description=clihelp.description(name), epilog=clihelp.epilog(name),
                               formatter_class=clihelp.Formatter)
 
-    asr_help = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
+    _device_commands(command)
+    _voice_commands(command)
+    _file_commands(command)
+    _service_commands(command)
+    return parser
+
+
+def _device_commands(command):
+    """Команды setup, update, devices, check: модели, обновление, устройства."""
     p = command("setup")
     p.add_argument("--asr", action="append", choices=[*models.ASR, "all"],
-                   help=f"{asr_help}; можно несколько, all - все")
+                   help=f"{ASR_HELP}; можно несколько, all - все")
     p.add_argument("--voice", action="append", metavar="ГОЛОС", choices=[*models.VOICES, *models.SILERO_VOICES, "all"],
                    help=f"голоса (по умолчанию {models.DEFAULT_VOICE}), можно несколько: Piper - "
                         f"{', '.join(models.VOICES)}, all - все они; голос Silero "
@@ -163,6 +174,9 @@ def build_parser():  # noqa: PLR0915
     p.add_argument("--speaker", metavar=DEVICE, help="выход: часть имени или id")
     p.add_argument("--seconds", type=float, default=8.0, metavar="СЕКУНД", help="сколько ждать ответа, по умолчанию 8")
 
+
+def _voice_commands(command):
+    """Команды say, serve, stop, chat, live: голос и фоновый процесс."""
     p = command("say")
     p.add_argument("text", nargs="*", metavar="ТЕКСТ", help="что сказать; без него - текст из stdin")
     p.add_argument("--engine", choices=("piper", "silero"), help="по умолчанию - по голосу, без голоса - piper")
@@ -187,7 +201,7 @@ def build_parser():  # noqa: PLR0915
     command("stop")
 
     p = command("chat")
-    p.add_argument("--asr", choices=models.ASR, help=asr_help)
+    p.add_argument("--asr", choices=models.ASR, help=ASR_HELP)
     p.add_argument("--mic", metavar=DEVICE, help="микрофон: часть имени или id")
     p.add_argument("--ssh", metavar="ХОСТ", help="микрофон другой машины (Linux)")
     p.add_argument("-o", "--out", metavar=FILE, help="дописывать фразы ещё и в файл")
@@ -200,7 +214,7 @@ def build_parser():  # noqa: PLR0915
     mic_options(p)
 
     p = command("live")
-    p.add_argument("--asr", choices=models.ASR, help=asr_help)
+    p.add_argument("--asr", choices=models.ASR, help=ASR_HELP)
     p.add_argument("--mic", metavar=DEVICE, help="ваш микрофон: часть имени или id")
     p.add_argument("--speaker", metavar=DEVICE, help="выход, на котором звучит собеседник: часть имени или id")
     p.add_argument("--me", default="я", metavar="ПОДПИСЬ", help="подпись ваших фраз, по умолчанию \"я\"")
@@ -210,6 +224,9 @@ def build_parser():  # noqa: PLR0915
     p.add_argument("-o", "--out", metavar=FILE, help="дописывать расшифровку ещё и в файл")
     mic_options(p)
 
+
+def _file_commands(command):
+    """Команды record, transcribe, speakers, name, voices: записи и голоса людей."""
     p = command("record")
     p.add_argument("--setup", action="store_true", help="заново спросить, что и откуда писать")
     p.add_argument("--stop", action="store_true", help="остановить идущую запись (файл закроется правильно)")
@@ -217,7 +234,7 @@ def build_parser():  # noqa: PLR0915
                    help="файл записи (по умолчанию call-<дата>-<время>.mkv, только звук - .mka, в каталоге из настроек)")
 
     p = command("transcribe")
-    p.add_argument("--asr", choices=models.ASR, help=asr_help)
+    p.add_argument("--asr", choices=models.ASR, help=ASR_HELP)
     p.add_argument("files", nargs="+", metavar=FILE, help="файлы звука или видео")
     p.add_argument("--plain", action="store_true", help="без отметок времени")
     p.add_argument("--speakers", action="store_true", help="разметить по говорящим, знакомых подписать")
@@ -242,6 +259,9 @@ def build_parser():  # noqa: PLR0915
                    help="запомнить голос по записи, где говорит только этот человек "
                         "(в записи bormo record - дорожка микрофона)")
 
+
+def _service_commands(command):
+    """Команды agents, report, mcp, help, man: подключение к агентам и справка."""
     p = command("agents")
     what = p.add_mutually_exclusive_group()
     what.add_argument("--install-skill", action="store_true",
@@ -264,21 +284,41 @@ def build_parser():  # noqa: PLR0915
 
     p = command("man")
     p.add_argument("--roff", action="store_true", help="напечатать исходник страницы (roff)")
-    return parser
 
 
-def _main():  # noqa: C901, PLR0912, PLR0915
+def _main():
+    _utf8_console()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.command in ("help", "man"):
+        sys.exit(_help(parser, args))
+    _prepare(parser, args)
+    from . import update
+
+    if args.command == "update":
+        sys.exit(_update(parser, args))
+    update.notify(installed_version())
+    code = COMMANDS[args.command](parser, args)
+    if code is not None:
+        sys.exit(code)
+
+
+def _utf8_console():
+    """Windows: вывод и текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы."""
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-        # текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы
         sys.stdin.reconfigure(encoding="utf-8", errors="replace")
-    parser = build_parser()
-    args = parser.parse_args()
+
+
+def _help(parser, args):
     if args.command == "help":
-        sys.exit(clihelp.show_help(parser, args.topic))
-    if args.command == "man":
-        sys.exit(clihelp.show_man(parser, installed_version(), args.roff))
+        return clihelp.show_help(parser, args.topic)
+    return clihelp.show_man(parser, installed_version(), args.roff)
+
+
+def _prepare(parser, args):
+    """Страница man рядом с программой, модель распознавания и устройства из переменных окружения."""
     if args.command != "mcp":  # страница man - рядом с программой и той же версии, что она
         clihelp.refresh(parser, installed_version())
     if getattr(args, "asr", None) and args.command != "setup":  # у setup - список моделей
@@ -287,153 +327,194 @@ def _main():  # noqa: C901, PLR0912, PLR0915
         # у команд с распознаванием: фоновому процессу негодное имя уходило бы с каждой фразой
         parser.error(f"BORMO_ASR={os.environ['BORMO_ASR']}: нет такой модели распознавания, "
                      f"есть: {', '.join(models.ASR)}")
-    from . import update
-
     # устройства из переменных подставляются здесь: фоновый процесс запущен другой командой,
     # и в его окружении этих переменных нет (или остались чужие)
     if getattr(args, "mic", None) is None and hasattr(args, "mic"):
         args.mic = os.environ.get("BORMO_MIC") or None
     if getattr(args, "speaker", None) is None and hasattr(args, "speaker"):
         args.speaker = os.environ.get("BORMO_SPEAKER") or None
-    if args.command == "update":
-        if args.check_period is not None:
-            if args.target:
-                parser.error("--check-period - без версии")
-            sys.exit(update.set_check_period(args.check_period))
-        sys.exit(update.run(installed_version(), args.target, agents=not args.no_agents))
-    update.notify(installed_version())
-    if args.command == "setup":
-        try:
-            setup(args.asr, args.voice, args.silero, args.speakers, args.full)
-        except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
-            raise SystemExit(f"не удалось скачать модели: {e}\n"
-                             "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
-        print(f"bormotograf {installed_version()}, модели в {models.hf_cache()} и {models.home()}")
-    elif args.command == "devices":
-        from .audio import list_devices, remember
 
-        if args.set_mic or args.set_speaker or args.reset:
-            for line in remember(args.set_mic, args.set_speaker, args.reset):
-                print(line)
-        else:
-            list_devices()
-    elif args.command == "check":
-        from .check import run
 
-        if not 1 <= args.seconds <= 60:
-            parser.error("--seconds - от 1 до 60")
-        sys.exit(run(args.mic, args.speaker, args.seconds))
-    elif args.command == "say":
-        from . import server
-        from .tts import resolve
+def _update(parser, args):
+    from . import update
 
-        args.engine, args.voice = resolve(args.engine, args.voice)
-        text = " ".join(args.text) or sys.stdin.read()
-        if args.dry_run:
-            from .speech import speakable
+    if args.check_period is not None:
+        if args.target:
+            parser.error("--check-period - без версии")
+        return update.set_check_period(args.check_period)
+    return update.run(installed_version(), args.target, agents=not args.no_agents)
 
-            print(speakable(text))
-            return
-        out = os.path.abspath(args.out) if args.out else None
-        if out:
-            from .tts import AUDIO_SUFFIXES
 
-            if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
-                raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")
-            server.check_target(out)
-        if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
-            from . import uvtool
-            from .tts import silero_model
+def _setup(parser, args):
+    try:
+        setup(args.asr, args.voice, args.silero, args.speakers, args.full)
+    except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
+        raise SystemExit(f"не удалось скачать модели: {e}\n"
+                         "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
+    print(f"bormotograf {installed_version()}, модели в {models.hf_cache()} и {models.home()}")
 
-            uvtool.ensure_torch()
-            silero_model()
-        from .speech import speakable
 
-        if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
-            print("say: нечего произносить", file=sys.stderr)
-            return
-        with server.OutputFile(out) as written:
-            answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
-                                   speaker=args.speaker, ssh=args.ssh, out=written.path, mute_mic=args.mute_mic,
-                                   mic=args.mic)
-            if answer is None:
-                written.cancel()
+def _devices(parser, args):
+    from .audio import list_devices, remember
+
+    if args.set_mic or args.set_speaker or args.reset:
+        for line in remember(args.set_mic, args.set_speaker, args.reset):
+            print(line)
+    else:
+        list_devices()
+
+
+def _check(parser, args):
+    from .check import run
+
+    if not 1 <= args.seconds <= 60:
+        parser.error("--seconds - от 1 до 60")
+    return run(args.mic, args.speaker, args.seconds)
+
+
+def _say(parser, args):
+    from . import server
+    from .speech import speakable
+    from .tts import resolve
+
+    args.engine, args.voice = resolve(args.engine, args.voice)
+    text = " ".join(args.text) or sys.stdin.read()
+    if args.dry_run:
+        print(speakable(text))
+        return
+    out = _say_target(args.out)
+    if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
+        from . import uvtool
+        from .tts import silero_model
+
+        uvtool.ensure_torch()
+        silero_model()
+    if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
+        print("say: нечего произносить", file=sys.stderr)
+        return
+    with server.OutputFile(out) as written:
+        answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
+                               speaker=args.speaker, ssh=args.ssh, out=written.path, mute_mic=args.mute_mic,
+                               mic=args.mic)
         if answer is None:
-            from .talk import say
+            written.cancel()
+    if answer is None:
+        from .talk import say
 
-            note = say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic, args.mic)
-            if note:  # без фонового процесса - та же строка, что с ним (#141)
-                print(f"внимание: {note}")
-        else:
-            if answer.get("note"):  # --mute-mic: микрофон не выключился - агент должен это знать
-                print(f"внимание: {answer['note']}")
-            if answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
-                print(INTERRUPTED)
-    elif args.command == "serve":
-        from . import server
+        answer = {"note": say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic,
+                              args.mic)}
+    if answer.get("note"):  # --mute-mic: микрофон не выключился - агент должен это знать; без фонового - так же (#141)
+        print(f"внимание: {answer['note']}")
+    if answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
+        print(INTERRUPTED)
 
-        if args.stop:
-            sys.exit(server.stop())
-        if args.status:
-            sys.exit(server.status())
-        if args.foreground:
-            from .daemon import serve
 
-            sys.exit(serve(args.idle))
-        sys.exit(server.start(args.idle))
-    elif args.command == "stop":
-        from .stopall import stop_all
+def _say_target(out):
+    """-o: полный путь файла звука или None; не звук или занят - SystemExit."""
+    if not out:
+        return None
+    from . import server
+    from .tts import AUDIO_SUFFIXES
 
-        sys.exit(stop_all())
-    elif args.command == "chat":
-        from .talk import chat
+    out = os.path.abspath(out)
+    if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
+        raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")
+    server.check_target(out)
+    return out
 
-        if args.voice:
-            models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
-        chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice, args.speech_events)
-    elif args.command == "live":
-        from .live import live
 
-        live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh, mic_flags(args))
-    elif args.command == "record":
-        from .record import record, request_stop
+def _serve(parser, args):
+    from . import server
 
-        sys.exit(request_stop() if args.stop else record(args.setup, args.out))
-    elif args.command == "transcribe":
-        from .transcribe import transcribe
+    if args.stop:
+        return server.stop()
+    if args.status:
+        return server.status()
+    if args.foreground:
+        from .daemon import serve
 
-        transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
-    elif args.command == "speakers":
-        from .speakers import show
+        return serve(args.idle)
+    return server.start(args.idle)
 
-        with _readable(args.transcript):
-            show(args.transcript, args.examples)
-    elif args.command == "name":
-        from .speakers import name
 
-        with _readable(args.transcript):
-            name(args.transcript, args.pairs)
-    elif args.command == "voices":
-        from .speakers import add_voice, list_voices
+def _stop(parser, args):
+    from .stopall import stop_all
 
-        if args.add:
-            with _readable(args.add[1]):
-                add_voice(*args.add)
-        else:
-            list_voices(args.forget)
-    elif args.command == "agents":
-        from .agents import run
+    return stop_all()
 
-        sys.exit(run(args.update, args.install_skill, args.install_mcp))
-    elif args.command == "report":
-        from .report import run
 
-        sys.exit(run(args.out, args.open, args.idea))
-    elif args.command == "mcp":  # stdout занят протоколом, сообщение о новой версии - в stderr
-        from .mcp import serve
+def _chat(parser, args):
+    from .talk import chat
 
-        sys.exit(serve())
+    if args.voice:
+        models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
+    chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice, args.speech_events)
 
+
+def _live(parser, args):
+    from .live import live
+
+    live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh, mic_flags(args))
+
+
+def _record(parser, args):
+    from .record import record, request_stop
+
+    return request_stop() if args.stop else record(args.setup, args.out)
+
+
+def _transcribe(parser, args):
+    from .transcribe import transcribe
+
+    transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
+
+
+def _speakers(parser, args):
+    from .speakers import show
+
+    with _readable(args.transcript):
+        show(args.transcript, args.examples)
+
+
+def _name(parser, args):
+    from .speakers import name
+
+    with _readable(args.transcript):
+        name(args.transcript, args.pairs)
+
+
+def _voices(parser, args):
+    from .speakers import add_voice, list_voices
+
+    if args.add:
+        with _readable(args.add[1]):
+            add_voice(*args.add)
+    else:
+        list_voices(args.forget)
+
+
+def _agents(parser, args):
+    from .agents import run
+
+    return run(args.update, args.install_skill, args.install_mcp)
+
+
+def _report(parser, args):
+    from .report import run
+
+    return run(args.out, args.open, args.idea)
+
+
+def _mcp(parser, args):  # stdout занят протоколом, сообщение о новой версии - в stderr
+    from .mcp import serve
+
+    return serve()
+
+
+# обработчик команды: (parser, args) -> код выхода или None (0)
+COMMANDS = {"setup": _setup, "devices": _devices, "check": _check, "say": _say, "serve": _serve, "stop": _stop,
+            "chat": _chat, "live": _live, "record": _record, "transcribe": _transcribe, "speakers": _speakers,
+            "name": _name, "voices": _voices, "agents": _agents, "report": _report, "mcp": _mcp}
 
 if __name__ == "__main__":
     main()

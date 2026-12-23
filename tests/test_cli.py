@@ -213,5 +213,16 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(run("speak", "текст")[0], 2)
 
 
+
+class DispatchTest(unittest.TestCase):
+    def test_every_command_has_handler(self):
+        """Новая команда в build_parser без обработчика упала бы KeyError только при запуске (#219)."""
+        import argparse
+
+        parser = cli.build_parser()
+        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+        self.assertEqual(set(sub.choices) - {"help", "man", "update"}, set(cli.COMMANDS))
+
+
 if __name__ == "__main__":
     unittest.main()
