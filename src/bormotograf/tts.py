@@ -7,6 +7,8 @@ CC BY-NC-SA 4.0 - только некоммерческое использова
 """
 
 import re
+import wave
+from pathlib import Path
 
 import numpy as np
 
@@ -137,3 +139,41 @@ def voice_key(name="piper", voice=None):
 def engine(name="piper", voice=None):
     name, voice = voice_key(name, voice)
     return Silero(voice) if name == "silero" else Piper(voice)
+
+
+# кодек и частота по расширению: ogg/opus - голосовые Telegram и мессенджеров
+ENCODERS = {".ogg": ("libopus", 48000), ".opus": ("libopus", 48000), ".mp3": ("libmp3lame", None),
+            ".m4a": ("aac", None)}
+AUDIO_SUFFIXES = (".wav", *ENCODERS)  # say -o
+
+
+def write_wav(path, samples, rate):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
+
+
+def write_audio(path, samples, rate):
+    """Файл по расширению: wav, ogg и opus (Opus), mp3, m4a (AAC)."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in ENCODERS:
+        return write_wav(path, samples, rate)
+    import av
+
+    codec, out_rate = ENCODERS[suffix]
+    out_rate = out_rate or rate
+    pcm = (np.clip(samples, -1, 1) * 32767).astype(np.int16).reshape(1, -1)
+    frame = av.AudioFrame.from_ndarray(pcm, format="s16", layout="mono")
+    frame.sample_rate = rate
+    with av.open(str(path), "w", format="ogg" if suffix == ".opus" else None) as container:
+        stream = container.add_stream(codec, rate=out_rate, layout="mono")
+        if codec == "libopus":
+            stream.codec_context.bit_rate = 32000  # речь: как голосовые Telegram
+        # свойства кодека - через codec_context: через поток PyAV 19.1 считает устаревшим (#161)
+        resampler = av.AudioResampler(format=stream.codec_context.format.name, layout="mono", rate=out_rate,
+                                      frame_size=stream.codec_context.frame_size or None)
+        for chunk in resampler.resample(frame) + resampler.resample(None):
+            container.mux(stream.encode(chunk))
+        container.mux(stream.encode(None))

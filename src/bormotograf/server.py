@@ -955,7 +955,7 @@ def start(idle_min=None):
 
 def serve(idle_min=None):
     """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
-    from . import talk, testing, tts
+    from . import playback, testing, tts
 
     idle_min = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
     current = _read_info()
@@ -1041,7 +1041,7 @@ def serve(idle_min=None):
             extractor.append(speakers.extractor())
         return speakers.embed(extractor[0], samples)
 
-    hub = Hub(recognize_phrase, talk._is_echo, adopt=adopt, embed=embed)
+    hub = Hub(recognize_phrase, playback.is_echo, adopt=adopt, embed=embed)
 
     def play(samples, rate, speaker=None, host=None, text="", stop=None):
         # образец голоса агента (вычесть из микрофона) - с момента, когда звук начался: по ssh это
@@ -1054,9 +1054,9 @@ def serve(idle_min=None):
         if os.environ.get(testing.AUDIO):  # проверка связки целиком: без устройства
             started(time.time())
             return testing.play(samples, rate, text, stop)
-        return talk.play_marked(samples, rate, speaker, host, stop, started)
+        return playback.play_marked(samples, rate, speaker, host, stop, started)
 
-    server = Server(synthesize, play, talk.write_audio, idle_min, recognize, warm, hub)
+    server = Server(synthesize, play, tts.write_audio, idle_min, recognize, warm, hub)
     hub.on_interrupt = server.interrupt
 
     def ready(srv):

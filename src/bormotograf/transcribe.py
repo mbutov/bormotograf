@@ -250,7 +250,7 @@ def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, re
     said - [(начало, конец)] подсказок агента от начала записи: их голос - на дорожке собеседников
     (там всё, что играет на выходе), такие фразы выбрасываются (#144).
     """
-    from .talk import overlaps_playback
+    from .playback import overlaps_playback
 
     mic = _decode(path, titles.index(MIC_TRACK))
     out = _decode(path, titles.index(THEM_TRACK))
@@ -355,7 +355,7 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
         try:
             # короткие файлы - в фоновом процессе: модель там уже загружена
             # подсказки агента во время bormo record - не реплики собеседника (#144)
-            from .record import said_in
+            from .playback import said_in
 
             said = said_in(path)
             labeled = None if speakers else in_server(path, me, them, said)

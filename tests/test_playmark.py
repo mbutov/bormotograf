@@ -6,51 +6,51 @@ import time
 import unittest
 from unittest import mock
 
-from bormotograf import talk
+from bormotograf import playback, talk
 
 
 class PlayMarkTest(unittest.TestCase):
     def test_stale_mark_expires(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()
-            (talk._state() / "now.1").write_text(f"{now - 100} {now - 90}")  # упал час назад
-            (talk._state() / "now.2").write_text(f"{now - 200}")  # старый вид, без конца
-            (talk._state() / "now.3").write_text(f"{now - 1} {now + 10}")  # играет сейчас
-            self.assertFalse(talk._is_echo(now - 300, now - 250))
-            self.assertTrue(talk._is_echo(now, now + 2))
-            self.assertEqual(sorted(p.name for p in talk._state().glob("now.*")), ["now.3"])  # просроченные удалены
+            (playback.state_dir() / "now.1").write_text(f"{now - 100} {now - 90}")  # упал час назад
+            (playback.state_dir() / "now.2").write_text(f"{now - 200}")  # старый вид, без конца
+            (playback.state_dir() / "now.3").write_text(f"{now - 1} {now + 10}")  # играет сейчас
+            self.assertFalse(playback.is_echo(now - 300, now - 250))
+            self.assertTrue(playback.is_echo(now, now + 2))
+            self.assertEqual(sorted(p.name for p in playback.state_dir().glob("now.*")), ["now.3"])  # просроченные удалены
 
     def test_broken_log_line_skipped(self):
         """Недописанная строка журнала ответов (сбой посреди записи) не ломает проверку каждой фразы."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()
-            (talk._state() / "log").write_text(f"{now - 10} {now - 5}\n{now - 3}\ngarbage\n\n")
-            self.assertTrue(talk._is_echo(now - 9, now - 6))
-            self.assertFalse(talk._is_echo(now - 3, now - 1))
+            (playback.state_dir() / "log").write_text(f"{now - 10} {now - 5}\n{now - 3}\ngarbage\n\n")
+            self.assertTrue(playback.is_echo(now - 9, now - 6))
+            self.assertFalse(playback.is_echo(now - 3, now - 1))
 
     def test_playback_on_other_host_is_not_echo(self):
         """Ответ звучал на другой машине (say --ssh): фразы этой машины - не его эхо (#136)."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()
-            (talk._state() / "log").write_text(f"{now - 10} {now - 5} laptop\n{now - 30} {now - 25}\n")
-            (talk._state() / "now.1").write_text(f"{now - 1} {now + 10} laptop")
-            self.assertFalse(talk._is_echo(now - 9, now - 6, None))
-            self.assertTrue(talk._is_echo(now - 9, now - 6, "laptop"))
-            self.assertFalse(talk._is_echo(now, now + 2, None))
-            self.assertTrue(talk._is_echo(now, now + 2, "laptop"))
-            self.assertTrue(talk._is_echo(now - 29, now - 26, None))  # без машины - эта
-            self.assertFalse(talk._is_echo(now - 29, now - 26, "laptop"))
-            self.assertTrue(talk._is_echo(now - 9, now - 6))  # машина не задана - любая
+            (playback.state_dir() / "log").write_text(f"{now - 10} {now - 5} laptop\n{now - 30} {now - 25}\n")
+            (playback.state_dir() / "now.1").write_text(f"{now - 1} {now + 10} laptop")
+            self.assertFalse(playback.is_echo(now - 9, now - 6, None))
+            self.assertTrue(playback.is_echo(now - 9, now - 6, "laptop"))
+            self.assertFalse(playback.is_echo(now, now + 2, None))
+            self.assertTrue(playback.is_echo(now, now + 2, "laptop"))
+            self.assertTrue(playback.is_echo(now - 29, now - 26, None))  # без машины - эта
+            self.assertFalse(playback.is_echo(now - 29, now - 26, "laptop"))
+            self.assertTrue(playback.is_echo(now - 9, now - 6))  # машина не задана - любая
 
     def test_local_mark_readable_by_previous_version(self):
         """Ответ на этой машине пишется двумя числами: прежняя версия (фоновый процесс, занятый звонком)
         их читает (#136)."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
-                mock.patch.object(talk.audio, "play", return_value=False), \
+                mock.patch.object(playback.audio, "play", return_value=False), \
                 mock.patch("bormotograf.server.trim"):
-            talk.play_marked([0.0] * 100, 100)
-            talk.play_marked([0.0] * 100, 100, host="laptop")
-            lines = (talk._state() / "log").read_text().splitlines()
+            playback.play_marked([0.0] * 100, 100)
+            playback.play_marked([0.0] * 100, 100, host="laptop")
+            lines = (playback.state_dir() / "log").read_text().splitlines()
             self.assertEqual([len(line.split()) for line in lines], [2, 3])
             start, end = map(float, lines[0].split())  # разбор прежней версии
             self.assertLess(start, end)
@@ -63,7 +63,7 @@ class PlayMarkTest(unittest.TestCase):
         gone = subprocess.Popen([sys.executable, "-c", "pass"])
         gone.wait()
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
-            state = talk._state()
+            state = playback.state_dir()
             dead, mine, legacy, old = (state / f"queue.1.{gone.pid}", state / f"queue.2.{os.getpid()}",
                                        state / "queue.3", state / "queue.4")
             for ticket in (dead, mine, legacy, old):

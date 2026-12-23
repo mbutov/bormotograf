@@ -314,7 +314,7 @@ class FallbackSayTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp, "BORMO_MODELS": tmp}), \
                 mock.patch.object(talk.tts, "engine", return_value=synth), \
-                mock.patch.object(talk, "play_marked"), \
+                mock.patch.object(talk.playback, "play_marked"), \
                 mock.patch.object(mute, "supported", return_value=False), \
                 mock.patch("sys.stderr"):
             problem = talk.say("текст", mute_mic=True)

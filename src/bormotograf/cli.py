@@ -336,7 +336,7 @@ def _main():
             return
         out = os.path.abspath(args.out) if args.out else None
         if out:
-            from .talk import AUDIO_SUFFIXES
+            from .tts import AUDIO_SUFFIXES
 
             if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
                 raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")

@@ -151,18 +151,18 @@ class SaidTest(unittest.TestCase):
         import os
         import time
 
-        from bormotograf import record, talk
+        from bormotograf import playback
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()
-            (talk._state() / "log").write_text(
+            (playback.state_dir() / "log").write_text(
                 f"{now - 100} {now - 98} -\n"  # до записи
                 f"{now + 10} {now + 13} -\n"  # подсказка во время записи
                 f"{now + 20} {now + 22} laptop\n",  # на другой машине
                 encoding="utf-8")
             target = Path(tmp) / "звонок.mkv"
-            record.save_said(target, now, now + 60)
-            self.assertEqual([(round(a), round(b)) for a, b in record.said_in(target)], [(10, 13)])
+            playback.save_said(target, now, now + 60)
+            self.assertEqual([(round(a), round(b)) for a, b in playback.said_in(target)], [(10, 13)])
 
             heard = [(2.0, 4.0, "здравствуйте"), (10.4, 12.5, "подсказка агента"), (20.0, 21.0, "да")]
 
@@ -174,12 +174,12 @@ class SaidTest(unittest.TestCase):
                     mock.patch.object(transcribe, "cancel_echo", side_effect=lambda mic, out: mic), \
                     mock.patch.object(transcribe, "drop_echo", return_value=[]) as drop:
                 got = transcribe.by_tracks(target, [transcribe.MIC_TRACK, transcribe.THEM_TRACK], None, False, 0,
-                                           "", "я", "собеседник", said=record.said_in(target))
+                                           "", "я", "собеседник", said=playback.said_in(target))
             self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])
             self.assertEqual(drop.call_args.args[1], heard)  # отсев эха микрофона - по всему, что звучало
             # запись по тому же пути перезаписали, подсказок в ней не было: прежние отметки - не её
-            record.save_said(target, now + 1000, now + 1060)
-            self.assertEqual(record.said_in(target), [])
+            playback.save_said(target, now + 1000, now + 1060)
+            self.assertEqual(playback.said_in(target), [])
 
 
 
