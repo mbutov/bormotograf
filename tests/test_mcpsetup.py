@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import agents, mcpsetup
+from bormotograf import agentscan, mcpsetup
 
 SKILL = '---\nname: bormo\ndescription: тест\nmetadata:\n  version: "0.14.0"\n---\n'
 
@@ -26,7 +26,7 @@ class InstallMcpTest(unittest.TestCase):
         for patcher in (mock.patch.dict(os.environ, env),
                         mock.patch("shutil.which", side_effect=self.programs.get),
                         mock.patch.object(mcpsetup, "program", return_value="/opt/bin/bormo"),
-                        mock.patch.object(agents, "_claude_plugin", return_value=None)):
+                        mock.patch.object(agentscan, "claude_plugin", return_value=None)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.run_calls = []
@@ -127,7 +127,7 @@ class InstallMcpTest(unittest.TestCase):
         self.programs["claude"] = "/usr/bin/claude"
         (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"bormo": {}}}), encoding="utf-8")
         self.assertEqual(mcpsetup.install(["claude-code"]), ["MCP в Claude Code: уже зарегистрирован"])
-        with mock.patch.object(agents, "_claude_plugin", return_value=("bormo@bormotograf", "0.14.0")):
+        with mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.14.0")):
             self.assertIn("даёт плагин", mcpsetup.install(["claude-code"])[0])
             self.assertIn("MCP в Claude Code: даёт плагин bormo@bormotograf", mcpsetup.status())
         self.assertEqual(self.run_calls, [])

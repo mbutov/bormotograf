@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import agents, models
+from . import agentscan, models
 
 NAME = "bormo"
 COMMAND_TIMEOUT_S = 60
@@ -54,7 +54,7 @@ def _vscode_user():
 
 
 def _claude_desktop_config():
-    return agents._desktop_dirs()[0].parent / "claude_desktop_config.json"
+    return agentscan.desktop_dirs()[0].parent / "claude_desktop_config.json"
 
 
 def _claude_code_config():
@@ -172,11 +172,11 @@ AGENTS = {
 def _given_by_extension(name):
     """bormo в агенте уже даёт плагин или расширение (в них и MCP-сервер): строка-причина или None."""
     if name == "claude-code":
-        plugin = agents._claude_plugin()
+        plugin = agentscan.claude_plugin()
         return f"плагин {plugin[0]}" if plugin else None
-    if name == "gemini" and agents._gemini_extension():
+    if name == "gemini" and agentscan.gemini_extension():
         return "расширение bormo"
-    if name == "claude-desktop" and agents._desktop_extension():
+    if name == "claude-desktop" and agentscan.desktop_extension():
         return "расширение Бормотограф"
     return None
 
@@ -193,7 +193,7 @@ def _skill_dirs(name):
 
 
 def _has_skill(name):
-    return any(agents._is_ours(folder / NAME / "SKILL.md") for folder in _skill_dirs(name)
+    return any(agentscan.is_ours(folder / NAME / "SKILL.md") for folder in _skill_dirs(name)
                if (folder / NAME / "SKILL.md").is_file())
 
 
@@ -234,12 +234,12 @@ def _edit_json(path, title, section, entry):
     data = _json(path)
     snippet = json.dumps({section: {NAME: entry}}, ensure_ascii=False)
     if not isinstance(data, dict):
-        return False, f"MCP в {title}: {agents._short(path)} не читается как JSON, не трогаю; добавьте сами: {snippet}"
+        return False, f"MCP в {title}: {agentscan.short_path(path)} не читается как JSON, не трогаю; добавьте сами: {snippet}"
     try:
         backup = _backup(path) if path.exists() else None
         servers = data.setdefault(section, {})
         if not isinstance(servers, dict):
-            return False, f"MCP в {title}: в {agents._short(path)} {section} - не объект, не трогаю; добавьте: {snippet}"
+            return False, f"MCP в {title}: в {agentscan.short_path(path)} {section} - не объект, не трогаю; добавьте: {snippet}"
         servers[NAME] = entry
         # ссылка (настройки в dotfiles) остаётся ссылкой: пишется файл, на который она ведёт;
         # права - прежние: в этих файлах лежат токены других MCP-серверов (#208)
@@ -254,9 +254,9 @@ def _edit_json(path, title, section, entry):
         finally:
             tmp.unlink(missing_ok=True)
     except OSError as e:
-        return False, f"MCP в {title}: не записать {agents._short(path)}: {e}"
-    where = f", прежний файл - {agents._short(backup)}" if backup else ""
-    return True, f"MCP в {title}: зарегистрирован в {agents._short(path)}{where}"
+        return False, f"MCP в {title}: не записать {agentscan.short_path(path)}: {e}"
+    where = f", прежний файл - {agentscan.short_path(backup)}" if backup else ""
+    return True, f"MCP в {title}: зарегистрирован в {agentscan.short_path(path)}{where}"
 
 
 def _register(name, title, bormo):

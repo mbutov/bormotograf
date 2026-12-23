@@ -11,15 +11,15 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import config, update, uvtool
+from bormotograf import config, parse_version, update, uvtool
 
 
 class UpdateTest(unittest.TestCase):
     def test_parse_orders_dev_before_release(self):
-        self.assertLess(update.parse("0.1.0"), update.parse("0.2.0.dev0"))
-        self.assertLess(update.parse("0.2.0.dev0"), update.parse("0.2.0"))
-        self.assertLess(update.parse("0.9.0"), update.parse("0.10.0"))
-        self.assertIsNone(update.parse("неизвестна"))
+        self.assertLess(parse_version("0.1.0"), parse_version("0.2.0.dev0"))
+        self.assertLess(parse_version("0.2.0.dev0"), parse_version("0.2.0"))
+        self.assertLess(parse_version("0.9.0"), parse_version("0.10.0"))
+        self.assertIsNone(parse_version("неизвестна"))
 
     def test_releases_skip_prereleases_yanked_and_empty(self):
         data = {"releases": {

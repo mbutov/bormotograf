@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import models, uvtool
+from . import agentscan, models, parse_version, uvtool
 from .config import config_path, load_config, save_config
 
 PACKAGE = "bormotograf"
@@ -35,14 +35,6 @@ PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
 TIMEOUT_S = 10  # проверка в фоне, команду не держит
 FETCH_TIMEOUT_S = 30
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
-
-
-def parse(version):
-    """Ключ сравнения: 0.3.0.dev0 старше 0.2.0, но младше 0.3.0."""
-    m = re.match(r"(\d+)\.(\d+)\.(\d+)(\.dev\d+)?", version)
-    if not m:
-        return None
-    return (int(m[1]), int(m[2]), int(m[3]), 0 if m[4] else 1)
 
 
 def releases(data):
@@ -92,7 +84,7 @@ def refresh():
     """
     try:
         versions = fetch_versions()
-        found = max(versions, key=parse) if versions else None
+        found = max(versions, key=parse_version) if versions else None
     except Exception:  # нет сети, PyPI - не мешаем работе  # noqa: BLE001
         found = cached()[1]  # не забывать уже известную новую версию (#209)
     _remember(found)
@@ -135,7 +127,8 @@ def notify(current):
     if time.time() - checked >= period_s:
         thread = threading.Thread(target=refresh, name="update-check", daemon=True)
         thread.start()
-    if not isinstance(new, str) or not parse(new) or not parse(current) or parse(new) <= parse(current):
+    if (not isinstance(new, str) or not parse_version(new) or not parse_version(current)
+            or parse_version(new) <= parse_version(current)):
         return thread
     print(f"# доступна bormotograf {new} (установлена {current}), что нового - {CHANGES}\n"
           f"# обновить: bormo update, не проверять: bormo update --check-period 0", file=sys.stderr, flush=True)
@@ -273,7 +266,7 @@ def _downgrade_command(uv, target):
         return None
     backups = models.home() / "backups"
     job = {"package": PACKAGE, "target": target, "copies": copies, "backups": str(backups),
-           "backups_shown": agents._short(backups)}
+           "backups_shown": agentscan.short_path(backups)}
     return [python, "-I", "-c", DOWNGRADE, json.dumps(job, ensure_ascii=False)]
 
 
@@ -297,16 +290,16 @@ def run(current, wanted=None, agents=True):
     if not versions:
         print(f"на PyPI нет выпусков {PACKAGE}", file=sys.stderr)
         return 1
-    newest = max(versions, key=parse)
+    newest = max(versions, key=parse_version)
     _remember(newest)
     target = wanted or newest
     if target not in versions:
-        print(f"версии {target} нет, выпущены: {', '.join(sorted(versions, key=parse))}", file=sys.stderr)
+        print(f"версии {target} нет, выпущены: {', '.join(sorted(versions, key=parse_version))}", file=sys.stderr)
         return 1
     if target == current:
         print(f"уже установлена {PACKAGE} {current}" + (", она последняя" if target == newest else ""))
         return 0
-    if not wanted and parse(current) and parse(target) < parse(current):
+    if not wanted and parse_version(current) and parse_version(target) < parse_version(current):
         print(f"установлена {PACKAGE} {current}, она новее выпущенной {target}")
         return 0
 
@@ -331,7 +324,7 @@ def run(current, wanted=None, agents=True):
     ok = f"готово: {PACKAGE} {target}, что нового - {CHANGES}"
     fail = f"uv завершился с кодом {{code}}, команда: {' '.join(command)}"
     # откат: копии скилла запоминаются до установки - потом в пакете уже старый код
-    downgrade = _downgrade_command(uv, target) if agents and parse(target) < parse(current) else None
+    downgrade = _downgrade_command(uv, target) if agents and parse_version(target) < parse_version(current) else None
     after = [command for command in (_agents_command(uv) if agents else None, downgrade) if command]
     if sys.platform == "win32" and _install_after_exit(uv, command, ok, fail, after):
         print(f"ставлю {PACKAGE} {target} после выхода этой команды, дождитесь строки \"готово\"",

@@ -28,31 +28,18 @@ Skills) и в каталог скиллов Claude Code, если он есть 
 Каталоги скиллов внутри проектов не трогаются: их ведут сами проекты.
 """
 
-import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 import time
 from pathlib import Path
 
-from . import models
+from . import agentscan, models
 
-NAME = "bormo"
 MCPB_URL = "https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb"
 VERSION = re.compile(r"^\s*version:\s*\"?([0-9][0-9A-Za-z.+-]*)\"?\s*$", re.M)
-SKILL_NAME = re.compile(r"^name:\s*\"?([\w-]+)\"?\s*$", re.M)
 COMMAND_TIMEOUT_S = 180  # обновление плагина или расширения: дольше не ждать
-
-
-def _short(path):
-    """Путь для вывода: домашний каталог - "~", и когда он сам ссылка (/home/u -> /mnt/hdd/home/u)."""
-    text = str(path)
-    for home in sorted({str(Path.home().resolve()), str(Path.home())}, key=len, reverse=True):
-        if text == home or text.startswith(home + os.sep):
-            return "~" + text[len(home):]
-    return text
 
 
 def _version():
@@ -78,7 +65,7 @@ def packaged_skill():
     inside = Path(__file__).resolve().parent / "skill" / "SKILL.md"
     if inside.is_file():
         return inside
-    source = Path(__file__).resolve().parents[2] / "skills" / NAME / "SKILL.md"
+    source = Path(__file__).resolve().parents[2] / "skills" / agentscan.NAME / "SKILL.md"
     return source if source.is_file() else None
 
 
@@ -93,27 +80,18 @@ def skill_version(path):
     return found[1] if found else None
 
 
-def _is_ours(path):
-    try:
-        head = Path(path).read_text(encoding="utf-8").split("\n---", 2)[0]
-    except (OSError, UnicodeDecodeError):
-        return False
-    found = SKILL_NAME.search(head)
-    return bool(found) and found[1] == NAME
-
-
 def installed_skills():
     """[(каталог, файл SKILL.md после разворота ссылок, версия)] - копии скилла bormo, без повторов."""
     seen, found = set(), []
     for folder in skill_dirs():
-        skill = folder / NAME / "SKILL.md"
-        if not skill.is_file() or not _is_ours(skill):
+        skill = folder / agentscan.NAME / "SKILL.md"
+        if not skill.is_file() or not agentscan.is_ours(skill):
             continue
         real = skill.resolve()
         if real in seen:
             continue
         seen.add(real)
-        found.append((folder / NAME, real, skill_version(real)))
+        found.append((folder / agentscan.NAME, real, skill_version(real)))
     return found
 
 
@@ -134,70 +112,14 @@ def is_development(real, version):
 def newer_copies(target):
     """Копии скилла новее версии target, кроме разработки: [(как показать, файл, версия)] -
     их заменяет откат `bormo update ВЕРСИЯ` (#176)."""
-    return [(_short(folder), str(real), version) for folder, real, version in installed_skills()
+    return [(agentscan.short_path(folder), str(real), version) for folder, real, version in installed_skills()
             if _parse(version) > _parse(target) and not is_development(real, version)]
 
 
 def _parse(version):
-    from .update import parse
+    from . import parse_version
 
-    return parse(version or "") or ()
-
-
-def _claude_plugin():
-    """Плагин bormo в Claude Code: (id, версия) или None; claude нет или он не ответил - None."""
-    claude = shutil.which("claude")
-    if not claude:
-        return None
-    try:
-        out = subprocess.run([claude, "plugin", "list", "--json"], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=30, check=False).stdout
-        plugins = json.loads(out or "[]")
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return None
-    for plugin in plugins if isinstance(plugins, list) else []:
-        if not isinstance(plugin, dict):
-            continue
-        ident = str(plugin.get("id") or plugin.get("name") or "")
-        if ident == NAME or ident.startswith(f"{NAME}@"):
-            return ident, plugin.get("version")
-    return None
-
-
-def _gemini_extension():
-    folder = Path.home() / ".gemini" / "extensions" / NAME
-    if not folder.is_dir():
-        return None
-    try:
-        return json.loads((folder / "gemini-extension.json").read_text(encoding="utf-8")).get("version")
-    except (OSError, ValueError):
-        return "?"
-
-
-def _desktop_dirs():
-    home = Path.home()
-    if sys.platform == "darwin":
-        base = home / "Library" / "Application Support" / "Claude"
-    elif sys.platform == "win32":
-        base = Path(os.environ.get("APPDATA", home / "AppData" / "Roaming")) / "Claude"
-    else:
-        base = home / ".config" / "Claude"
-    return [base / "Claude Extensions"]
-
-
-def _desktop_extension():
-    """Версия расширения Бормотограф в Claude Desktop или None."""
-    for root in _desktop_dirs():
-        if not root.is_dir():
-            continue
-        for manifest in root.glob("*/manifest.json"):
-            try:
-                data = json.loads(manifest.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if data.get("name") == "bormotograf":
-                return data.get("version") or "?"
-    return None
+    return parse_version(version or "") or ()
 
 
 def _skill_now():
@@ -214,17 +136,17 @@ def status():
     if not skills:
         lines.append("скилл bormo в общих каталогах скиллов: нет, поставить - bormo agents --install-skill")
     for folder, real, version in skills:
-        where = _short(folder)
+        where = agentscan.short_path(folder)
         old = " (старше этой версии)" if _parse(version) < _parse(_skill_now()) else ""
-        link = f" -> {_short(real.parent)}" if real.parent != folder.resolve() else ""
+        link = f" -> {agentscan.short_path(real.parent)}" if real.parent != folder.resolve() else ""
         lines.append(f"скилл: {where}{link}, версия {version or '?'}{old}")
-    plugin = _claude_plugin()
+    plugin = agentscan.claude_plugin()
     if plugin:
         lines.append(f"плагин Claude Code: {plugin[0]}, версия {plugin[1] or '?'}")
-    gemini = _gemini_extension()
+    gemini = agentscan.gemini_extension()
     if gemini:
         lines.append(f"расширение Gemini CLI: версия {gemini}")
-    desktop = _desktop_extension()
+    desktop = agentscan.desktop_extension()
     if desktop:
         lines.append(f"расширение Claude Desktop: версия {desktop}")
     from . import mcpsetup
@@ -258,7 +180,7 @@ def _run(command, label):
 
 def _refresh(folder, real, version, source, current):
     """Одна копия скилла: (строка итога, обновлена ли)."""
-    where = _short(folder)
+    where = agentscan.short_path(folder)
     if source is None:
         return f"скилл {where}: копии скилла в пакете нет, не обновлён", False
     if _parse(version) >= _parse(current):
@@ -270,7 +192,7 @@ def _refresh(folder, real, version, source, current):
         os.replace(tmp, real)
     except OSError as e:
         return f"скилл {where}: не обновлён: {e}", False
-    return f"скилл {where}: {version or '?'} -> {current} (прежний - {_short(backup)})", True
+    return f"скилл {where}: {version or '?'} -> {current} (прежний - {agentscan.short_path(backup)})", True
 
 
 def _claude_dir():
@@ -297,27 +219,27 @@ def install():
     if source is None:
         return ["копии скилла в пакете нет: поставить нечего"]
     current = _skill_now()
-    plugin = _claude_plugin()
+    plugin = agentscan.claude_plugin()
     lines, changed = [], False
     for folder, why in install_dirs():
         if why == "Claude Code" and plugin:
-            lines.append(f"Claude Code: скилл даёт плагин {plugin[0]}, в {_short(folder)} не ставлю")
+            lines.append(f"Claude Code: скилл даёт плагин {plugin[0]}, в {agentscan.short_path(folder)} не ставлю")
             continue
-        skill = folder / NAME / "SKILL.md"
-        where = _short(folder / NAME)
+        skill = folder / agentscan.NAME / "SKILL.md"
+        where = agentscan.short_path(folder / agentscan.NAME)
         if skill.is_file():
-            if not _is_ours(skill):
-                lines.append(f"{where}: там другой скилл с именем {NAME}, не трогаю")
+            if not agentscan.is_ours(skill):
+                lines.append(f"{where}: там другой скилл с именем {agentscan.NAME}, не трогаю")
                 continue
-            line, updated = _refresh(folder / NAME, skill.resolve(), skill_version(skill), source, current)
+            line, updated = _refresh(folder / agentscan.NAME, skill.resolve(), skill_version(skill), source, current)
             lines.append(line)
             changed |= updated
             continue
-        if (folder / NAME).exists():
+        if (folder / agentscan.NAME).exists():
             lines.append(f"{where}: каталог уже есть, но скилла bormo в нём нет - не трогаю")
             continue
         try:
-            (folder / NAME).mkdir(parents=True)
+            (folder / agentscan.NAME).mkdir(parents=True)
             shutil.copyfile(source, skill)
         except OSError as e:
             lines.append(f"{where}: не поставлен: {e}")
@@ -338,19 +260,19 @@ def update():
         line, refreshed = _refresh(folder, real, version, source, current)
         lines.append(line)
         updated |= refreshed
-    plugin = _claude_plugin()
+    plugin = agentscan.claude_plugin()
     if plugin:
         claude = shutil.which("claude")
         marketplace = plugin[0].partition("@")[2] or "bormotograf"
         _run([claude, "plugin", "marketplace", "update", marketplace], "каталог плагинов Claude Code")
         lines.append(_run([claude, "plugin", "update", plugin[0]], "плагин Claude Code"))
         updated = True
-    if _gemini_extension():
+    if agentscan.gemini_extension():
         gemini = shutil.which("gemini")
-        lines.append(_run([gemini, "extensions", "update", NAME], "расширение Gemini CLI") if gemini
+        lines.append(_run([gemini, "extensions", "update", agentscan.NAME], "расширение Gemini CLI") if gemini
                      else "расширение Gemini CLI: обновить - gemini extensions update bormo")
         updated = True
-    desktop = _desktop_extension()
+    desktop = agentscan.desktop_extension()
     if desktop and _parse(desktop) < _parse(current):
         lines.append(f"расширение Claude Desktop {desktop}: скачайте новое {MCPB_URL} и откройте его")
     if updated:

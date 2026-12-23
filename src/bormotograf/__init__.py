@@ -1,5 +1,6 @@
 """Распознавание и синтез русской речи на своём компьютере."""
 
+import re
 from importlib.metadata import PackageNotFoundError, version
 
 try:  # версия - одна, из pyproject.toml через метаданные установленного пакета
@@ -18,6 +19,14 @@ def installed_version():
         return version("bormotograf")
     except PackageNotFoundError:
         return __version__
+
+
+def parse_version(text):
+    """Ключ сравнения версий: 0.3.0.dev0 старше 0.2.0, но младше 0.3.0; не версия - None."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)(\.dev\d+)?", text)
+    if not m:
+        return None
+    return (int(m[1]), int(m[2]), int(m[3]), 0 if m[4] else 1)
 
 
 def _runtime_dir():

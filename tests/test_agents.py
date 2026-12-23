@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import agents
+from bormotograf import agents, agentscan
 
 SKILL = """---
 name: {name}
@@ -32,8 +32,8 @@ class AgentsTest(unittest.TestCase):
                                                      "USERPROFILE": str(self.home)}),
                         mock.patch.object(agents, "_version", return_value="0.13.0"),
                         mock.patch.object(agents, "packaged_skill", return_value=self.packaged),
-                        mock.patch.object(agents, "_claude_plugin", return_value=None),
-                        mock.patch.object(agents, "_desktop_extension", return_value=None)):
+                        mock.patch.object(agentscan, "claude_plugin", return_value=None),
+                        mock.patch.object(agentscan, "desktop_extension", return_value=None)):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -97,7 +97,7 @@ class AgentsTest(unittest.TestCase):
         self.assertFalse((self.home / ".claude").exists())
         (self.home / ".claude").mkdir()
         with mock.patch.object(agents.shutil, "which", return_value=None), \
-                mock.patch.object(agents, "_claude_plugin", return_value=("bormo@bormotograf", "0.13.0")):
+                mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.13.0")):
             lines = agents.install()
         self.assertFalse((self.home / ".claude" / "skills" / "bormo").exists())  # скилл даёт плагин
         self.assertTrue(any("даёт плагин" in line for line in lines))
@@ -134,8 +134,8 @@ class AgentsTest(unittest.TestCase):
 
     def test_desktop_and_plugin_hints(self):
         calls = []
-        with mock.patch.object(agents, "_desktop_extension", return_value="0.7.1"), \
-                mock.patch.object(agents, "_claude_plugin", return_value=("bormo@bormotograf", "0.12.0")), \
+        with mock.patch.object(agentscan, "desktop_extension", return_value="0.7.1"), \
+                mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.12.0")), \
                 mock.patch.object(agents.shutil, "which", return_value="/bin/claude"), \
                 mock.patch.object(agents, "_run", side_effect=lambda cmd, label: calls.append(cmd) or f"{label}: ок"):
             lines = agents.update()
