@@ -6,99 +6,96 @@ Teams - любой), режет на фразы и печатает строки
 расшифровывается.
 """
 
+import contextlib
+import os
 import queue
 import sys
 import threading
-from datetime import datetime
 
 from . import audio, stt
+from .talk import Transcript
 
 
-def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):  # noqa: C901
+def live(mic=None, speaker=None, me="я", them="собеседник", out=None, host=None, mic_flags=()):
     """mic_flags - "raw" (микрофон Windows без обработки драйвера), "typing" (стук клавиш не продлевает фразу),
     "nogain" (без усиления тихого микрофона), "sysgain" (и подстраивать громкость входа в системе)."""
-    import os
-
     from . import server
 
+    labels = {"mic": me, "out": them}
     stream = server.follow(sources=["out", "mic"], mic=mic, speaker=speaker, ssh=host,
                            asr=os.environ.get("BORMO_ASR"), mic_flags=list(mic_flags))
     if stream:  # фоновый процесс: одна модель на всех, эхо собеседника в микрофоне отсеяно
-        names, events = stream
-        labels = {"mic": me, "out": them}
-        for kind in ("out", "mic"):
-            print(f"# {labels[kind]}: {names.get(kind, kind)}", file=sys.stderr, flush=True)
-        stt.stop_on_term()
-        file = open(out, "a", encoding="utf-8") if out else None
-        try:
-            for event in events:
-                if "error" in event:
-                    raise SystemExit(event["error"])
-                line = f"[{datetime.fromtimestamp(event['t']):%H:%M:%S} {labels[event['who']]}] {event['text']}"
-                print(line, flush=True)
-                if file:
-                    file.write(line + "\n")
-                    file.flush()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            if file:
-                file.close()
+        _print_events(*stream, labels, out)
         return
-
     if host:
         raise SystemExit("--ssh у live работает только через фоновый процесс (bormo serve)")
+    _live_here(mic, speaker, labels, out, mic_flags)
+
+
+def _print_events(names, events, labels, out):
+    """Фразы от фонового процесса - до Ctrl+C; ошибка источника - SystemExit."""
+    for kind in ("out", "mic"):
+        print(f"# {labels[kind]}: {names.get(kind, kind)}", file=sys.stderr, flush=True)
+    stt.stop_on_term()
+    with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
+        for event in events:
+            if "error" in event:
+                raise SystemExit(event["error"])
+            transcript.add(event["t"], event["text"], labels[event["who"]])
+
+
+def _live_here(mic, speaker, labels, out, mic_flags):
+    """Без фонового процесса: выход и микрофон слушает и распознаёт этот процесс."""
     recognize = stt.Recognizer()
     phrases = queue.Queue()
     stop = threading.Event()
+    stt.stop_on_term()
+    workers = []
+    for label, device, mine in ((labels["out"], audio.loopback(speaker), False),
+                                (labels["mic"], audio.microphone(mic), True)):
+        print(f"# {label}: {device.name}", file=sys.stderr, flush=True)
+        source = _Source(label, device, mine, mic, mic_flags)
+        workers.append(threading.Thread(target=source.capture, args=(phrases, stop)))
+        workers[-1].start()
+    try:
+        with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
+            while True:
+                try:
+                    started, label, samples = phrases.get(timeout=0.5)
+                except queue.Empty:
+                    continue
+                text = recognize(samples)
+                if text:
+                    transcript.add(started, text, label)
+    finally:
+        stop.set()
+        for worker in workers:
+            worker.join(timeout=5)
 
-    def capture(label, device):
+
+class _Source:
+    """Выход собеседника или микрофон: фразы - в очередь (начало, кто, звук)."""
+
+    def __init__(self, label, device, mine, mic, mic_flags):
+        self.label, self.device, self.mine, self.mic = label, device, mine, mic
+        self.flags = mic_flags if mine else ()  # ключи микрофона выходу собеседника не нужны
+        self.gain = mine and "nogain" not in mic_flags  # тихий микрофон; выход собеседника - как есть
+
+    def capture(self, phrases, stop):
+        """Читать устройство до stop."""
         from . import micvolume
 
-        mine = label == me
-        gain = mine and "nogain" not in mic_flags  # тихий микрофон; выход собеседника - как есть
-        volume = micvolume.SystemVolume(mic) if mine and "sysgain" in mic_flags else None
+        volume = micvolume.SystemVolume(self.mic) if "sysgain" in self.flags else None
 
         def on_phrase(started, samples):
             micvolume.follow(volume, seg, samples)
-            phrases.put((started, label, stt.normalize(samples) if gain else samples))
+            phrases.put((started, self.label, stt.normalize(samples) if self.gain else samples))
 
-        seg = stt.Segmenter(on_phrase, typing=mine and "typing" in mic_flags, gain=gain)
+        seg = stt.Segmenter(on_phrase, typing="typing" in self.flags, gain=self.gain)
         try:
-            for frame in audio.frames(device, stop, raw=mine and "raw" in mic_flags):
+            for frame in audio.frames(self.device, stop, raw="raw" in self.flags):
                 seg.push(frame)
             seg.flush()
         finally:
             if volume:
                 volume.close()
-
-    sources = [(them, audio.loopback(speaker)), (me, audio.microphone(mic))]
-    stt.stop_on_term()
-    workers = []
-    for label, device in sources:
-        print(f"# {label}: {device.name}", file=sys.stderr, flush=True)
-        workers.append(threading.Thread(target=capture, args=(label, device)))
-        workers[-1].start()
-
-    file = open(out, "a", encoding="utf-8") if out else None
-    try:
-        while True:
-            try:
-                started, label, samples = phrases.get(timeout=0.5)
-            except queue.Empty:
-                continue
-            text = recognize(samples)
-            if text:
-                line = f"[{datetime.fromtimestamp(started):%H:%M:%S} {label}] {text}"
-                print(line, flush=True)
-                if file:
-                    file.write(line + "\n")
-                    file.flush()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        stop.set()
-        for worker in workers:
-            worker.join(timeout=5)
-        if file:
-            file.close()

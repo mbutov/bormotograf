@@ -5,6 +5,7 @@
 (при гарнитуре этого нет). Ответы играют строго по очереди вызова.
 """
 
+import contextlib
 import os
 import sys
 import threading
@@ -61,7 +62,7 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
 SPEECH_MARKS = {True: "# речь", False: "# тишина"}  # chat --speech-events: строки stderr для MCP listen
 
 
-def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None, speech=False):  # noqa: C901, PLR0915
+def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=None, speech=False):
     """Печатает фразы владельца построчно, пока не прервут (Ctrl+C).
 
     Распознаёт фоновый процесс (`bormo serve`): микрофон слушается сразу,
@@ -74,98 +75,130 @@ def chat(mic=None, host=None, out=None, mic_flags=(), interrupt=False, voice=Non
     голосом этого человека из справочника голосов; speech - печатать в stderr
     начало и конец речи (SPEECH_MARKS), чтобы ждущий фразу не принял паузу за конец реплики.
     """
-    import os
-
     from . import server
 
     stream = server.follow(sources=["mic"], mic=mic, ssh=host, asr=os.environ.get("BORMO_ASR"),
                            mic_flags=list(mic_flags), interrupt=interrupt, voice=voice, speech=speech)
     if stream:  # фоновый процесс слушает сам: эхо и голос агента он уже отсеял
         names, events = stream
-        print(f"# слушаю: {names.get('mic', host or mic)}", file=sys.stderr, flush=True)
-        stt.stop_on_term()
-        file = open(out, "a", encoding="utf-8") if out else None
-        try:
-            for event in events:
-                if "error" in event:
-                    raise SystemExit(event["error"])
-                if "speech" in event:
-                    print(SPEECH_MARKS[bool(event["speech"])], file=sys.stderr, flush=True)
-                    continue
-                line = f"[{datetime.fromtimestamp(event['t']):%H:%M:%S}] {event['text']}"
-                print(line, flush=True)
-                if file:
-                    file.write(line + "\n")
-                    file.flush()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            if file:
-                file.close()
+        _print_events(names.get("mic", host or mic), events, out)
         return
-
     if interrupt or voice:
         raise SystemExit("--interrupt и --voice работают только через фоновый процесс (bormo serve)")
-    recognize = server.RemoteRecognizer(os.environ.get("BORMO_ASR"))
-    phrases = []
-    ready = threading.Event()
-    stop = threading.Event()
+    _chat_here(mic, host, out, mic_flags, speech)
 
-    gain = "nogain" not in mic_flags
-    from . import micvolume
 
-    level = {"seg": None, "volume": None}  # нарезчик и регулятор громкости входа (--mic-gain system)
+class Transcript:
+    """Фразы - в stdout строками "[ЧЧ:ММ:СС] текст" (с who - "[ЧЧ:ММ:СС who] текст") и, если
+    задан out, туда же в файл; так печатают chat и live."""
 
-    def on_phrase(started, samples):
-        micvolume.follow(level["volume"], level["seg"], samples)
-        phrases.append((started, stt.normalize(samples) if gain else samples))
-        ready.set()
+    def __init__(self, out):
+        self.file = open(out, "a", encoding="utf-8") if out else None
 
-    def capture():
-        source = (audio.ssh_frames(host, stop) if host
-                  else audio.frames(audio.microphone(mic), stop, raw="raw" in mic_flags))
-        def on_speech(active):
-            if speech:
-                print(SPEECH_MARKS[active], file=sys.stderr, flush=True)
+    def __enter__(self):
+        return self
 
-        seg = level["seg"] = stt.Segmenter(on_phrase, typing="typing" in mic_flags, on_speech=on_speech, gain=gain)
-        if "sysgain" in mic_flags:
-            level["volume"] = micvolume.SystemVolume(mic, host)
-        try:
-            for frame in source:
-                seg.push(frame)
-            seg.flush()
-        finally:  # и при ошибке устройства: иначе chat молча ждал бы фраз, которых не будет
-            if level["volume"]:
-                level["volume"].close()
-            stop.set()
-            ready.set()
+    def __exit__(self, *exc):
+        if self.file:
+            self.file.close()
 
-    where = host or audio.microphone(mic).name
-    print(f"# слушаю: {where}", file=sys.stderr, flush=True)
+    def add(self, t, text, who=None):
+        """Фраза, начавшаяся в t (по часам), с текстом text; who - кто сказал."""
+        stamp = f"{datetime.fromtimestamp(t):%H:%M:%S}" + (f" {who}" if who else "")
+        line = f"[{stamp}] {text}"
+        print(line, flush=True)
+        if self.file:
+            self.file.write(line + "\n")
+            self.file.flush()
+
+
+def _print_events(name, events, out):
+    """Фразы от фонового процесса - до Ctrl+C; ошибка источника - SystemExit."""
+    print(f"# слушаю: {name}", file=sys.stderr, flush=True)
     stt.stop_on_term()
-    worker = threading.Thread(target=capture)
+    with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
+        for event in events:
+            if "error" in event:
+                raise SystemExit(event["error"])
+            if "speech" in event:
+                print(SPEECH_MARKS[bool(event["speech"])], file=sys.stderr, flush=True)
+                continue
+            transcript.add(event["t"], event["text"])
+
+
+def _chat_here(mic, host, out, mic_flags, speech):
+    """Без фонового процесса: микрофон слушает и режет на фразы этот процесс, распознаёт - он же."""
+    from . import server
+
+    recognize = server.RemoteRecognizer(os.environ.get("BORMO_ASR"))
+    listener = _Listener(mic, host, mic_flags, speech)
+    print(f"# слушаю: {host or audio.microphone(mic).name}", file=sys.stderr, flush=True)
+    stt.stop_on_term()
+    worker = threading.Thread(target=listener.capture)
     worker.start()
-    file = open(out, "a", encoding="utf-8") if out else None
     try:
-        while not (stop.is_set() and not phrases):
-            ready.wait(0.5)
-            ready.clear()
-            while phrases:
-                started, samples = phrases.pop(0)
+        with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
+            for started, samples in listener.phrases():
                 if playback.is_echo(started, started + len(samples) / stt.RATE, host):
                     continue
                 text = recognize(samples)
                 if text:
-                    line = f"[{datetime.fromtimestamp(started):%H:%M:%S}] {text}"
-                    print(line, flush=True)
-                    if file:
-                        file.write(line + "\n")
-                        file.flush()
-    except KeyboardInterrupt:
-        pass
+                    transcript.add(started, text)
     finally:
-        stop.set()
+        listener.stop.set()
         worker.join(timeout=5)
-        if file:
-            file.close()
+
+
+class _Listener:
+    """Микрофон этой машины или по ssh, нарезанный на фразы: capture - в своём потоке."""
+
+    def __init__(self, mic, host, mic_flags, speech):
+        self.mic, self.host, self.mic_flags, self.speech = mic, host, mic_flags, speech
+        self.gain = "nogain" not in mic_flags
+        self.found = []  # (начало, звук) отрезанных, ещё не отданных фраз
+        self.ready = threading.Event()
+        self.stop = threading.Event()
+        self.seg = self.volume = None  # нарезчик и регулятор громкости входа (--mic-gain system)
+
+    def _source(self):
+        if self.host:
+            return audio.ssh_frames(self.host, self.stop)
+        return audio.frames(audio.microphone(self.mic), self.stop, raw="raw" in self.mic_flags)
+
+    def _on_phrase(self, started, samples):
+        from . import micvolume
+
+        micvolume.follow(self.volume, self.seg, samples)
+        self.found.append((started, stt.normalize(samples) if self.gain else samples))
+        self.ready.set()
+
+    def _on_speech(self, active):
+        if self.speech:
+            print(SPEECH_MARKS[active], file=sys.stderr, flush=True)
+
+    def capture(self):
+        """Читать звук до stop или конца источника."""
+        from . import micvolume
+
+        source = self._source()
+        self.seg = stt.Segmenter(self._on_phrase, typing="typing" in self.mic_flags, on_speech=self._on_speech,
+                                 gain=self.gain)
+        if "sysgain" in self.mic_flags:
+            self.volume = micvolume.SystemVolume(self.mic, self.host)
+        try:
+            for frame in source:
+                self.seg.push(frame)
+            self.seg.flush()
+        finally:  # и при ошибке устройства: иначе chat молча ждал бы фраз, которых не будет
+            if self.volume:
+                self.volume.close()
+            self.stop.set()
+            self.ready.set()
+
+    def phrases(self):
+        """(начало, звук) фраз по мере нарезки, пока источник не кончился и всё не отдано."""
+        while not (self.stop.is_set() and not self.found):
+            self.ready.wait(0.5)
+            self.ready.clear()
+            while self.found:
+                yield self.found.pop(0)
