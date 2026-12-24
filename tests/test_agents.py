@@ -1,6 +1,9 @@
 """Подключения к агентам (#168): копии скилла обновляются из пакета, чужое и новое не трогается."""
 
+import hashlib
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -62,10 +65,39 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("разработка", newer.read_text(encoding="utf-8"))
         self.assertIn("чужой", foreign.read_text(encoding="utf-8"))
         self.assertIn("скилл проекта", project.read_text(encoding="utf-8"))
-        self.assertEqual(sum("0.10.0 -> 0.13.0" in line for line in lines), 1)
+        (line,) = [line for line in lines if "0.10.0 -> 0.13.0" in line]
+        self.assertIn("правили", line)
         (backup,) = (self.home / "m" / "backups").glob("SKILL-0.10.0-*.md")
         self.assertIn("старый", backup.read_text(encoding="utf-8"))
         self.assertIn("новой сессии", lines[-1])
+
+    def test_released_copy_replaced_without_backup(self):
+        """#228: копия совпадает со скиллом выпуска - её незачем хранить."""
+        old = self.home / ".agents" / "skills" / "bormo" / "SKILL.md"
+        self.write(old, "bormo", "0.10.0", "выпуск")
+        released = self.home / "released-skills.txt"
+        released.write_text(f"# выпуски\n0.10.0 {hashlib.sha256(old.read_bytes()).hexdigest()}\n", encoding="utf-8")
+        with mock.patch.object(agents, "RELEASED_SKILLS", released):
+            self.assertFalse(agents.is_edited(old))
+            lines = agents.update()
+        self.assertIn("новый", old.read_text(encoding="utf-8"))
+        self.assertIn("скилл ~/.agents/skills/bormo: 0.10.0 -> 0.13.0", lines)
+        self.assertFalse((self.home / "m" / "backups").exists())
+
+    def test_released_skills_listed(self):
+        """В списке отпечатков - скилл каждого выпуска с меткой в git (метки есть не в каждой копии репозитория)."""
+        root = Path(__file__).resolve().parents[1]
+        try:
+            tags = subprocess.run(["git", "tag"], cwd=root, capture_output=True, text=True, check=True).stdout.split()
+        except (OSError, subprocess.CalledProcessError):
+            tags = []
+        listed = dict(line.split() for line in agents.RELEASED_SKILLS.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.startswith("#"))
+        for tag in filter(re.compile(r"\d+(\.\d+)+").fullmatch, tags):  # метки выпусков, не голосов
+            skill = subprocess.run(["git", "show", f"{tag}:skills/bormo/SKILL.md"], cwd=root, capture_output=True,
+                                   check=False)
+            if skill.returncode == 0:
+                self.assertEqual(listed.get(tag), hashlib.sha256(skill.stdout).hexdigest(), tag)
 
     def test_install_shared_and_claude(self):
         """--install (#175): копия скилла в общий каталог и в каталог Claude Code, повтор ничего не меняет."""
@@ -127,7 +159,7 @@ class AgentsTest(unittest.TestCase):
             (self.home / ".cursor" / "skills" / "bormo").symlink_to(repo / "skills" / "bormo")
         (self.home / ".git").mkdir()  # домашний каталог - репозиторий настроек: не разработка bormo
         found = agents.newer_copies("0.13.0")
-        self.assertEqual([version for *_, version in found], ["0.14.0"])
+        self.assertEqual([(version, edited) for _, _, version, edited in found], [("0.14.0", True)])
         self.assertEqual(agents.newer_copies("0.14.0"), [])
 
     def test_nothing_connected(self):

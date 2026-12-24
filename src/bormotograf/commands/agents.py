@@ -10,8 +10,11 @@ Claude Code, расширение Gemini CLI, расширение Claude Deskto
 версии) обновляет то, что уже подключено, и ничего не ставит заново:
 
 * копии скилла (каталог bormo с `name: bormo` в SKILL.md) со старшей
-  `metadata.version` заменяются копией из пакета, прежняя - в backups/
-  каталога bormotograf; более новые (разработка bormo) не трогаются;
+  `metadata.version` заменяются копией из пакета; более новые (разработка
+  bormo) не трогаются;
+* прежняя копия сохраняется в backups/ каталога bormotograf, только если её
+  правили: она не совпадает со скиллом ни одного выпуска (released-skills.txt,
+  #228);
 * плагин Claude Code и расширение Gemini - их собственными командами
   обновления, если `claude` / `gemini` есть, иначе подсказка, что запустить;
 * Claude Desktop - ссылка на новый bormotograf.mcpb: расширение ставит сам
@@ -28,6 +31,7 @@ Skills) и в каталог скиллов Claude Code, если он есть 
 Каталоги скиллов внутри проектов не трогаются: их ведут сами проекты.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -42,6 +46,8 @@ from . import agentscan
 MCPB_URL = "https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb"
 VERSION = re.compile(r"^\s*version:\s*\"?([0-9][0-9A-Za-z.+-]*)\"?\s*$", re.M)
 COMMAND_TIMEOUT_S = 180  # обновление плагина или расширения: дольше не ждать
+RELEASED_SKILLS = Path(__file__).with_name("released-skills.txt")
+EDITED = "прежний не совпадает со скиллом выпусков bormo (правили?) - сохранён, чтобы не потерять правки: {backup}"
 
 
 def _version():
@@ -112,10 +118,30 @@ def is_development(real, version):
 
 
 def newer_copies(target):
-    """Копии скилла новее версии target, кроме разработки: [(как показать, файл, версия)] -
+    """Копии скилла новее версии target, кроме разработки: [(как показать, файл, версия, правили ли)] -
     их заменяет откат `bormo update ВЕРСИЯ` (#176)."""
-    return [(agentscan.short_path(folder), str(real), version) for folder, real, version in installed_skills()
+    return [(agentscan.short_path(folder), str(real), version, is_edited(real))
+            for folder, real, version in installed_skills()
             if _parse(version) > _parse(target) and not is_development(real, version)]
+
+
+def released_digests():
+    """SHA-256 скиллов всех выпусков bormo."""
+    try:
+        lines = RELEASED_SKILLS.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return frozenset()
+    return frozenset(line.split()[1] for line in lines if line.strip() and not line.startswith("#"))
+
+
+def is_edited(skill):
+    """Копию скилла правили (или поставили не из выпуска): её содержимого нет ни в одном выпуске.
+    Такую перед заменой надо сохранить, а копию выпуска - незачем (#228)."""
+    try:
+        digest = hashlib.sha256(Path(skill).read_bytes()).hexdigest()
+    except OSError:
+        return True
+    return digest not in released_digests()
 
 
 def _parse(version):
@@ -188,13 +214,14 @@ def _refresh(folder, real, version, source, current):
     if _parse(version) >= _parse(current):
         return f"скилл {where}: версия {version}, обновлять не нужно", False
     try:
-        backup = _backup(real)
+        backup = _backup(real) if is_edited(real) else None
         tmp = real.with_name(f"SKILL.md.{os.getpid()}.tmp")
         shutil.copyfile(source, tmp)
         os.replace(tmp, real)
     except OSError as e:
         return f"скилл {where}: не обновлён: {e}", False
-    return f"скилл {where}: {version or '?'} -> {current} (прежний - {agentscan.short_path(backup)})", True
+    line = f"скилл {where}: {version or '?'} -> {current}"
+    return (f"{line}; {EDITED.format(backup=agentscan.short_path(backup))}" if backup else line), True
 
 
 def _claude_dir():

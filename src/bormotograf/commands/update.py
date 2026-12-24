@@ -220,7 +220,8 @@ def _install_after_exit(uv, command, ok, fail, after=None):
 # Откат на старую версию (#176): копии скилла новее неё заменяет скилл из только что поставленного
 # пакета. Делает это не поставленная версия (её `agents --update` более новых копий не трогает, а
 # поправить её нельзя), а этот скрипт на Python окружения bormotograf, только стандартной
-# библиотекой: пакет к этому времени уже старый.
+# библиотекой: пакет к этому времени уже старый. Правили ли копию (тогда она сохраняется, #228),
+# решает текущая версия до установки: в старом пакете нет отпечатков более новых выпусков.
 DOWNGRADE = r"""
 import importlib.util, json, os, shutil, sys, time
 sys.stdout.reconfigure(encoding="utf-8")
@@ -231,20 +232,22 @@ for folder in (spec.submodule_search_locations or []) if spec else []:
     if os.path.isfile(os.path.join(folder, "skill", "SKILL.md")):
         skill = os.path.join(folder, "skill", "SKILL.md")
         break
-for where, path, version in job["copies"]:
+for where, path, version, edited in job["copies"]:
     if skill is None:
         print("скилл %s: версия %s новее bormo %s, а в его пакете скилла нет - вернуть версию: bormo update"
               % (where, version, job["target"]), flush=True)
         continue
     try:
-        os.makedirs(job["backups"], exist_ok=True)
-        name = "SKILL-%s-%s.md" % (version, time.strftime("%Y%m%d-%H%M%S"))
-        shutil.copy2(path, os.path.join(job["backups"], name))
+        line = "скилл %s: %s -> %s" % (where, version, job["target"])
+        if edited:
+            os.makedirs(job["backups"], exist_ok=True)
+            name = "SKILL-%s-%s.md" % (version, time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(path, os.path.join(job["backups"], name))
+            line += "; " + job["edited"].format(backup=os.path.join(job["backups_shown"], name))
         tmp = "%s.%d.tmp" % (path, os.getpid())
         shutil.copyfile(skill, tmp)
         os.replace(tmp, path)
-        print("скилл %s: %s -> %s (прежний - %s)" % (where, version, job["target"],
-                                                     os.path.join(job["backups_shown"], name)), flush=True)
+        print(line, flush=True)
     except OSError as e:
         print("скилл %s: не заменён: %s" % (where, e), flush=True)
 """
@@ -269,7 +272,7 @@ def _downgrade_command(uv, target):
         return None
     backups = models.home() / "backups"
     job = {"package": PACKAGE, "target": target, "copies": copies, "backups": str(backups),
-           "backups_shown": agentscan.short_path(backups)}
+           "backups_shown": agentscan.short_path(backups), "edited": agents.EDITED}
     return [python, "-I", "-c", DOWNGRADE, json.dumps(job, ensure_ascii=False)]
 
 

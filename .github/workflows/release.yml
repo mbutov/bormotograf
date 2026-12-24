@@ -53,12 +53,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ env.UV_VERSION }}
-      - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json
+      - name: Версия пакета совпадает с меткой, описана в docs/changes.md, указана в скилле и server.json, скилл в списке выпусков
         run: |
           V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
           [ "$GITHUB_REF_NAME" = "$V" ] || { echo "метка $GITHUB_REF_NAME, версия пакета $V"; exit 1; }
           grep -qx "## $V" docs/changes.md || { echo "нет раздела ## $V в docs/changes.md"; exit 1; }
           grep -qx "  version: \"$V\"" skills/bormo/SKILL.md || { echo "в skills/bormo/SKILL.md другая версия, нужна $V"; exit 1; }
+          # отпечаток скилла выпуска: по нему bormo update узнаёт, правили ли копию (#228)
+          grep -qx "$V $(sha256sum skills/bormo/SKILL.md | cut -d' ' -f1)" src/bormotograf/commands/released-skills.txt || { echo "в src/bormotograf/commands/released-skills.txt нет строки \"$V <sha256 skills/bormo/SKILL.md>\""; exit 1; }
           [ "$(grep -c "\"version\": \"$V\"" server.json)" = 2 ] || { echo "в server.json другая версия, нужна $V (version и packages[0].version)"; exit 1; }
           grep -q "bormotograf==$V\`" llms.txt || { echo "в llms.txt другая версия, нужна $V"; exit 1; }
           for f in .claude-plugin/plugin.json gemini-extension.json mcpb/manifest.json; do

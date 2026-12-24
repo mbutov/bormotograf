@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from bormotograf import parse_version
-from bormotograf.commands import update
+from bormotograf.commands import agents, update
 from bormotograf.core import config
 from bormotograf.system import uvtool
 
@@ -200,7 +200,7 @@ class RunTest(unittest.TestCase):
 class DowngradeScriptTest(unittest.TestCase):
     """Скрипт отката скилла: только стандартная библиотека, скилл - из поставленного пакета (#176)."""
 
-    def run_script(self, tmp, with_skill):
+    def run_script(self, tmp, with_skill, edited=True):
         package = Path(tmp) / "site" / "fakepkg"
         package.mkdir(parents=True)
         # кодировка - явно: в Windows по умолчанию cp1252, русский текст в нём не записать
@@ -211,8 +211,8 @@ class DowngradeScriptTest(unittest.TestCase):
         copy = Path(tmp) / "skills" / "bormo" / "SKILL.md"
         copy.parent.mkdir(parents=True)
         copy.write_text("скилл 0.14.0", encoding="utf-8")
-        job = {"package": "fakepkg", "target": "0.13.0", "copies": [["~/skills/bormo", str(copy), "0.14.0"]],
-               "backups": str(Path(tmp) / "backups"), "backups_shown": "~/backups"}
+        job = {"package": "fakepkg", "target": "0.13.0", "copies": [["~/skills/bormo", str(copy), "0.14.0", edited]],
+               "backups": str(Path(tmp) / "backups"), "backups_shown": "~/backups", "edited": agents.EDITED}
         out = subprocess.run([sys.executable, "-c", update.DOWNGRADE, json.dumps(job)], capture_output=True,
                              text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": str(Path(tmp) / "site")},
                              check=True).stdout
@@ -225,6 +225,14 @@ class DowngradeScriptTest(unittest.TestCase):
             (backup,) = (Path(tmp) / "backups").glob("SKILL-0.14.0-*.md")
             self.assertEqual(backup.read_text(encoding="utf-8"), "скилл 0.14.0")
             self.assertIn("0.14.0 -> 0.13.0", out)
+            self.assertIn("правили", out)
+
+    def test_released_copy_without_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy, out = self.run_script(tmp, with_skill=True, edited=False)
+            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.13.0")
+            self.assertFalse((Path(tmp) / "backups").exists())
+            self.assertEqual(out.strip(), "скилл ~/skills/bormo: 0.14.0 -> 0.13.0")
 
     def test_no_skill_in_package(self):
         with tempfile.TemporaryDirectory() as tmp:
