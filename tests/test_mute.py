@@ -278,6 +278,15 @@ class NativeRestoreTest(unittest.TestCase):
         self.assertEqual(set(json.loads((models.home() / "muted.json").read_text(encoding="utf-8"))),
                          {"local:13"})
 
+    def test_restore_runs_command_of_previous_version(self):
+        # bormo до 0.19.0 записывал старый путь модуля; выполняет его уже новая версия (#223)
+        mute.remember("local:42", [sys.executable, "-m", "bormotograf.sysmute", "unmute", "42"])
+        mute.remember("volume:local:42", [sys.executable, "-m", "bormotograf.sysmute", "volume", "42", "0.4000"])
+        self.assertEqual(mute.restore_all(), 2)
+        state = json.loads(self.coreaudio.read_text(encoding="utf-8"))
+        self.assertEqual(state["42"]["mute"], 0)
+        self.assertAlmostEqual(state["42"]["volm"], 0.4, places=4)
+
 
 # рабочий выключает "микрофон" и падает: сторож должен вернуть его
 WORKER = r"""
