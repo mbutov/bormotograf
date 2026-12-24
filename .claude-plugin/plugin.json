@@ -1,6 +1,6 @@
 {
   "name": "bormo",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Голос для агента: разговор голосом, расшифровка звонков и файлов, озвучка текста. Скилл bormo и MCP-сервер bormo (uvx bormotograf, ставить заранее не нужно)",
   "author": {
     "name": "Maxim Butov"
