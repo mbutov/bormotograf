@@ -13,6 +13,9 @@ from unittest import mock
 from bormotograf import cli
 from bormotograf.commands import report
 
+# cli.main в Windows переводит потоки в UTF-8, а у StringIO тестов нет reconfigure
+CONSOLE_AS_IS = mock.patch.object(cli, "_utf8_console")
+
 
 class ReportCase(unittest.TestCase):
     def setUp(self):
@@ -154,7 +157,7 @@ class BuildTest(ReportCase):
     def form(self, *argv):
         """Поля формы задачи из ссылки, которую печатает bormo report с этими ключами."""
         out = io.StringIO()
-        with mock.patch.object(report, "build", return_value="# Отчёт bormo\n"), \
+        with mock.patch.object(report, "build", return_value="# Отчёт bormo\n"), CONSOLE_AS_IS, \
                 mock.patch("sys.argv", ["bormo", "report", "-o", str(self.home / "r.md"), *argv]), \
                 redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
             cli.main()
@@ -176,7 +179,7 @@ class BuildTest(ReportCase):
 
     def test_fields_of_other_form_rejected(self):
         for argv in (["--idea", "--what", "x"], ["--goal", "x"]):
-            with mock.patch("sys.argv", ["bormo", "report", *argv]), redirect_stderr(io.StringIO()), \
+            with mock.patch("sys.argv", ["bormo", "report", *argv]), CONSOLE_AS_IS, redirect_stderr(io.StringIO()), \
                     self.assertRaises(SystemExit) as exit_:
                 cli.main()
             self.assertEqual(exit_.exception.code, 2, argv)
