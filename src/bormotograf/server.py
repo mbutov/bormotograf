@@ -526,10 +526,14 @@ def follow(**message):
 
 
 class RemoteRecognizer:
-    """Распознавание фраз `chat` в фоновом процессе; без него - своя модель."""
+    """Распознавание фраз `chat` в фоновом процессе; без него - своя модель.
 
-    def __init__(self, asr=None):
+    local() даёт свою модель: её загружают, только если фонового процесса нет или он пропал.
+    """
+
+    def __init__(self, local, asr=None):
         self.asr = asr
+        self.make_local = local
         self.local = None
         self.info = None if os.environ.get("BORMO_NO_SERVER") else _connect()
         if self.info:
@@ -552,9 +556,7 @@ class RemoteRecognizer:
                 pass
             self.info = None  # процесс пропал - дальше сами
         if self.local is None:
-            from . import stt
-
-            self.local = stt.Recognizer(model=self.asr)
+            self.local = self.make_local()
         return self.local(audio)
 
 

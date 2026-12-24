@@ -12,7 +12,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import audio, models, playback, stt, tts
+from . import audio, models, playback, procs, stt, tts
 
 QUEUE_STALE_S = 3600  # отметка очереди без номера процесса (прежние версии) живёт не дольше
 
@@ -115,7 +115,7 @@ class Transcript:
 def _print_events(name, events, out):
     """Фразы от фонового процесса - до Ctrl+C; ошибка источника - SystemExit."""
     print(f"# слушаю: {name}", file=sys.stderr, flush=True)
-    stt.stop_on_term()
+    procs.stop_on_term()
     with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
         for event in events:
             if "error" in event:
@@ -128,12 +128,10 @@ def _print_events(name, events, out):
 
 def _chat_here(mic, host, out, mic_flags, speech):
     """Без фонового процесса: микрофон слушает и режет на фразы этот процесс, распознаёт - он же."""
-    from . import server
-
-    recognize = server.RemoteRecognizer(os.environ.get("BORMO_ASR"))
+    recognize = stt.recognizer(os.environ.get("BORMO_ASR"))
     listener = _Listener(mic, host, mic_flags, speech)
     print(f"# слушаю: {host or audio.microphone(mic).name}", file=sys.stderr, flush=True)
-    stt.stop_on_term()
+    procs.stop_on_term()
     worker = threading.Thread(target=listener.capture)
     worker.start()
     try:

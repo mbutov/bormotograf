@@ -113,15 +113,15 @@ layers = [
     "agents : mcpsetup : report : update : stopall : check : live : record : avrecord : talk : agentscan",
     # фоновый процесс изнутри
     "daemon : hub : capture",
-    # обработка: распознавание файлов, голоса, синтез, эхо
-    "transcribe : speakers : tts : playback : echo : audiofile",
+    # обработка: распознавание, голоса, синтез, эхо, усиление микрофона
+    "transcribe : speakers : tts : playback : echo : audiofile : stt : speech : micvolume",
     # клиент фонового процесса
     "server",
     "supervisor",
     # устройства и система
-    "audio : remote : mute : micvolume : native : journal : sysmute : wayland : procs",
+    "audio : remote : mute : native : journal : sysmute : wayland : procs",
     # основа
-    "models : config : stt : speech : testing : uvtool : ssh",
+    "models : config : pcm : testing : uvtool : ssh",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

@@ -17,7 +17,7 @@ import time
 
 import numpy as np
 
-from .stt import FRAME, RATE
+from .pcm import FRAME, RATE
 
 
 def _sc():

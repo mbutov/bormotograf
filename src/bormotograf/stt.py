@@ -18,9 +18,8 @@ import time
 import numpy as np
 
 from . import models
+from .pcm import FRAME, RATE
 
-RATE = 16000
-FRAME = 480  # 30 мс
 SPEECH_FLOOR_DB = -50.0  # нижняя граница порога речи без усиления: ровная тишина и тихий фон - не фразы
 GAIN_TARGET_DB = -26.0  # громкие кадры речи после усиления
 GAIN_MAX_DB = 30.0
@@ -28,16 +27,6 @@ GAIN_NOISE_CEIL_DB = -45.0  # шум после усиления не громч
 GAIN_MEMORY_S = 120.0  # уровень речи - по фразам за столько последних секунд
 GAIN_UPDATE_FRAMES = 10  # между фразами усиление пересчитывается раз в 0.3 с
 PEAK_LIMIT = 0.97  # усиленная фраза не перегружается
-
-
-def stop_on_term():
-    """SIGTERM - как Ctrl+C: дописать хвост и закрыть устройства."""
-    import signal
-
-    def handler(*_):
-        raise KeyboardInterrupt
-
-    signal.signal(signal.SIGTERM, handler)
 
 
 def threads():
@@ -153,6 +142,13 @@ class Recognizer:
         if windows < 3 and log_prob < -0.7:
             return ""
         return "" if is_noise(text, windows, log_prob) else text
+
+
+def recognizer(asr=None):
+    """Распознаватель фраз для chat и check: в фоновом процессе, без него - своя модель asr."""
+    from . import server
+
+    return server.RemoteRecognizer(lambda: Recognizer(model=asr), asr)
 
 
 def split(audio):

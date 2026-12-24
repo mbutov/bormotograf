@@ -143,13 +143,13 @@ def advice(result):
 
 def run(mic=None, speaker=None, listen_s=LISTEN_S, phrase=PHRASE):
     """bormo check: построчный отчёт о звуке."""
-    from . import server, tts
+    from . import tts
 
     out = audio.speaker(speaker)
     device = audio.microphone(mic)
     print(f"микрофон: {device.name}", flush=True)
     print(f"выход: {out.name}", flush=True)
-    recognize = server.RemoteRecognizer()
+    recognize = stt.recognizer()
     synth = tts.engine("piper", None)
     samples = synth(phrase, 1.0)
     rec = Recorder(device).start()

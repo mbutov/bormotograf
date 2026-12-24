@@ -59,7 +59,7 @@ def main():
 
     import warnings
 
-    from . import journal, stt
+    from . import journal, procs
 
     warnings.filterwarnings("ignore", message="data discontinuity")  # soundcard в Windows: шум в журнале
     stop = threading.Event()
@@ -69,7 +69,7 @@ def main():
         stop.set()
 
     threading.Thread(target=watch_parent, daemon=True).start()
-    stt.stop_on_term()
+    procs.stop_on_term()
     writer = None
     try:
         from .hub import open_device

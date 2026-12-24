@@ -12,7 +12,7 @@ import queue
 import sys
 import threading
 
-from . import audio, stt
+from . import audio, procs, stt
 from .talk import Transcript
 
 
@@ -36,7 +36,7 @@ def _print_events(names, events, labels, out):
     """Фразы от фонового процесса - до Ctrl+C; ошибка источника - SystemExit."""
     for kind in ("out", "mic"):
         print(f"# {labels[kind]}: {names.get(kind, kind)}", file=sys.stderr, flush=True)
-    stt.stop_on_term()
+    procs.stop_on_term()
     with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
         for event in events:
             if "error" in event:
@@ -49,7 +49,7 @@ def _live_here(mic, speaker, labels, out, mic_flags):
     recognize = stt.Recognizer()
     phrases = queue.Queue()
     stop = threading.Event()
-    stt.stop_on_term()
+    procs.stop_on_term()
     workers = []
     for label, device, mine in ((labels["out"], audio.loopback(speaker), False),
                                 (labels["mic"], audio.microphone(mic), True)):

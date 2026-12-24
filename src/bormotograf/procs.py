@@ -9,12 +9,22 @@
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
 
 NAMES = ("bormo", "bormotograf")
 PYTHON_ARG_OPTIONS = ("-X", "-W")  # параметры Python со значением отдельным словом
+
+
+def stop_on_term():
+    """SIGTERM - как Ctrl+C: дописать хвост и закрыть устройства."""
+
+    def handler(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, handler)
 
 
 def program(exe):

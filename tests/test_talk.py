@@ -17,7 +17,7 @@ class PrintEventsTest(unittest.TestCase):
     def test_phrases_printed_and_written_error_raised(self):
         events = [{"speech": True}, {"t": 0.0, "text": "привет"}, {"error": "микрофон пропал"}]
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()) as out, \
-                redirect_stderr(io.StringIO()) as err, mock.patch.object(talk.stt, "stop_on_term"):
+                redirect_stderr(io.StringIO()) as err, mock.patch.object(talk.procs, "stop_on_term"):
             path = Path(tmp) / "chat.txt"
             with self.assertRaises(SystemExit) as e:
                 talk._print_events("гарнитура", events, path)
@@ -34,7 +34,7 @@ class LivePrintTest(unittest.TestCase):
 
         events = [{"t": 0.0, "who": "out", "text": "добрый день"}, {"t": 1.0, "who": "mic", "text": "привет"}]
         with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err, \
-                mock.patch.object(live.stt, "stop_on_term"):
+                mock.patch.object(live.procs, "stop_on_term"):
             live._print_events({"mic": "гарнитура"}, events, {"mic": "я", "out": "Иван"}, None)
         self.assertRegex(out.getvalue(), r"\[\d\d:\d\d:\d\d Иван\] добрый день\n\[\d\d:\d\d:\d\d я\] привет")
         self.assertIn("# я: гарнитура", err.getvalue())

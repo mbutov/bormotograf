@@ -30,7 +30,7 @@ from pathlib import Path
 import numpy as np
 
 from .models import write_json
-from .stt import RATE
+from .pcm import RATE
 
 SEGMENT_S = 60
 KEEP_SEGMENTS = 5  # последние 5 минут
