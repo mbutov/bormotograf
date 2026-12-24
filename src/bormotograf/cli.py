@@ -8,6 +8,7 @@ import traceback
 
 from . import clihelp, installed_version
 from .commands import mcpsetup
+from .commands.report import BUG_FIELDS, IDEA_FIELDS
 from .core import models
 
 INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
@@ -118,6 +119,7 @@ def main():
 
 DEVICE = "УСТРОЙСТВО"  # часть имени или id из bormo devices
 FILE = "ФАЙЛ"
+TEXT = "ТЕКСТ"
 
 
 ASR_HELP = "модель распознавания: ru-en (GigaAM v4, по умолчанию) или ru (GigaAM v3, только русский)"
@@ -278,6 +280,9 @@ def _service_commands(command):
     p.add_argument("-o", "--out", metavar=FILE, help="файл отчёта (по умолчанию reports/report-<время>.md в каталоге bormotograf)")
     p.add_argument("--open", action="store_true", help="открыть форму задачи на GitHub в браузере")
     p.add_argument("--idea", action="store_true", help="улучшение: только форма задачи, без отчёта")
+    p.add_argument("--title", default="", metavar=TEXT, help="заголовок задачи")
+    for option, (_, label) in {**BUG_FIELDS, **IDEA_FIELDS}.items():
+        p.add_argument(f"--{option}", default="", metavar=TEXT, help=f"поле формы \"{label}\"")
 
     command("mcp")
 
@@ -504,7 +509,12 @@ def _agents(parser, args):
 def _report(parser, args):
     from .commands.report import run
 
-    return run(args.out, args.open, args.idea)
+    fields, other = (IDEA_FIELDS, BUG_FIELDS) if args.idea else (BUG_FIELDS, IDEA_FIELDS)
+    wrong = [f"--{option}" for option in other if getattr(args, option)]
+    if wrong:
+        parser.error(f"{', '.join(wrong)} - {'без' if args.idea else 'только с'} --idea")
+    form = {field: getattr(args, option) for option, (field, _) in fields.items()}
+    return run(args.out, args.open, args.idea, args.title, form)
 
 
 def _mcp(parser, args):  # stdout занят протоколом, сообщение о новой версии - в stderr

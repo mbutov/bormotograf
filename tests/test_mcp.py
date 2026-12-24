@@ -66,6 +66,8 @@ elif cmd == "transcribe":
             print(f"[00:{i // 60:02d}:{i % 60:02d}] Анна: фраза {i}")
         sys.exit(0)
     print("[00:00:01] " + " ".join(args[1:]))
+elif cmd == "report":
+    print(repr(args[1:]))
 elif cmd == "devices" and "зависло" in args:
     time.sleep(60)
 else:
@@ -186,6 +188,14 @@ class McpTest(unittest.TestCase):
         self.assertTrue(self.tool("say", text="  \n")[1])
         self.assertTrue(self.tool("say", text="🚀 ***")[1])
         self.assertTrue(self.tool("say", text="да", speed=0)[1])
+
+    def test_report_fields_as_single_arguments(self):
+        """Поля формы - ключом с "=": текст с "-" в начале не примут за ключ (#227)."""
+        import ast
+
+        text, error = self.tool("report", title="-v сломался", what="", open=True)
+        self.assertFalse(error, text)
+        self.assertEqual(ast.literal_eval(text), ["--open", "--title=-v сломался"])
 
     def test_say_text_via_stdin(self):
         """Текст - через stdin, а не аргументом: начало с "-" не примут за ключ (#163)."""

@@ -10,6 +10,9 @@ errors.log в каталоге bormotograf: время, версия, систе
 разбора ошибок, без ключей), последние ошибки и конец журнала фонового
 процесса. Сам ничего не отправляет: --open открывает форму задачи на GitHub,
 файл прикладывает пользователь. --idea - форма улучшения, без отчёта.
+Заголовок и поля формы (--title, --what, --steps; для улучшения --goal, --now,
+--proposal) агент заполняет за пользователя: они уходят в адрес формы, и
+пользователю остаётся проверить текст и отправить задачу (#227).
 
 В отчёт не попадают текст фраз и ответов, звук, расшифровки, отпечатки
 голосов и ключ фонового процесса; домашний каталог - "~", машины --ssh и
@@ -37,7 +40,12 @@ REPO = "https://github.com/mbutov/bormotograf"
 ERRORS_KEEP = 20  # столько последних ошибок хранить в errors.log
 LOG_LINES = 200  # столько последних строк журнала фонового процесса - в отчёт
 DEVICES_WAIT_S = 15  # список устройств: дольше не ждать (зависший звуковой сервер)
-URL_BODY_MAX = 6000  # сводка в адресе формы задачи: длиннее браузеры и GitHub не примут
+URL_MAX = 8000  # адрес формы задачи с полями: длиннее браузеры и GitHub не примут
+TRIM_MARK = "\n..."
+# ключ bormo report -> (id поля формы в .github/ISSUE_TEMPLATE, подпись поля); порядок - по важности
+BUG_FIELDS = {"what": ("what", "Что случилось"), "steps": ("steps", "Как повторить")}
+IDEA_FIELDS = {"goal": ("goal", "Что хотите сделать"), "now": ("now", "Как это делается сейчас и что мешает"),
+               "proposal": ("idea", "Как могло бы быть")}
 # значения этих ключей - в журнал ошибок как есть, остальных - "<...>" (имена, пути, машины)
 SAFE_OPTIONS = {"--asr", "--engine", "--speed", "--mic-gain", "--num-speakers", "--idle", "--examples",
                 "--check-period"}
@@ -329,12 +337,42 @@ def _devices():
     list_devices()
 
 
-def issue_url(kind="bug", summary=""):
-    """Форма новой задачи на GitHub; summary - в поле окружения (коротко: адрес не резиновый)."""
-    query = {"template": "bug.yml" if kind == "bug" else "enhancement.yml"}
-    if summary:
-        query["environment"] = summary[:URL_BODY_MAX]
-    return f"{REPO}/issues/new?{urllib.parse.urlencode(query)}"
+def issue_url(kind="bug", fields=None):
+    """kind - bug или enhancement, имя формы в .github/ISSUE_TEMPLATE.
+
+    Форма новой задачи на GitHub с заполненными полями и список полей, обрезанных под длину адреса.
+
+    fields - id поля формы (title, what, steps, environment; goal, now, idea) -> текст, по порядку
+    важности: что не помещается в URL_MAX, обрезается, начиная с последних.
+    """
+    url = f"{REPO}/issues/new?" + urllib.parse.urlencode({"template": f"{kind}.yml"})
+    cut = []
+    for name, text in (fields or {}).items():
+        room = URL_MAX - len(url) - len(f"&{name}=")
+        fitted = _fit(text, room)
+        if fitted != text:
+            cut.append(name)
+        if fitted:
+            url += "&" + urllib.parse.urlencode({name: fitted})
+    return url, cut
+
+
+def _fit(text, room):
+    """Текст, который в кодировке адреса занимает не больше room знаков; обрезанный - с отметкой."""
+    if len(_quoted(text)) <= room:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(_quoted(text[:middle] + TRIM_MARK)) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low] + TRIM_MARK if low else ""
+
+
+def _quoted(text):
+    return urllib.parse.quote_plus(text)
 
 
 def _summary():
@@ -347,24 +385,40 @@ def _summary():
     return redact("\n".join(lines))
 
 
-def run(out=None, open_form=False, idea=False):
-    """bormo report: файл отчёта, путь и что дальше; --idea - только форма улучшения."""
+def run(out=None, open_form=False, idea=False, title="", form=None):
+    """bormo report: файл отчёта, путь и что дальше; --idea - только форма улучшения.
+
+    title и form (id поля формы -> текст) подставляются в форму задачи.
+    """
+    fields = {"title": title, **(form or {})}
     if idea:
-        url = issue_url("enhancement")
+        url, cut = issue_url("enhancement", _filled(fields))
         print(f"улучшение - форма задачи: {url}")
-        print("опишите, что хотите сделать, как это делается сейчас и что мешает")
+        if not form:
+            print("опишите, что хотите сделать, как это делается сейчас и что мешает")
+        _warn_cut(cut)
         _open(url, open_form)
         return 0
     text = build()
     path = Path(out) if out else models.home() / "reports" / f"report-{time.strftime('%Y%m%d-%H%M%S')}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    url = issue_url("bug", _summary())
+    url, cut = issue_url("bug", _filled({**fields, "environment": _summary()}))
     print(f"отчёт: {path}")
     print("просмотрите его: текста фраз, звука и расшифровок там нет, но имена устройств бывают личными")
     print(f"ошибка - форма задачи (приложите файл отчёта): {url}")
+    _warn_cut(cut)
     _open(url, open_form)
     return 0
+
+
+def _filled(fields):
+    return {name: text for name, text in fields.items() if text}
+
+
+def _warn_cut(cut):
+    if cut:
+        print(f"не поместилось в адрес формы, обрезано: {', '.join(cut)} - допишите в форме", file=sys.stderr)
 
 
 def _open(url, open_form):

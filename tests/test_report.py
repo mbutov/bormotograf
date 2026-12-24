@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -149,6 +150,47 @@ class BuildTest(ReportCase):
         with redirect_stdout(io.StringIO()) as idea:
             report.run(idea=True)
         self.assertIn("template=enhancement.yml", idea.getvalue())
+
+    def form(self, *argv):
+        """Поля формы задачи из ссылки, которую печатает bormo report с этими ключами."""
+        out = io.StringIO()
+        with mock.patch.object(report, "build", return_value="# Отчёт bormo\n"), \
+                mock.patch("sys.argv", ["bormo", "report", "-o", str(self.home / "r.md"), *argv]), \
+                redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
+            cli.main()
+        self.assertEqual(exit_.exception.code, 0)
+        url = next(word for word in out.getvalue().split() if word.startswith(report.REPO))
+        return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+
+    def test_agent_fills_form(self):
+        """Агент заполняет форму сам: пользователю остаётся проверить и отправить (#227)."""
+        bug = self.form("--title", "live молчит", "--what=-o не помог", "--steps", "")
+        self.assertEqual(bug["template"], "bug.yml")
+        self.assertEqual(bug["title"], "live молчит")
+        self.assertEqual(bug["what"], "-o не помог")
+        self.assertNotIn("steps", bug)
+        self.assertIn("bormotograf", bug["environment"])
+        idea = self.form("--idea", "--goal", "звонки в Telegram", "--proposal", "ключ --ssh")
+        self.assertEqual((idea["template"], idea["goal"], idea["idea"]),
+                         ("enhancement.yml", "звонки в Telegram", "ключ --ssh"))
+
+    def test_fields_of_other_form_rejected(self):
+        for argv in (["--idea", "--what", "x"], ["--goal", "x"]):
+            with mock.patch("sys.argv", ["bormo", "report", *argv]), redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as exit_:
+                cli.main()
+            self.assertEqual(exit_.exception.code, 2, argv)
+
+    def test_long_fields_cut_to_url_limit(self):
+        """Длинный текст обрезается под длину адреса, с отметкой; что не влезло совсем - выпадает."""
+        url, cut = report.issue_url("enhancement", {"title": "заголовок", "goal": "слово " * 3000, "now": "сейчас"})
+        self.assertLessEqual(len(url), report.URL_MAX)
+        self.assertEqual(cut, ["goal", "now"])
+        fields = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
+        self.assertEqual(fields["title"], "заголовок")
+        self.assertTrue(fields["goal"].endswith(report.TRIM_MARK))
+        self.assertNotIn("now", fields)
+        self.assertEqual(report.issue_url("bug", {"title": "коротко"})[1], [])
 
 
 if __name__ == "__main__":
