@@ -81,7 +81,8 @@ class AgentsTest(unittest.TestCase):
             self.assertFalse(agents.is_edited(old))
             lines = agents.update()
         self.assertIn("новый", old.read_text(encoding="utf-8"))
-        self.assertIn("скилл ~/.agents/skills/bormo: 0.10.0 -> 0.13.0", lines)
+        skills = [line for line in lines if line.startswith("скилл ")]
+        self.assertEqual(skills, [f"скилл {agentscan.short_path(old.parent)}: 0.10.0 -> 0.13.0"])  # без "правили" и копии
         self.assertFalse((self.home / "m" / "backups").exists())
 
     def test_released_skills_listed(self):
