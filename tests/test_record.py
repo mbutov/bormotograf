@@ -8,7 +8,8 @@ import threading
 import time
 import unittest
 
-from bormotograf import audiofile, record
+from bormotograf.commands import record
+from bormotograf.voice import audiofile
 
 
 @unittest.skipIf(sys.platform == "win32", "в Windows запись останавливается через stdin ffmpeg")
@@ -45,7 +46,7 @@ class RecordStopRequestTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         # "запись" в этих тестах - сам процесс тестов: он не bormo record
-        patcher = mock.patch("bormotograf.procs.pid_is_bormo", return_value=True)
+        patcher = mock.patch("bormotograf.system.procs.pid_is_bormo", return_value=True)
         self.is_bormo = patcher.start()
         self.addCleanup(patcher.stop)
         record.config_path().parent.mkdir(parents=True)

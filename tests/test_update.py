@@ -11,7 +11,10 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import config, parse_version, update, uvtool
+from bormotograf import parse_version
+from bormotograf.commands import update
+from bormotograf.core import config
+from bormotograf.system import uvtool
 
 
 class UpdateTest(unittest.TestCase):
@@ -135,7 +138,7 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(update, "_agents_command", return_value=None), \
                 mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.server.stop") as stop, \
+                mock.patch("bormotograf.client.server.stop") as stop, \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(update.run("0.11.1"), 0)
@@ -158,7 +161,7 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(update, "_agents_command", return_value=None), \
                 mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.server.stop"), \
+                mock.patch("bormotograf.client.server.stop"), \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(update.run("0.11.1"), 0)
@@ -181,7 +184,7 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(update, "_downgrade_command", return_value=["python", "откат"]) as downgrade, \
                 mock.patch.object(update, "_update_agents") as after, \
                 mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.server.stop"), \
+                mock.patch("bormotograf.client.server.stop"), \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)), \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(update.run("0.14.0", "0.13.0"), 0)

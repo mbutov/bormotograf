@@ -53,8 +53,8 @@ jobs:
       # uv sync собирает и нативного помощника (участник рабочей области uv)
       - run: uv sync --locked --quiet --python 3.13
       # помощник - в пакете bormotograf_native, а не в каталоге команд (#119)
-      - run: uv run --no-sync python -c "import subprocess, bormotograf.native as n; subprocess.run([n.path(), '--version'], check=True)"
+      - run: uv run --no-sync python -c "import subprocess, bormotograf.system.native as n; subprocess.run([n.path(), '--version'], check=True)"
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests
-      - run: uv run --no-sync python -c "import bormotograf.stt, bormotograf.tts, bormotograf.talk, bormotograf.live, bormotograf.transcribe, bormotograf.speakers, bormotograf.record, bormotograf.speech, bormotograf.update, bormotograf.server, bormotograf.daemon, bormotograf.playback, bormotograf.echo, bormotograf.config, bormotograf.uvtool, bormotograf.audiofile, bormotograf.agentscan, bormotograf.ssh, bormotograf.procs, bormotograf.remote"
+      - run: uv run --no-sync python -c "import bormotograf.voice.stt, bormotograf.voice.tts, bormotograf.commands.talk, bormotograf.commands.live, bormotograf.voice.transcribe, bormotograf.voice.speakers, bormotograf.commands.record, bormotograf.voice.speech, bormotograf.commands.update, bormotograf.client.server, bormotograf.service.daemon, bormotograf.voice.playback, bormotograf.voice.echo, bormotograf.core.config, bormotograf.system.uvtool, bormotograf.voice.audiofile, bormotograf.commands.agentscan, bormotograf.system.ssh, bormotograf.system.procs, bormotograf.system.remote"

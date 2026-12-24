@@ -6,7 +6,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from bormotograf import cli, models
+from bormotograf import cli
+from bormotograf.core import models
 
 
 class Stream(io.StringIO):
@@ -19,7 +20,7 @@ def run(*argv, env=None, stdin=""):
     out, err = Stream(), Stream()
     clean = {k: v for k, v in os.environ.items() if not k.startswith("BORMO_")}
     with mock.patch("sys.argv", ["bormo", *argv]), mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
-            mock.patch("sys.stdin", Stream(stdin)), mock.patch("bormotograf.update.notify"), \
+            mock.patch("sys.stdin", Stream(stdin)), mock.patch("bormotograf.commands.update.notify"), \
             redirect_stdout(out), redirect_stderr(err):
         try:
             cli.main()
@@ -40,7 +41,7 @@ class ErrorMessagesTest(unittest.TestCase):
             self.assertIn("--speed", err)
 
     def test_setup_without_network(self):
-        with mock.patch("bormotograf.models.gigaam", side_effect=OSError("нет сети")):
+        with mock.patch("bormotograf.core.models.gigaam", side_effect=OSError("нет сети")):
             code, _, _ = run("setup")
         self.assertIn("не удалось скачать модели: нет сети", str(code))
 
@@ -57,14 +58,14 @@ class SetupTest(unittest.TestCase):
     def setup(self, *argv, env=None):
         calls = []
         record = lambda kind: lambda *a: calls.append((kind, *a))
-        with mock.patch("bormotograf.models.gigaam", side_effect=record("asr")), \
-                mock.patch("bormotograf.models.vad", side_effect=record("vad")), \
-                mock.patch("bormotograf.models.voice", side_effect=record("voice")), \
-                mock.patch("bormotograf.models.embedding", side_effect=record("speakers")), \
-                mock.patch("bormotograf.uvtool.ensure_torch", side_effect=record("torch")), \
-                mock.patch("bormotograf.tts.silero_model", side_effect=record("silero")), \
-                mock.patch("bormotograf.models.hf_cache", return_value="hf"), \
-                mock.patch("bormotograf.models.home", return_value="home"):
+        with mock.patch("bormotograf.core.models.gigaam", side_effect=record("asr")), \
+                mock.patch("bormotograf.core.models.vad", side_effect=record("vad")), \
+                mock.patch("bormotograf.core.models.voice", side_effect=record("voice")), \
+                mock.patch("bormotograf.core.models.embedding", side_effect=record("speakers")), \
+                mock.patch("bormotograf.system.uvtool.ensure_torch", side_effect=record("torch")), \
+                mock.patch("bormotograf.voice.tts.silero_model", side_effect=record("silero")), \
+                mock.patch("bormotograf.core.models.hf_cache", return_value="hf"), \
+                mock.patch("bormotograf.core.models.home", return_value="home"):
             code, _, err = run("setup", *argv, env=env)
         self.assertEqual(code, 0, err)
         return calls
@@ -99,7 +100,7 @@ class SetupTest(unittest.TestCase):
 
 class SayTest(unittest.TestCase):
     def test_answer_from_background_process(self):
-        with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer:
+        with mock.patch("bormotograf.client.server.answer", return_value={"ok": True}) as answer:
             code, out, _ = run("say", "привет", "мир", "--speed", "1.2", env={"BORMO_SPEAKER": "наушники"})
         self.assertEqual(code, 0)
         self.assertEqual(out, "")
@@ -108,44 +109,44 @@ class SayTest(unittest.TestCase):
                          ("привет мир", "piper", 1.2, "наушники"))  # выход из переменной - здесь, не в процессе
 
     def test_interrupted_and_note_printed(self):
-        with mock.patch("bormotograf.server.answer",
+        with mock.patch("bormotograf.client.server.answer",
                         return_value={"ok": True, "interrupted": True, "note": "микрофон не выключился"}):
             _, out, _ = run("say", "--mute-mic", "текст")
         self.assertIn("внимание: микрофон не выключился", out)
         self.assertIn(cli.INTERRUPTED, out)
 
     def test_without_background_process_says_itself(self):
-        with mock.patch("bormotograf.server.answer", return_value=None), \
-                mock.patch("bormotograf.talk.say") as say:
+        with mock.patch("bormotograf.client.server.answer", return_value=None), \
+                mock.patch("bormotograf.commands.talk.say") as say:
             run("say", "--voice", "denis", stdin="из канала\n")
         self.assertEqual(say.call_args.args[:3], ("из канала\n", "piper", "denis"))
 
     def test_note_without_background_process(self):
         """--mute-mic не выключил микрофон и без фонового процесса - строка для агента в stdout (#141)."""
-        with mock.patch("bormotograf.server.answer", return_value=None), \
-                mock.patch("bormotograf.talk.say", return_value="микрофон не выключился"):
+        with mock.patch("bormotograf.client.server.answer", return_value=None), \
+                mock.patch("bormotograf.commands.talk.say", return_value="микрофон не выключился"):
             code, out, _ = run("say", "--mute-mic", "текст")
         self.assertEqual(code, 0)
         self.assertIn("внимание: микрофон не выключился", out)
 
     def test_voice_chooses_engine_and_silero_installs_here(self):
-        with mock.patch("bormotograf.server.answer", return_value={"ok": True}) as answer, \
-                mock.patch("bormotograf.uvtool.ensure_torch") as torch, \
-                mock.patch("bormotograf.tts.silero_model") as model:
+        with mock.patch("bormotograf.client.server.answer", return_value={"ok": True}) as answer, \
+                mock.patch("bormotograf.system.uvtool.ensure_torch") as torch, \
+                mock.patch("bormotograf.voice.tts.silero_model") as model:
             run("say", "--voice", "xenia", "текст")
         self.assertEqual(answer.call_args.kwargs["engine"], "silero")
         torch.assert_called_once()
         model.assert_called_once()
 
     def test_dry_run_and_empty_text(self):
-        with mock.patch("bormotograf.server.answer") as answer:
+        with mock.patch("bormotograf.client.server.answer") as answer:
             code, out, _ = run("say", "-n", "Встреча 4 декабря")
             self.assertEqual((code, out), (0, "Встреча четвёртого декабря\n"))
             run("say", stdin="  \n")
         answer.assert_not_called()
 
     def test_errors(self):
-        with mock.patch("bormotograf.server.answer") as answer:
+        with mock.patch("bormotograf.client.server.answer") as answer:
             code, _, _ = run("say", "-o", "ответ.txt", "текст")
             self.assertIn("-o: файл звука", str(code))
             code, _, _ = run("say", "-o", os.path.join(os.sep, "нет-такого-каталога", "ответ.ogg"), "текст")
@@ -162,7 +163,7 @@ class CommandsTest(unittest.TestCase):
         self.assertIn("BORMO_ASR=large", err)
 
     def test_chat_options(self):
-        with mock.patch("bormotograf.talk.chat") as chat:
+        with mock.patch("bormotograf.commands.talk.chat") as chat:
             run("chat", "--interrupt", "--typing", "--speech-events", "--asr", "ru", env={"BORMO_MIC": "гарнитура"})
         mic, host, out, flags, interrupt, voice, speech = chat.call_args.args
         self.assertEqual((mic, host, out, flags, interrupt, voice, speech),
@@ -174,35 +175,35 @@ class CommandsTest(unittest.TestCase):
                                  (("chat", "--mic-gain", "off"), {}, ["nogain"]),
                                  (("chat",), {"BORMO_MIC_GAIN": "system"}, ["sysgain"]),
                                  (("chat", "--mic-gain", "auto"), {"BORMO_MIC_GAIN": "off"}, [])):
-            with mock.patch("bormotograf.talk.chat") as chat:
+            with mock.patch("bormotograf.commands.talk.chat") as chat:
                 run(*args, env=env)
             self.assertEqual(chat.call_args.args[3], flags, (args, env))
-        with mock.patch("bormotograf.live.live") as live:
+        with mock.patch("bormotograf.commands.live.live") as live:
             run("live", "--mic-gain", "off")
         self.assertEqual(live.call_args.args[6], ["nogain"])
         code, _, _ = run("chat", env={"BORMO_MIC_GAIN": "громко"})
         self.assertIn("BORMO_MIC_GAIN=громко", str(code))
 
     def test_live_record_transcribe(self):
-        with mock.patch("bormotograf.live.live") as live:
+        with mock.patch("bormotograf.commands.live.live") as live:
             run("live", "--me", "Иван", "--them", "Анна", "-o", "звонок.txt")
         self.assertEqual(live.call_args.args[2:5], ("Иван", "Анна", "звонок.txt"))
-        with mock.patch("bormotograf.record.request_stop", return_value=1) as stop:
+        with mock.patch("bormotograf.commands.record.request_stop", return_value=1) as stop:
             code, _, _ = run("record", "--stop")
         self.assertEqual(code, 1)  # "запись не идёт"
         stop.assert_called_once()
-        with mock.patch("bormotograf.transcribe.transcribe") as transcribe:
+        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe:
             run("transcribe", "a.m4a", "b.mp3", "--plain", "--speakers", "--num-speakers", "3")
         self.assertEqual(transcribe.call_args.args[:4], (["a.m4a", "b.mp3"], False, True, 3))
 
     def test_serve_and_update(self):
-        with mock.patch("bormotograf.server.status", return_value=1) as status:
+        with mock.patch("bormotograf.client.server.status", return_value=1) as status:
             self.assertEqual(run("serve", "--status")[0], 1)
         status.assert_called_once()
         code, _, err = run("update", "0.6.0", "--check-period", "1w")
         self.assertEqual(code, 2)
         self.assertIn("--check-period - без версии", err)
-        with mock.patch("bormotograf.update.run", return_value=0) as update:
+        with mock.patch("bormotograf.commands.update.run", return_value=0) as update:
             self.assertEqual(run("update", "0.6.0")[0], 0)
         self.assertEqual(update.call_args.args[1], "0.6.0")
 

@@ -105,23 +105,43 @@ root_package = "bormotograf"
 name = "Слои bormotograf"
 type = "layers"
 containers = ["bormotograf"]
-# сверху вниз; ":" - модули одного слоя: могут импортировать друг друга, но без циклов
+# сверху вниз; ":" - одного слоя: могут импортировать друг друга, но без циклов
 layers = [
     "cli",
-    "mcp",
-    # команды
-    "agents : mcpsetup : report : update : stopall : check : live : record : avrecord : talk : agentscan",
+    "mcp : clihelp",
+    "commands",
     # фоновый процесс изнутри
-    "daemon : hub : capture",
-    # обработка: распознавание, голоса, синтез, эхо, усиление микрофона
-    "transcribe : speakers : tts : playback : echo : audiofile : stt : speech : micvolume",
-    # клиент фонового процесса
-    "server",
-    "supervisor",
+    "service",
+    # обработка: распознавание, голоса, синтез, эхо, громкость микрофона
+    "voice",
+    # клиент фонового процесса и сторож
+    "client",
     # устройства и система
-    "audio : remote : mute : native : journal : sysmute : wayland : procs",
+    "system",
     # основа
-    "models : config : pcm : testing : uvtool : ssh",
+    "core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Слои обработки голоса"
+type = "layers"
+containers = ["bormotograf.voice"]
+layers = [
+    "transcribe",
+    "speakers : tts : playback : echo : micvolume",
+    "audiofile",
+    "stt : speech",
+]
+
+[[tool.importlinter.contracts]]
+name = "Слои устройств и системы"
+type = "layers"
+containers = ["bormotograf.system"]
+layers = [
+    "mute",
+    "audio",
+    "remote",
+    "native : journal : sysmute : wayland : procs : ssh : uvtool",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

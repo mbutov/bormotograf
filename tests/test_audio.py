@@ -15,7 +15,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import audio, mute, native
+from bormotograf.system import audio, mute, native
 
 
 def device(id, name, loopback=False):
@@ -226,7 +226,7 @@ class SshFramesTest(unittest.TestCase):
             ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
             got = []
             with mock.patch.dict(os.environ, {"PATH": f"{tmp}{os.pathsep}{os.environ['PATH']}"}), \
-                    mock.patch("bormotograf.remote.helper", return_value="/fake/bormotograf"), \
+                    mock.patch("bormotograf.system.remote.helper", return_value="/fake/bormotograf"), \
                     self.assertRaises(SystemExit) as e:
                 got.extend(audio.ssh_frames("laptop", threading.Event()))  # до обрыва - остаются
         self.assertEqual(sum(len(f) for f in got) // audio.FRAME, 3200 // audio.FRAME)  # 10 блоков по 20 мс
@@ -303,7 +303,7 @@ class SshPlayTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"PATH": f"{self.tmp.name}{os.pathsep}{os.environ['PATH']}"})
         patcher.start()
         self.addCleanup(patcher.stop)
-        helper = mock.patch("bormotograf.remote.helper", return_value="/fake/bormotograf")
+        helper = mock.patch("bormotograf.system.remote.helper", return_value="/fake/bormotograf")
         helper.start()
         self.addCleanup(helper.stop)
 

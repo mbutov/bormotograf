@@ -9,7 +9,8 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import check, stt
+from bormotograf.commands import check
+from bormotograf.voice import stt
 
 
 class EnvelopeTest(unittest.TestCase):
@@ -71,8 +72,8 @@ class RunTest(unittest.TestCase):
                 mock.patch.object(check.audio, "microphone", return_value=SimpleNamespace(name="Гарнитура")), \
                 mock.patch.object(check.audio, "frames", side_effect=frames), \
                 mock.patch.object(check.audio, "play", side_effect=play), \
-                mock.patch("bormotograf.tts.engine", return_value=synth), \
-                mock.patch("bormotograf.server.RemoteRecognizer", return_value=recognize), \
+                mock.patch("bormotograf.voice.tts.engine", return_value=synth), \
+                mock.patch("bormotograf.client.server.RemoteRecognizer", return_value=recognize), \
                 mock.patch.object(check, "NOISE_S", 0.3), redirect_stdout(out):
             self.assertEqual(check.run(listen_s=2.0), 0)
         return out.getvalue()

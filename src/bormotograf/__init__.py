@@ -2,6 +2,9 @@
 
 import re
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+PACKAGE_DIR = Path(__file__).resolve().parent  # скилл этой версии (skill/) и значок (assets/)
 
 try:  # версия - одна, из pyproject.toml через метаданные установленного пакета
     __version__ = version("bormotograf")

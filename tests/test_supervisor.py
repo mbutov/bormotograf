@@ -10,14 +10,17 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import hub, journal, stt, supervisor
+from bormotograf.client import supervisor
+from bormotograf.service import hub
+from bormotograf.system import journal
+from bormotograf.voice import stt
 from tests.test_hub import bursts
 
 # рабочий: первый запуск падает (код 1), второй - заказывает захват и выходит сам (код 0)
 WORKER = r"""
 import os, sys, time
 from pathlib import Path
-from bormotograf import supervisor
+from bormotograf.client import supervisor
 runs = Path(sys.argv[1]); n = int(runs.read_text()) + 1 if runs.exists() else 1; runs.write_text(str(n))
 if n == 1:
     supervisor.call({"cmd": "capture", "kind": "mic", "spec": None, "host": None, "path": sys.argv[2]})
@@ -31,7 +34,7 @@ sys.exit(0)
 LAUNCHED_WORKER = r"""
 import json, os, socket, sys, threading, time
 from pathlib import Path
-from bormotograf import supervisor
+from bormotograf.client import supervisor
 srv = socket.create_server(("127.0.0.1", 0))
 def answer():
     while True:
@@ -53,7 +56,7 @@ DUMMY_CAPTURE = [sys.executable, "-c", "import sys; sys.stdin.read()"]  # жив
 LEAVING_WORKER = r"""
 import sys, time
 from pathlib import Path
-from bormotograf import supervisor
+from bormotograf.client import supervisor
 runs = Path(sys.argv[1]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
 supervisor.call({"cmd": "leaving"})
 time.sleep(1.5)
@@ -209,7 +212,8 @@ class AdoptTest(unittest.TestCase):
 
         Раньше они уходили раньше ответа: клиент принимал первую фразу за отказ и после перезапуска
         рабочего процесса не мог переподключиться именно тогда, когда было что досылать."""
-        from bormotograf import daemon, server
+        from bormotograf.client import server
+        from bormotograf.service import daemon
 
         def no_device(*args, **kwargs):
             raise AssertionError("новое устройство открываться не должно")
@@ -251,7 +255,8 @@ class AdoptTest(unittest.TestCase):
 class MainExitTest(unittest.TestCase):
     def test_own_supervisor_json_removed_on_exit(self):
         """Сторож при выходе убирает свой supervisor.json, а не падает (#81)."""
-        from bormotograf import models, mute
+        from bormotograf.core import models
+        from bormotograf.system import mute
 
         class FakeSupervisor:
             port, key = 1, "k"

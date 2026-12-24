@@ -7,7 +7,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import agents, agentscan
+from bormotograf.commands import agents, agentscan
+
+PACKAGED_SKILL = agents.packaged_skill  # настоящая: в AgentsTest она подменена
 
 SKILL = """---
 name: {name}
@@ -144,11 +146,9 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(any("bormotograf.mcpb" in line for line in lines))
 
     def test_packaged_skill_in_sources(self):
-        with mock.patch.object(agents, "packaged_skill", wraps=agents.packaged_skill):
-            pass
-        found = Path(agents.__file__).resolve().parents[2] / "skills" / "bormo" / "SKILL.md"
-        self.assertTrue(found.is_file())
-        self.assertEqual(agents.skill_version(found), agents.skill_version(found))  # читается
+        found = PACKAGED_SKILL()  # в исходниках скилл - skills/bormo, вне пакета
+        self.assertEqual(found, Path(__file__).resolve().parents[1] / "skills" / "bormo" / "SKILL.md")
+        self.assertIsNotNone(agents.skill_version(found))
 
 
 class UpdateRunTest(unittest.TestCase):
@@ -157,7 +157,8 @@ class UpdateRunTest(unittest.TestCase):
     def run_update(self, **kw):
         import io
 
-        from bormotograf import update, uvtool
+        from bormotograf.commands import update
+        from bormotograf.system import uvtool
 
         with mock.patch.object(update, "fetch_versions", return_value=["0.12.0", "0.13.0"]), \
                 mock.patch.object(update, "_remember"), mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
@@ -165,7 +166,7 @@ class UpdateRunTest(unittest.TestCase):
                 mock.patch.object(uvtool, "torch_installed", return_value=False), \
                 mock.patch.object(uvtool, "uv_env", return_value={}), \
                 mock.patch.object(uvtool, "uv_output", return_value="/home/u/.local/bin\n"), \
-                mock.patch.object(update.sys, "platform", "linux"), mock.patch("bormotograf.server.stop"), \
+                mock.patch.object(update.sys, "platform", "linux"), mock.patch("bormotograf.client.server.stop"), \
                 mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
                 mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(update.run("0.12.0", **kw), 0)

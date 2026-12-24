@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from bormotograf import models
+from bormotograf.core import models
 
 
 def remote_file(path, data, lfs):
@@ -106,7 +106,7 @@ class DownloadTest(unittest.TestCase):
         # голоса Piper 1.5 - с Hugging Face, но сверяются сами: файл модели меняется при переводе
         self.assertEqual(sorted(models.PIPER_SHA256),
                          sorted(n for n, m in models.VOICES.items() if m[0].repo == models.PIPER_REPO))
-        from bormotograf import tts
+        from bormotograf.voice import tts
 
         self.assertTrue(tts.SILERO_URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
 

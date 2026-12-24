@@ -6,7 +6,9 @@ import os
 import sys
 import traceback
 
-from . import clihelp, installed_version, mcpsetup, models
+from . import clihelp, installed_version
+from .commands import mcpsetup
+from .core import models
 
 INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
 
@@ -91,8 +93,8 @@ def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
     if speakers or full:
         models.embedding()
     if silero or full or any(v in models.SILERO_VOICES for v in voices):
-        from . import uvtool
-        from .tts import silero_model
+        from .system import uvtool
+        from .voice.tts import silero_model
 
         uvtool.ensure_torch()
         silero_model()
@@ -105,7 +107,7 @@ def main():
     except (SystemExit, KeyboardInterrupt, BrokenPipeError):  # сообщение пользователю, Ctrl+C, | head
         raise
     except Exception as e:  # noqa: BLE001 - любая непойманная ошибка: в errors.log и подсказка (#166)
-        from .report import record_error
+        from .commands.report import record_error
 
         path = record_error(sys.argv[1:], e)
         traceback.print_exc()
@@ -293,7 +295,7 @@ def _main():
     if args.command in ("help", "man"):
         sys.exit(_help(parser, args))
     _prepare(parser, args)
-    from . import update
+    from .commands import update
 
     if args.command == "update":
         sys.exit(_update(parser, args))
@@ -336,7 +338,7 @@ def _prepare(parser, args):
 
 
 def _update(parser, args):
-    from . import update
+    from .commands import update
 
     if args.check_period is not None:
         if args.target:
@@ -355,7 +357,7 @@ def _setup(parser, args):
 
 
 def _devices(parser, args):
-    from .audio import list_devices, remember
+    from .system.audio import list_devices, remember
 
     if args.set_mic or args.set_speaker or args.reset:
         for line in remember(args.set_mic, args.set_speaker, args.reset):
@@ -365,7 +367,7 @@ def _devices(parser, args):
 
 
 def _check(parser, args):
-    from .check import run
+    from .commands.check import run
 
     if not 1 <= args.seconds <= 60:
         parser.error("--seconds - от 1 до 60")
@@ -373,9 +375,9 @@ def _check(parser, args):
 
 
 def _say(parser, args):
-    from . import server
-    from .speech import speakable
-    from .tts import resolve
+    from .client import server
+    from .voice.speech import speakable
+    from .voice.tts import resolve
 
     args.engine, args.voice = resolve(args.engine, args.voice)
     text = " ".join(args.text) or sys.stdin.read()
@@ -384,8 +386,8 @@ def _say(parser, args):
         return
     out = _say_target(args.out)
     if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
-        from . import uvtool
-        from .tts import silero_model
+        from .system import uvtool
+        from .voice.tts import silero_model
 
         uvtool.ensure_torch()
         silero_model()
@@ -399,7 +401,7 @@ def _say(parser, args):
         if answer is None:
             written.cancel()
     if answer is None:
-        from .talk import say
+        from .commands.talk import say
 
         answer = {"note": say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic,
                               args.mic)}
@@ -413,8 +415,8 @@ def _say_target(out):
     """-o: полный путь файла звука или None; не звук или занят - SystemExit."""
     if not out:
         return None
-    from . import server
-    from .tts import AUDIO_SUFFIXES
+    from .client import server
+    from .voice.tts import AUDIO_SUFFIXES
 
     out = os.path.abspath(out)
     if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
@@ -424,27 +426,27 @@ def _say_target(out):
 
 
 def _serve(parser, args):
-    from . import server
+    from .client import server
 
     if args.stop:
         return server.stop()
     if args.status:
         return server.status()
     if args.foreground:
-        from .daemon import serve
+        from .service.daemon import serve
 
         return serve(args.idle)
     return server.start(args.idle)
 
 
 def _stop(parser, args):
-    from .stopall import stop_all
+    from .commands.stopall import stop_all
 
     return stop_all()
 
 
 def _chat(parser, args):
-    from .talk import chat
+    from .commands.talk import chat
 
     if args.voice:
         models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
@@ -452,39 +454,39 @@ def _chat(parser, args):
 
 
 def _live(parser, args):
-    from .live import live
+    from .commands.live import live
 
     live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh, mic_flags(args))
 
 
 def _record(parser, args):
-    from .record import record, request_stop
+    from .commands.record import record, request_stop
 
     return request_stop() if args.stop else record(args.setup, args.out)
 
 
 def _transcribe(parser, args):
-    from .transcribe import transcribe
+    from .voice.transcribe import transcribe
 
     transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
 
 
 def _speakers(parser, args):
-    from .speakers import show
+    from .voice.speakers import show
 
     with _readable(args.transcript):
         show(args.transcript, args.examples)
 
 
 def _name(parser, args):
-    from .speakers import name
+    from .voice.speakers import name
 
     with _readable(args.transcript):
         name(args.transcript, args.pairs)
 
 
 def _voices(parser, args):
-    from .speakers import add_voice, list_voices
+    from .voice.speakers import add_voice, list_voices
 
     if args.add:
         with _readable(args.add[1]):
@@ -494,13 +496,13 @@ def _voices(parser, args):
 
 
 def _agents(parser, args):
-    from .agents import run
+    from .commands.agents import run
 
     return run(args.update, args.install_skill, args.install_mcp)
 
 
 def _report(parser, args):
-    from .report import run
+    from .commands.report import run
 
     return run(args.out, args.open, args.idea)
 

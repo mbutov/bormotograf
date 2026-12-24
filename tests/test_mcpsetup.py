@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import agentscan, mcpsetup
+from bormotograf.commands import agentscan, mcpsetup
 
 SKILL = '---\nname: bormo\ndescription: тест\nmetadata:\n  version: "0.14.0"\n---\n'
 

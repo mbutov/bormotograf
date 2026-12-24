@@ -8,8 +8,8 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import audiofile, stt, transcribe
-from bormotograf.transcribe import Report, free_path
+from bormotograf.voice import audiofile, stt, transcribe
+from bormotograf.voice.transcribe import Report, free_path
 
 
 class Stream(io.StringIO):
@@ -83,7 +83,7 @@ class ResamplerTest(unittest.TestCase):
         """Потоки до и после трёх записей и чтений wav и ogg, сборщик циклов выключен."""
         import gc
 
-        from bormotograf import tts
+        from bormotograf.voice import tts
 
         gc.collect()
         gc.disable()
@@ -241,7 +241,7 @@ class SaidTest(unittest.TestCase):
         import os
         import time
 
-        from bormotograf import playback
+        from bormotograf.voice import playback
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()

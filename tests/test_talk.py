@@ -10,7 +10,8 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import stt, talk
+from bormotograf.commands import talk
+from bormotograf.voice import stt
 
 
 class PrintEventsTest(unittest.TestCase):
@@ -30,7 +31,7 @@ class PrintEventsTest(unittest.TestCase):
 
 class LivePrintTest(unittest.TestCase):
     def test_labels_from_sources(self):
-        from bormotograf import live
+        from bormotograf.commands import live
 
         events = [{"t": 0.0, "who": "out", "text": "добрый день"}, {"t": 1.0, "who": "mic", "text": "привет"}]
         with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err, \

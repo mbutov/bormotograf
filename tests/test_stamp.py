@@ -2,7 +2,7 @@
 
 import unittest
 
-from bormotograf.transcribe import stamp
+from bormotograf.voice.transcribe import stamp
 
 
 class StampTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class NoAudioTest(unittest.TestCase):
         """Запись экрана без звука - сообщение, а не IndexError из декодера."""
         from unittest import mock
 
-        from bormotograf import audiofile, transcribe
+        from bormotograf.voice import audiofile, transcribe
 
         with mock.patch.object(audiofile, "track_titles", return_value=[]):
             with self.assertRaises(SystemExit) as caught:

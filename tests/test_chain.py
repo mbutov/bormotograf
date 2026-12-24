@@ -1,6 +1,6 @@
 """Связка целиком: настоящие сторож, рабочий процесс, процессы захвата и клиенты chat и say.
 
-Устройства и модели подменены (bormotograf.testing): микрофон - файл со вспышками
+Устройства и модели подменены (bormotograf.core.testing): микрофон - файл со вспышками
 речи, распознавание - "фраза N", воспроизведение - без звука. Главные ошибки
 ревью (#2, #3, #4, #6) сидели на стыках процессов, которые модульные тесты обходят.
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf import models
+from bormotograf.core import models
 from tests.test_hub import bursts
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")

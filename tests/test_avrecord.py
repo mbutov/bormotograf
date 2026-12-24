@@ -13,7 +13,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import avrecord, record
+from bormotograf.commands import avrecord, record
 
 RATE = 48000
 SETTINGS = {**record.DEFAULTS, "mix": True}

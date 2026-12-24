@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import audio, native
+from bormotograf.system import audio, native
 
 HELPER = """#!{python}
 # подменный помощник: тот же протокол - float32 моно в stdout, пока открыт stdin
@@ -259,7 +259,7 @@ class AppDeviceTest(unittest.TestCase):
             recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
         self.assertIsInstance(recorder, native.StreamRecorder)
         self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", sys.executable, "-m",
-                                        "bormotograf.capture", "stream", "73", "16000"])
+                                        "bormotograf.service.capture", "stream", "73", "16000"])
         self.mic.recorder.assert_not_called()
 
     def test_helper_mic(self):

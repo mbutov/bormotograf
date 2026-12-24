@@ -6,7 +6,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import remote
+from bormotograf.system import remote
 
 
 def speech_with_pauses(rate, phrases_s, pause_s=0.3):
@@ -91,14 +91,14 @@ class DeliverTest(unittest.TestCase):
 
 class PlatformTest(unittest.TestCase):
     def test_unknown_platform_reported(self):
-        with mock.patch("bormotograf.native.path", return_value=None), self.assertRaises(SystemExit) as e:
+        with mock.patch("bormotograf.system.native.path", return_value=None), self.assertRaises(SystemExit) as e:
             remote._binary_for("Darwin", "arm64")
         self.assertIn("Darwin", str(e.exception.code))
 
     def test_wheel_binary_of_installed_version(self):
         with mock.patch.object(remote, "version", return_value="0.13.0"), \
                 mock.patch.object(remote, "_download_wheel_binary") as download, \
-                mock.patch("bormotograf.models.home") as home:
+                mock.patch("bormotograf.core.models.home") as home:
             import tempfile
             from pathlib import Path
 

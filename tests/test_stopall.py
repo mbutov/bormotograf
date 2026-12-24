@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import procs, stopall
+from bormotograf.commands import stopall
+from bormotograf.system import procs
 
 APP = "/Users/u/Library/Application Support/bormotograf/Бормотограф.app/Contents/MacOS/bormotograf"
 
@@ -18,12 +19,12 @@ class IsBormoTest(unittest.TestCase):
     def test_bormo_processes(self):
         for exe, line in [
             ("bormo", "/usr/bin/python3 /home/u/.local/bin/bormo chat"),  # Linux: comm скрипта
-            ("python3", "/usr/bin/python3 -m bormotograf.supervisor --idle 30"),
+            ("python3", "/usr/bin/python3 -m bormotograf.client.supervisor --idle 30"),
             ("/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
              "/opt/homebrew/bin/python3.13 /Users/u/.local/bin/bormo live -o x.txt"),
             ("python.exe", '"C:\\Users\\u\\venv\\Scripts\\python.exe" "C:\\Users\\u\\venv\\Scripts\\bormo.exe" chat'),
             ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" record'),
-            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.capture stream"),
+            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.service.capture stream"),
             ("bormotograf.exe", '"C:\\venv\\Lib\\site-packages\\bormotograf_native\\bormotograf.exe" mic --aec'),
             ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf serve"),  # uvx bormotograf
         ]:
@@ -51,7 +52,7 @@ class IsBormoTest(unittest.TestCase):
     def test_paths_with_spaces(self):
         """Путь к Python или к bormo с пробелом: в Linux аргументы в кавычках, в macOS ps - как есть (#130)."""
         py = "/home/John Smith/.local/share/uv/tools/bormotograf/bin/python"
-        self.assertTrue(procs.is_bormo("python", f'"{py}" -m bormotograf.supervisor'))
+        self.assertTrue(procs.is_bormo("python", f'"{py}" -m bormotograf.client.supervisor'))
         self.assertTrue(procs.is_bormo(py, f"{py} -m bormotograf.cli serve --foreground"))
         self.assertTrue(procs.is_bormo("python3", 'python3 "/Users/John Smith/.local/bin/bormo" chat'))
         self.assertTrue(procs.is_mcp(py, f"{py} -m bormotograf mcp"))
@@ -61,7 +62,7 @@ class IsBormoTest(unittest.TestCase):
 
     def test_python_options_before_script(self):
         for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
-                     "python3 -I -W ignore -m bormotograf.capture stream",
+                     "python3 -I -W ignore -m bormotograf.service.capture stream",
                      "python3 -mbormotograf.supervisor"]:
             self.assertTrue(procs.is_bormo("python3", line), line)
 
@@ -93,7 +94,7 @@ class TargetsTest(unittest.TestCase):
         (20, 1, "bormo", "python3 /bin/bormo record"),
         (21, 20, "ffmpeg", "ffmpeg -i tcp://127.0.0.1:5000 fd:"),  # потомок - тоже
         (30, 1, "bormo", "python3 /bin/bormo mcp"),  # клиент держит
-        (31, 30, "python3", "python3 -m bormotograf.supervisor"),
+        (31, 30, "python3", "python3 -m bormotograf.client.supervisor"),
         (40, 1, "bormo", "python3 /bin/bormo chat"),
         (41, 40, "bormotograf", "/venv/lib/bormotograf_native/bormotograf mic --rate 16000"),
         (50, 1, "firefox", "firefox"),
@@ -123,8 +124,8 @@ class ProcessesTest(unittest.TestCase):
 
             # остановка - только подменного: настоящие процессы bormo на этой машине не трогать
             with mock.patch.object(procs, "processes", return_value=[r for r in table if r[0] == proc.pid]), \
-                    mock.patch("bormotograf.record.running", return_value=None), \
-                    mock.patch("bormotograf.server.stop") as server_stop, \
+                    mock.patch("bormotograf.commands.record.running", return_value=None), \
+                    mock.patch("bormotograf.client.server.stop") as server_stop, \
                     mock.patch.object(stopall, "GRACE_S", 0.5):  # свой потомок до wait - зомби, "жив"
                 self.assertEqual(stopall.stop_all(), 0)
             server_stop.assert_called_once_with(quiet=True)

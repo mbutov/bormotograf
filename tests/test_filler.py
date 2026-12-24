@@ -4,8 +4,8 @@ import unittest
 
 import numpy as np
 
-from bormotograf import stt
-from bormotograf.stt import is_filler, is_noise
+from bormotograf.voice import stt
+from bormotograf.voice.stt import is_filler, is_noise
 
 NOISE = ["Mm-hmm.", "Okay.", "Ohh.", "Yep.", "The.", "Thank you.", "Let me show.", "Which is.", "Do you.",
          "Ohh, I'm not gon"]  # хвост эха после фразы пользователя (Windows, live)

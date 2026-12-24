@@ -11,7 +11,8 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import models, speakers
+from bormotograf.core import models
+from bormotograf.voice import speakers
 
 A, B = np.eye(4, dtype=np.float32)[:2]
 

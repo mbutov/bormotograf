@@ -1787,66 +1787,66 @@ uv sync
 
 * [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
   команды и параметры.
-* [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stt.py) -
+* [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
   распознавание, нарезка потока на фразы, отсев шума.
-* [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/tts.py) -
+* [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
   синтез Piper и Silero.
-* [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speech.py) -
+* [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу.
-* [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audio.py) -
+* [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
   устройства, запись, воспроизведение.
-* [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/remote.py) -
+* [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
   звук другой машины (`--ssh`): доставка помощника, ответ кусками,
   микрофон с отметками её времени.
-* [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/server.py) -
+* [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) -
   фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
-  [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/daemon.py) - он же изнутри: очереди озвучки и
+  [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - он же изнутри: очереди озвучки и
   распознавания, подписки.
-* [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/supervisor.py) -
+* [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/supervisor.py) -
   сторож фонового процесса: перезапуск рабочего, процессы захвата.
-* [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/stopall.py) -
+* [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/stopall.py) -
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
-  [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/procs.py) - как узнать процесс bormo.
-* [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/hub.py) -
+  [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/procs.py) - как узнать процесс bormo.
+* [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py) -
   звук в фоновом процессе: подписки `chat` и `live`, фразы.
-* [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/echo.py) -
+* [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) -
   эхо: подавитель WebRTC AEC3, сыгранное агентом, перебивание, эхо
   собеседника на дорожках записи.
-* [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/playback.py) -
+* [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
   записи выбрасывает подсказки агента.
-* [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/capture.py),
-  [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/journal.py) -
+* [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/capture.py),
+  [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
   процесс захвата звука и журнал, в который он пишет.
-* [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mute.py),
-  [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/sysmute.py) -
+* [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/mute.py),
+  [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/sysmute.py) -
   `say --mute-mic`: микрофон выключен на время фразы;
   sysmute.py - ещё и громкость входа в Windows и macOS.
-* [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/micvolume.py) -
+* [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/micvolume.py) -
   `--mic-gain system`: подстройка громкости входа в системе.
-* [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/talk.py) -
+* [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py) -
   `chat` и `say`, очередь ответов.
-* [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/live.py) -
+* [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py) -
   расшифровка звонка.
-* [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/transcribe.py) -
+* [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py) -
   распознавание файлов, запись по дорожкам, отсев эха;
-  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/audiofile.py) - чтение звука из файлов, дорожки записи.
-* [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/record.py) -
+  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов, дорожки записи.
+* [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py) -
   запись звонка через ffmpeg,
-  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/avrecord.py) -
+  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
   в macOS без него.
-* [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/speakers.py) -
+* [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py) -
   разметка по говорящим, справочник голосов.
 * [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
   MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
-* [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/update.py) -
+* [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py) -
   проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/uvtool.py) - поиск uv и установка torch для Silero.
-* [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/models.py) -
+  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка torch для Silero.
+* [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py) -
   где лежат модели и откуда скачиваются.
-* [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/config.py) -
+* [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/config.py) -
   настройки пользователя (`config.json`).
-* [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/native.py),
+* [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormotograf` на Rust (пакет `bormotograf-native`): то, что требует API
   системы: звук выхода в macOS 14.2+, экран в macOS 12.3+, микрофон,
@@ -1868,7 +1868,7 @@ uv sync
   `PYTHONPATH=src uvx --from import-linter==2.18 lint-imports` (см. ниже).
   `test_chain.py` - связка целиком: настоящие сторож, рабочий процесс и
   клиенты с подменными устройствами и моделями
-  ([testing.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/testing.py),
+  ([testing.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/testing.py),
   переменные `BORMO_TEST_AUDIO`, `BORMO_TEST_MODELS`).
   Тесты не требуют звуковых устройств и не зависят от системы:
   доступ к устройствам проверяется на подменах, а обработка звука -
@@ -1884,27 +1884,32 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 
 ### Слои модулей
 
-Модуль импортирует только модули своего слоя и слоёв ниже, в том числе
-внутри функций.
+Модули лежат в пакетах по слоям.
+Модуль импортирует только свой пакет и пакеты ниже, в том числе внутри
+функций.
 Слои сверху вниз:
 
-* `cli`, затем `mcp` - вход: команды и MCP-сервер;
-* команды: `agents`, `mcpsetup`, `report`, `update`, `stopall`, `check`,
-  `live`, `record`, `avrecord`, `talk`, `agentscan`;
-* фоновый процесс изнутри: `daemon`, `hub`, `capture`;
-* обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
-  `audiofile`;
-* клиент фонового процесса: `server`;
-* сторож: `supervisor`;
-* устройства и система: `audio`, `remote`, `mute`, `micvolume`, `native`,
-  `journal`, `sysmute`, `wayland`, `procs`;
-* основа: `models`, `config`, `stt`, `speech`, `testing`, `uvtool`, `ssh`.
+* верх `bormotograf` - вход: `cli` (команды), `mcp` (MCP-сервер),
+  `clihelp`;
+* `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
+  `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
+* `service` - фоновый процесс изнутри: `daemon`, `hub`, `capture`;
+* `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
+  `micvolume`, `audiofile`, `stt`, `speech`;
+* `client` - клиент фонового процесса и сторож: `server`, `supervisor`;
+* `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
+  `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`;
+* `core` - основа: `models`, `config`, `pcm`, `testing`.
 
-Модули одного слоя могут импортировать друг друга, но не по кругу.
+Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
+сверху вниз.
+Модули одного пакета могут импортировать друг друга, но не по кругу.
 Слои и запрет циклов записаны контрактами import-linter в `pyproject.toml`
 и проверяются в CI.
 Новой зависимости вверх по слоям или по кругу быть не должно: общее
 переносится в модуль ниже.
+Новый модуль в контракт вписывать не надо, если он ложится в слой своего
+пакета.
 
 Сложность функций проверяет ruff: ветвления (`C901` до 15, `PLR0912` до
 20) и длина (`PLR0915` до 80 операторов).

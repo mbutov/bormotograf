@@ -650,7 +650,7 @@ class Server:
             if "ошибка bormo записана" in text:  # команда упала: предложить сообщить (#166)
                 text += f"\n{REPORT_HINT}"
         except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
-            from .report import record_error
+            from .commands.report import record_error
 
             record_error(["mcp", name], e)
             text, error = f"{type(e).__name__}: {e}\n{REPORT_HINT}", True
@@ -678,7 +678,7 @@ class Server:
     # --- инструменты ------------------------------------------------------
 
     def say(self, call, text, voice=None, engine=None, speed=1.0, out=None, mute_mic=False):
-        from .speech import speakable
+        from .voice.speech import speakable
 
         # пустой текст или только эмодзи, разметка, ссылки молча не звучали, а ответ был "сказано" (#145)
         if not speakable(text).strip():
@@ -788,7 +788,7 @@ class Server:
         # name правит файл на месте: только расшифровка bormo, а не любой текст (#138)
         if path.suffix.lower() not in TEXT_SUFFIXES:
             raise ToolError(f"transcript - расшифровка {'/'.join(TEXT_SUFFIXES)}: {path}")
-        from . import speakers
+        from .voice import speakers
 
         try:
             if not speakers.is_transcript(path):

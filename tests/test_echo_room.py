@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from bormotograf import echo, hub, stt
+from bormotograf.service import hub
+from bormotograf.voice import echo, stt
 from tests.room import ROOMS, Room
 from tests.test_hub import voiced
 
@@ -127,7 +128,7 @@ class RecordingRoomTest(unittest.TestCase):
 
     def test_cancel_echo(self):
         """Короткая запись: пользователь сказал одну фразу поверх собеседника."""
-        from bormotograf.echo import cancel_echo
+        from bormotograf.voice.echo import cancel_echo
 
         out, near = agent(), user()
         for name, room in ROOMS.items():
@@ -142,7 +143,7 @@ class RecordingRoomTest(unittest.TestCase):
     def test_cancel_echo_double_talk(self):
         """Пользователь говорит поверх собеседника каждые 1.5 с: по громкости эхо не отличить
         от наушников, подавитель всё равно вычитает его (#122) и голос сохраняет с первой фразы."""
-        from bormotograf.echo import cancel_echo
+        from bormotograf.voice.echo import cancel_echo
 
         total = 12.0
         out = voiced(list(np.arange(0.0, total - 0.5, 0.6)), total, 120, seed=4)
@@ -161,7 +162,7 @@ class RecordingRoomTest(unittest.TestCase):
 
     def test_headphones(self):
         """Наушники: эха нет, голос пользователя не тронут с первой фразы."""
-        from bormotograf.echo import cancel_echo
+        from bormotograf.voice.echo import cancel_echo
 
         out = agent()
         starts = [0.3, 1.8, 4.0]

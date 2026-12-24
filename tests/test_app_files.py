@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import audiofile, server, transcribe
+from bormotograf.client import server
+from bormotograf.voice import audiofile, transcribe
 
 
 class OutputFileTest(unittest.TestCase):

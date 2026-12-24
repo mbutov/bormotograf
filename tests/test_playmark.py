@@ -6,7 +6,8 @@ import time
 import unittest
 from unittest import mock
 
-from bormotograf import playback, talk
+from bormotograf.commands import talk
+from bormotograf.voice import playback
 
 
 class PlayMarkTest(unittest.TestCase):
@@ -47,7 +48,7 @@ class PlayMarkTest(unittest.TestCase):
         их читает (#136)."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
                 mock.patch.object(playback.audio, "play", return_value=False), \
-                mock.patch("bormotograf.server.trim"):
+                mock.patch("bormotograf.client.server.trim"):
             playback.play_marked([0.0] * 100, 100)
             playback.play_marked([0.0] * 100, 100, host="laptop")
             lines = (playback.state_dir() / "log").read_text().splitlines()
@@ -85,7 +86,7 @@ class SlowAnswerMarkTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}), \
                 mock.patch.object(playback, "MARK_SLACK_S", 0.2), mock.patch.object(playback, "MARK_KEEP_S", 0.05), \
-                mock.patch.object(playback.audio, "play", side_effect=slow_play), mock.patch("bormotograf.server.trim"):
+                mock.patch.object(playback.audio, "play", side_effect=slow_play), mock.patch("bormotograf.client.server.trim"):
             playback.play_marked([0.0] * 100, 10000, host="laptop")
             self.assertEqual(list(playback.state_dir().glob("now.*")), [])  # доиграл - отметки нет
         self.assertEqual(seen, [True])

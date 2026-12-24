@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from bormotograf import stt
+from bormotograf.voice import stt
 
 
 def cut(signal, typing=False, gain=False):

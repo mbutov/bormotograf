@@ -14,7 +14,9 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import micvolume, models, mute, stt
+from bormotograf.core import models
+from bormotograf.system import mute
+from bormotograf.voice import micvolume, stt
 
 PACTL = """#!/bin/sh
 # подменный pactl: громкость входа в файле, ответ - как у настоящего

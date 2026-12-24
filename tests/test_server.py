@@ -10,8 +10,8 @@ import time
 import unittest
 from pathlib import Path
 
-from bormotograf.daemon import LocalOnly, Server
-from bormotograf.server import Relay, _call
+from bormotograf.client.server import Relay, _call
+from bormotograf.service.daemon import LocalOnly, Server
 
 
 def call(server, message, wait=True):
@@ -230,7 +230,7 @@ class ServerTest(unittest.TestCase):
         """Соединение, которое молчит, не держит остальные запросы дольше срока на запрос."""
         from unittest import mock
 
-        from bormotograf import daemon
+        from bormotograf.service import daemon
 
         with mock.patch.object(daemon, "REQUEST_S", 0.3):
             self.start()
@@ -257,7 +257,7 @@ class SlowSubscriberTest(unittest.TestCase):
         import socket
         from unittest import mock
 
-        from bormotograf import daemon
+        from bormotograf.service import daemon
 
         sends = []
 
@@ -360,7 +360,7 @@ class OtherVersionTest(unittest.TestCase):
     """Процесс другой версии со слушающими клиентами не останавливается (#80)."""
 
     def setUp(self):
-        from bormotograf import server as srv
+        from bormotograf.client import server as srv
 
         self.srv = srv
         srv._gave_up, srv._why = False, None
@@ -458,7 +458,7 @@ class ConnectTest(unittest.TestCase):
         import tempfile
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         alive = iter([False, True, True, False])  # до запуска нет, поднялся, сдался
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}), \
@@ -478,7 +478,8 @@ class SpawnEnvTest(unittest.TestCase):
         import tempfile
         from unittest import mock
 
-        from bormotograf import models, server
+        from bormotograf.client import server
+        from bormotograf.core import models
 
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch.dict("os.environ", {"BORMO_MODELS": tmp, "BORMO_ASR": "ru", "BORMO_MIC": "x"}), \
@@ -499,7 +500,7 @@ class DetachTest(unittest.TestCase):
     def test_supervisor_is_not_child_of_client(self):
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         with tempfile.TemporaryDirectory() as tmp:
             seen = Path(tmp) / "ppid"
@@ -518,7 +519,7 @@ class DetachTest(unittest.TestCase):
     def test_say_not_repeated_after_lost_connection(self):
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         lost = server.ConnectionLost("фоновый процесс закрыл соединение")
         with mock.patch.object(server, "_connect", return_value={"port": 1, "key": "k"}), \
@@ -535,7 +536,7 @@ class FollowTest(unittest.TestCase):
     def test_sources_interleaved_and_reconnect(self):
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         calls = []
         first = [{"t": 10.0, "who": "out", "text": "a"}, {"t": 12.0, "who": "out", "text": "b"},
@@ -566,7 +567,7 @@ class TruncatedEventTest(unittest.TestCase):
         """Строка события оборвана посреди отправки: конец потока, а не трассировка (#137)."""
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
@@ -593,7 +594,7 @@ class StopTest(unittest.TestCase):
     def stop(self, exits_on, supervisor=True):
         from unittest import mock
 
-        from bormotograf import server
+        from bormotograf.client import server
 
         state = {"alive": True, "calls": []}
 
@@ -640,7 +641,8 @@ class OpenWaitTest(unittest.TestCase):
     def test_client_waits_longer_than_device_open(self):
         """Клиент ждёт первую строку дольше, чем фоновый процесс открывает устройство: иначе ошибка
         "устройство не открылось" не доходит, и chat молча слушает сам (#133)."""
-        from bormotograf import hub, server
+        from bormotograf.client import server
+        from bormotograf.service import hub
 
         self.assertGreater(server.OPEN_WAIT_S, 3 * hub.START_TIMEOUT_S + 5)  # 10 + закрытие 5 + 20
         # вторая подписка ждёт, пока первая откроет устройство, - и успевает ответить клиенту (#134)

@@ -1,7 +1,7 @@
 """Подготовка текста к синтезу: python -m unittest discover -s tests"""
 import unittest
 
-from bormotograf.speech import speakable
+from bormotograf.voice.speech import speakable
 
 CASES = {
     "Оплата ЖКУ через МФЦ.": "Оплата жэкэу через эмэфцэ.",
@@ -215,7 +215,7 @@ class SpeakableTest(unittest.TestCase):
         from contextlib import redirect_stderr
         from unittest import mock
 
-        from bormotograf import speech
+        from bormotograf.voice import speech
 
         real = speech.cardinal
 
@@ -235,7 +235,7 @@ class SpeakableTest(unittest.TestCase):
 
     def test_preposition_table_with_units(self):
         """Каждый предлог таблицы: число 1, 2, 5, 21 с единицей мужского и женского рода в нужном падеже."""
-        from bormotograf.speech import PREPOSITION_CASE
+        from bormotograf.voice.speech import PREPOSITION_CASE
 
         forms = {  # падеж: (рубли для 1, 2, 5, 21), (минуты для 1, 2, 5, 21)
             "genitive": (("одного рубля", "двух рублей", "пяти рублей", "двадцати одного рубля"),

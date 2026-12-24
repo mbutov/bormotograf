@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import speakers
-from bormotograf.server import trim
+from bormotograf.client.server import trim
+from bormotograf.voice import speakers
 
 
 class CleanupTest(unittest.TestCase):
@@ -44,7 +44,7 @@ class CleanupTest(unittest.TestCase):
         import socket
         import threading
 
-        from bormotograf import models
+        from bormotograf.core import models
 
         srv = socket.create_server(("127.0.0.1", 0))
 
@@ -65,7 +65,7 @@ class CleanupTest(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "в Windows временный каталог пользователя свой")
     def test_journals_not_in_foreign_tmp_dir(self):
         """Без XDG_RUNTIME_DIR каталог журналов в /tmp берётся, только если он наш и не ссылка."""
-        from bormotograf import models
+        from bormotograf.core import models
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(tempfile, "gettempdir", return_value=tmp), \
                 mock.patch.dict("os.environ", {"BORMO_MODELS": str(Path(tmp) / "home"), "USER": "я"}):
@@ -82,7 +82,7 @@ class CleanupTest(unittest.TestCase):
     def test_concurrent_model_download(self):
         import threading
 
-        from bormotograf import models
+        from bormotograf.core import models
 
         def download(url, target, sha256=None):
             time.sleep(0.1)

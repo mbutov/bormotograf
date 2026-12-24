@@ -13,7 +13,9 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf import echo, hub, journal, stt
+from bormotograf.service import hub
+from bormotograf.system import journal
+from bormotograf.voice import echo, stt
 from tests.room import Room
 
 
@@ -547,7 +549,7 @@ class HubTest(unittest.TestCase):
         # "отпечаток" фразы - по её длине: короткая (0.6 с речи) - я, длинная (1.5 с) - коллега
         self.hub.embed = lambda samples: me if len(samples) < 1.6 * stt.RATE else other
         FakeCapture.signals = {"mic": bursts([0.5], 5.0) + bursts([2.5], 5.0, length_s=1.5, seed=7)}
-        with mock.patch("bormotograf.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
+        with mock.patch("bormotograf.voice.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
             with self.assertRaises(SystemExit):
                 self.hub.subscribe([("mic", None, None)], self.send, voice="Кто-то")
             mine, everything = [], []
@@ -567,7 +569,7 @@ class HubTest(unittest.TestCase):
         everything = self.wait_count(2, 15)
         self.assertEqual(len(everything), 2, everything)
         mine = []
-        with mock.patch("bormotograf.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
+        with mock.patch("bormotograf.voice.speakers.load_reference", return_value={"Я Сам": [me.tolist()]}):
             self.hub.subscribe([("mic", None, None)], mine.append, since=0, voice="Я Сам")
         self.assertEqual([e["t"] for e in mine], [everything[0]["t"]])
 
@@ -624,7 +626,7 @@ class HubTest(unittest.TestCase):
     def test_system_volume_follows_phrases(self):
         """--mic-gain system: регулятор громкости входа получает уровень каждой фразы и возвращает
         громкость, когда микрофон перестают слушать (#99)."""
-        from bormotograf import micvolume
+        from bormotograf.voice import micvolume
 
         made = []
 
@@ -669,7 +671,7 @@ class HubTest(unittest.TestCase):
 
     def test_cut_when_sound_stopped(self):
         """Перебили: образец обрезается не в момент обнаружения, а когда звук смолк, с буфером устройства (#86)."""
-        from bormotograf import audio
+        from bormotograf.system import audio
 
         stopped = []
         self.hub.on_interrupt = stopped.append
@@ -913,7 +915,7 @@ class HubTest(unittest.TestCase):
     def test_silent_mic_note(self):
         """Микрофон отдаёт ровные нули (macOS без разрешения): клиентам - предупреждение, один раз."""
         FakeCapture.signals = {"mic": np.zeros(int(4 * stt.RATE), dtype=np.float32)}
-        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.mute.active", return_value=False):
+        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.system.mute.active", return_value=False):
             self.hub.subscribe([("mic", None, None)], self.send)
             events = self.wait_count(1, 10)
             self.assertEqual(len(events), 1, events)
@@ -925,7 +927,7 @@ class HubTest(unittest.TestCase):
 
     def test_quiet_live_mic_no_note(self):
         FakeCapture.signals = {"mic": bursts([], 2.5)}  # тишина, но живой микрофон шумит
-        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.mute.active", return_value=False):
+        with mock.patch.object(hub, "SILENT_MIC_S", 1.0), mock.patch("bormotograf.system.mute.active", return_value=False):
             self.hub.subscribe([("mic", None, None)], self.send)
             self.assertEqual(self.wait_events(), [])
 

@@ -3,8 +3,9 @@
 import unittest
 from unittest import mock
 
-from bormotograf import models, tts
-from bormotograf.tts import SILERO_VOICES, resolve
+from bormotograf.core import models
+from bormotograf.voice import tts
+from bormotograf.voice.tts import SILERO_VOICES, resolve
 
 
 class ResolveTest(unittest.TestCase):

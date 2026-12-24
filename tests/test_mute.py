@@ -9,7 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import models, mute, supervisor, sysmute
+from bormotograf.client import supervisor
+from bormotograf.core import models
+from bormotograf.system import mute, sysmute
 
 PACTL = """#!/bin/sh
 # подменный pactl: состояние микрофона в файле; ответ, как у настоящего, переведён по локали
@@ -141,7 +143,7 @@ class NativeMuteTest(unittest.TestCase):
         with mute.Muted(notify=lambda key, command: commands.append(command)):
             self.assertTrue(self.state["dev"])
         self.assertFalse(self.state["dev"])
-        self.assertEqual(commands[0][-3:], ["bormotograf.sysmute", "unmute", "dev"])  # сторожу - чем вернуть
+        self.assertEqual(commands[0][-3:], ["bormotograf.system.sysmute", "unmute", "dev"])  # сторожу - чем вернуть
 
     def test_user_muted_stays_muted(self):
         self.state["dev"] = True
@@ -203,7 +205,7 @@ class RestoreAllTest(unittest.TestCase):
         self.assertEqual(self.marks(), {"laptop:@DEFAULT_SOURCE@", "volume:local:headset"})
 
 
-# подменный CoreAudio для `python -m bormotograf.sysmute`: процесс считает себя macOS, а вместо
+# подменный CoreAudio для `python -m bormotograf.system.sysmute`: процесс считает себя macOS, а вместо
 # библиотеки системы - состояние входов в файле; на устройствах из "broken" запись не проходит
 FAKE_COREAUDIO = r"""
 import ctypes, json, os, sys, types
@@ -245,7 +247,7 @@ ctypes.CDLL = lambda path, *args, **kwargs: LIB if "CoreAudio" in path else _cdl
 
 
 class NativeRestoreTest(unittest.TestCase):
-    """Windows и macOS: сторож выполняет `python -m bormotograf.sysmute unmute|volume` - настоящим процессом,
+    """Windows и macOS: сторож выполняет `python -m bormotograf.system.sysmute unmute|volume` - настоящим процессом,
     с подменённым API системы (CoreAudio), без звуковых устройств."""
 
     def setUp(self):
@@ -280,7 +282,7 @@ class NativeRestoreTest(unittest.TestCase):
 # рабочий выключает "микрофон" и падает: сторож должен вернуть его
 WORKER = r"""
 import sys
-from bormotograf import supervisor
+from bormotograf.client import supervisor
 supervisor.call({"cmd": "muted", "mic": "local:headset", "command": [sys.executable, "-c",
                  "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('on')", sys.argv[1]]})
 sys.exit(1 if len(sys.argv) < 3 else 0)
@@ -308,7 +310,7 @@ class SupervisorUnmuteTest(unittest.TestCase):
 class FallbackSayTest(unittest.TestCase):
     def test_say_returns_problem(self):
         """talk.say без фонового процесса отдаёт причину, по которой микрофон не выключился (#141)."""
-        from bormotograf import talk
+        from bormotograf.commands import talk
 
         synth = mock.Mock(rate=22050, return_value=[0.0])
         with tempfile.TemporaryDirectory() as tmp, \
