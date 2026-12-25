@@ -18,6 +18,8 @@ sherpa-onnx.
 Установщик для людей, который ставит и uv, и модели,
 описан на <https://mbutov.github.io/bormotograf/#install>.
 Обновить - `bormo update [ВЕРСИЯ]`.
+Что не меняется несовместимо в выпусках 1.x (команды, ключи, форматы вывода,
+инструменты MCP): <https://mbutov.github.io/bormotograf/#compatibility>.
 
 Модели занимают около 320 МБ. bormo качает их с Hugging Face в общий кэш HF
 (`~/.cache/huggingface/hub`, `HF_HOME`, зеркало - `HF_ENDPOINT`).
