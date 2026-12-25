@@ -240,8 +240,7 @@ def _voice_commands(command):
                    help="заговорили, пока агент отвечает (say), - ответ обрывается: без наушников")
     p.add_argument("--voice", metavar="ИМЯ",
                    help="только фразы голосом этого человека из справочника (bormo voices): коллеги рядом не мешают")
-    p.add_argument("--speech-events", action="store_true",
-                   help="печатать в stderr \"# речь\" и \"# тишина\" - начало и конец речи (для MCP listen)")
+    p.add_argument("--speech-events", action="store_true", help=argparse.SUPPRESS)
     mic_options(p)
 
     p = command("live")
