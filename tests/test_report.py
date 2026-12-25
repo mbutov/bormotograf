@@ -22,7 +22,8 @@ class ReportCase(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
-        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.home)})
+        # без проверки новой версии: её поток пишет update.json в каталог, который тест удаляет
+        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.home), "BORMO_NO_UPDATE_CHECK": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
 
