@@ -1,0 +1,181 @@
+{
+ "chat": {
+  "--asr": [
+   "ru-en",
+   "ru"
+  ],
+  "--help": [],
+  "--interrupt": [],
+  "--mic": [],
+  "--mic-gain": [
+   "auto",
+   "system",
+   "off"
+  ],
+  "--out": [],
+  "--raw-mic": [],
+  "--speech-events": [],
+  "--ssh": [],
+  "--typing": [],
+  "--voice": [],
+  "-h": [],
+  "-o": []
+ },
+ "say": {
+  "--dry-run": [],
+  "--engine": [
+   "piper",
+   "silero"
+  ],
+  "--help": [],
+  "--mic": [],
+  "--mute-mic": [],
+  "--out": [],
+  "--speaker": [],
+  "--speed": [],
+  "--ssh": [],
+  "--voice": [],
+  "-h": [],
+  "-n": [],
+  "-o": []
+ },
+ "live": {
+  "--asr": [
+   "ru-en",
+   "ru"
+  ],
+  "--help": [],
+  "--me": [],
+  "--mic": [],
+  "--mic-gain": [
+   "auto",
+   "system",
+   "off"
+  ],
+  "--out": [],
+  "--raw-mic": [],
+  "--speaker": [],
+  "--ssh": [],
+  "--them": [],
+  "--typing": [],
+  "-h": [],
+  "-o": []
+ },
+ "record": {
+  "--help": [],
+  "--out": [],
+  "--setup": [],
+  "--stop": [],
+  "-h": [],
+  "-o": []
+ },
+ "transcribe": {
+  "--asr": [
+   "ru-en",
+   "ru"
+  ],
+  "--help": [],
+  "--me": [],
+  "--num-speakers": [],
+  "--out": [],
+  "--plain": [],
+  "--speakers": [],
+  "--them": [],
+  "-h": [],
+  "-o": []
+ },
+ "speakers": {
+  "--examples": [],
+  "--help": [],
+  "-h": []
+ },
+ "name": {
+  "--help": [],
+  "-h": []
+ },
+ "voices": {
+  "--add": [],
+  "--forget": [],
+  "--help": [],
+  "-h": []
+ },
+ "check": {
+  "--help": [],
+  "--mic": [],
+  "--seconds": [],
+  "--speaker": [],
+  "-h": []
+ },
+ "devices": {
+  "--help": [],
+  "--mic": [],
+  "--reset": [],
+  "--speaker": [],
+  "-h": []
+ },
+ "setup": {
+  "--asr": [
+   "ru-en",
+   "ru",
+   "all"
+  ],
+  "--full": [],
+  "--help": [],
+  "--silero": [],
+  "--speakers": [],
+  "--voice": [],
+  "-h": []
+ },
+ "serve": {
+  "--foreground": [],
+  "--help": [],
+  "--idle": [],
+  "--status": [],
+  "--stop": [],
+  "-h": []
+ },
+ "stop": {
+  "--help": [],
+  "-h": []
+ },
+ "agents": {
+  "--help": [],
+  "--install-mcp": [],
+  "--install-skill": [],
+  "--update": [],
+  "-h": []
+ },
+ "mcp": {
+  "--help": [],
+  "-h": []
+ },
+ "update": {
+  "--check-period": [],
+  "--help": [],
+  "--no-agents": [],
+  "-h": []
+ },
+ "report": {
+  "--goal": [],
+  "--help": [],
+  "--idea": [],
+  "--now": [],
+  "--open": [],
+  "--out": [],
+  "--proposal": [],
+  "--steps": [],
+  "--title": [],
+  "--what": [],
+  "-h": [],
+  "-o": []
+ },
+ "help": {
+  "--help": [],
+  "-h": []
+ },
+ "man": {
+  "--help": [],
+  "--roff": [],
+  "-h": []
+ }
+}

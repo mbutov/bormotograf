@@ -1,0 +1,15 @@
+# Английские слова русскими буквами: вход и ожидаемое чтение, по строке JSON.
+{"text": "customer", "spoken": "кастомер"}
+{"text": "case", "spoken": "кейс"}
+{"text": "failed", "spoken": "фейлд"}
+{"text": "replaced", "spoken": "реплейст"}
+{"text": "skipped", "spoken": "скипт"}
+{"text": "tested", "spoken": "тестед"}
+{"text": "office", "spoken": "офис"}
+{"text": "message", "spoken": "месседж"}
+{"text": "page", "spoken": "пейдж"}
+{"text": "validate", "spoken": "валидейт"}
+{"text": "time", "spoken": "тайм"}
+{"text": "notes", "spoken": "ноутс"}
+{"text": "loading", "spoken": "лоудинг"}
+{"text": "build", "spoken": "билд"}

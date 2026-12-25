@@ -1,0 +1,146 @@
+{
+ "say": {
+  "engine": {
+   "required": false,
+   "enum": [
+    "piper",
+    "silero"
+   ]
+  },
+  "mute_mic": {
+   "required": false
+  },
+  "out": {
+   "required": false
+  },
+  "speed": {
+   "required": false
+  },
+  "text": {
+   "required": true
+  },
+  "voice": {
+   "required": false
+  }
+ },
+ "listen": {
+  "interrupt": {
+   "required": false
+  },
+  "mic": {
+   "required": false
+  },
+  "pause": {
+   "required": false
+  },
+  "timeout": {
+   "required": false
+  },
+  "voice": {
+   "required": false
+  }
+ },
+ "stop_listening": {},
+ "transcribe": {
+  "files": {
+   "required": true
+  },
+  "num_speakers": {
+   "required": false
+  },
+  "out": {
+   "required": false
+  },
+  "speakers": {
+   "required": false
+  },
+  "timestamps": {
+   "required": false
+  }
+ },
+ "speakers": {
+  "examples": {
+   "required": false
+  },
+  "transcript": {
+   "required": true
+  }
+ },
+ "name": {
+  "names": {
+   "required": true
+  },
+  "transcript": {
+   "required": true
+  }
+ },
+ "live_start": {
+  "me": {
+   "required": false
+  },
+  "mic": {
+   "required": false
+  },
+  "out": {
+   "required": false
+  },
+  "speaker": {
+   "required": false
+  },
+  "them": {
+   "required": false
+  }
+ },
+ "live_read": {
+  "wait": {
+   "required": false
+  }
+ },
+ "live_stop": {},
+ "devices": {
+  "mic": {
+   "required": false
+  },
+  "reset": {
+   "required": false
+  },
+  "speaker": {
+   "required": false
+  }
+ },
+ "check": {
+  "mic": {
+   "required": false
+  },
+  "speaker": {
+   "required": false
+  }
+ },
+ "voices": {},
+ "report": {
+  "goal": {
+   "required": false
+  },
+  "idea": {
+   "required": false
+  },
+  "now": {
+   "required": false
+  },
+  "open": {
+   "required": false
+  },
+  "proposal": {
+   "required": false
+  },
+  "steps": {
+   "required": false
+  },
+  "title": {
+   "required": false
+  },
+  "what": {
+   "required": false
+  }
+ }
+}
