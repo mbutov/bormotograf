@@ -1304,14 +1304,17 @@ def _romans(text):
     # глава IV, в разделе II, Таблица I, Пётр I, при Петре I, Екатерина II, Карл V, Иоанн XXII
     any_roman = r"(?=[IVXL]+\b)L?X{0,3}(?:IX|IV|V?I{0,3})(?<=[IVXL])"
 
+    lettered = _lettered_nouns(text)
+
     def after_word(m):
         word = m.group(1)
-        single_letter = m.group(2) in ("X", "V") and not m.group(3)
+        single_letter = m.group(2) in SINGLE_ROMAN and not m.group(3)
         name = _is_name(word)
         form = _counted_form(word) or _document_form(word) or (_name_form(word) if name else None)
-        # одна X или V - буква ("класс X", "в группе X", "Ось X"), а число - после имени ("Карл V")
-        # и в заголовке ("Раздел V", "Глава X")
-        if single_letter and not name and not (form and word[0].isupper()):
+        # одна I, X или V - буква ("класс X", "в группе X", "Голос I"), а число - после имени ("Карл V")
+        # и в заголовке ("Раздел V", "Глава X"); у слова, после которого в тексте уже есть буква,
+        # - тоже буква: "Вариант I и вариант V" (#241)
+        if single_letter and not name and (_reads_single_as_letter(word, form) or word.lower() in lettered):
             return m.group(0)
         if form is None:  # другое слово с заглавной: "Задача I" - первая
             if not word[0].isupper():
@@ -1322,6 +1325,33 @@ def _romans(text):
     text = _sub(rf"\b([А-Яа-яЁё]+)\s+({any_roman})(?:\s*[-–—]\s*({any_roman}))?\b", after_word, text)
     return text
 
+
+
+# одиночные римские цифры, которые чаще бывают буквой: "класс X", "голос I"
+SINGLE_ROMAN = ("I", "V", "X")
+
+
+def _reads_single_as_letter(word, form):
+    """Одиночная I, V или X после слова - буква, если это не заголовок вида "Глава X" (слово с заглавной и номером)."""
+    return not (form and word[0].isupper())
+
+
+def _lettered_nouns(text):
+    """Слова (в нижнем регистре), после которых в тексте стоит одиночная латинская буква, читаемая буквой.
+
+    "Вариант A", "вариант V" - буквы; по ним "Вариант I" в том же тексте - тоже буква (#241)."""
+    lettered = set()
+    for m in re.finditer(r"\b([А-Яа-яЁё]+)\s+([A-Z])\b", text):
+        word, letter = m.groups()
+        if _is_name(word):
+            continue
+        if letter not in ROMAN or (letter in SINGLE_ROMAN and _reads_single_as_letter(word, _single_form(word))):
+            lettered.add(word.lower())
+    return lettered
+
+
+def _single_form(word):
+    return _counted_form(word) or _document_form(word)
 
 
 # документы и слова с номером после них: "Рисунок I", "Олимпиада XXII" - именительный, род по окончанию
