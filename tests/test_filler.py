@@ -79,6 +79,16 @@ class RecognizerTest(unittest.TestCase):
     def test_noise_without_speech_dropped(self):
         self.assertEqual(recognizer("Да.", 0, [-1.2])(self.audio), "")
 
+    def test_unsure_short_phrase_dropped(self):
+        """"Да." на шорохе или обрывке эха: окон речи немного, модель не уверена (#239)."""
+        self.assertEqual(recognizer("Да.", 8, [-1.2, -1.1])(self.audio), "")
+
+    def test_unsure_long_phrase_kept(self):
+        self.assertEqual(recognizer("Да, давай так и сделаем.", 40, [-1.2])(self.audio), "Да, давай так и сделаем.")
+
+    def test_quiet_short_reply_kept(self):
+        self.assertEqual(recognizer("Да.", 0, [-0.66])(self.audio), "Да.")
+
     def test_russian_kept(self):
         self.assertEqual(recognizer("Да.", 15, [-0.3])(self.audio), "Да.")
 
