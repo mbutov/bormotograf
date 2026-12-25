@@ -2,6 +2,7 @@
 
 import io
 import os
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -47,9 +48,20 @@ class ErrorMessagesTest(unittest.TestCase):
 
     def test_missing_files(self):
         for argv in (("speakers", "/нет/такого.txt"), ("name", "/нет/такого.txt", "А=Б"),
-                     ("voices", "--add", "Я", "/нет/такого.wav")):
+                     ("voices", "--add", "Я", "/нет/такого.wav"), ("transcribe", "/нет/такого.wav")):
             code, _, _ = run(*argv)
-            self.assertIn("не прочитать /нет/такого", str(code), argv)
+            self.assertRegex(str(code), r"^не прочитать /нет/такого\.(txt|wav): нет такого файла$", argv)
+
+    def test_transcribe_checks_files_before_models(self):
+        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe:
+            code, _, _ = run("transcribe", "/нет/такого.wav")
+        transcribe.assert_not_called()
+        self.assertIn("нет такого файла", str(code))
+
+    def test_directory_instead_of_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, _, _ = run("transcribe", folder)
+        self.assertEqual(str(code), f"не прочитать {folder}: это каталог, а не файл")
 
 
 class SetupTest(unittest.TestCase):
@@ -192,7 +204,8 @@ class CommandsTest(unittest.TestCase):
             code, _, _ = run("record", "--stop")
         self.assertEqual(code, 1)  # "запись не идёт"
         stop.assert_called_once()
-        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe:
+        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe, \
+                mock.patch("bormotograf.cli._ensure_readable"):
             run("transcribe", "a.m4a", "b.mp3", "--plain", "--speakers", "--num-speakers", "3")
         self.assertEqual(transcribe.call_args.args[:4], (["a.m4a", "b.mp3"], False, True, 3))
 

@@ -59,11 +59,38 @@ def _readable(path):
         if not same and not isinstance(e, UnicodeDecodeError):  # не этот файл: сеть, модель - своим текстом
             raise SystemExit(f"{e}") from None
         what = "не записать" if isinstance(e, PermissionError) and os.path.isfile(path) else "не прочитать"
-        raise SystemExit(f"{what} {path}: {e}") from None
+        raise SystemExit(f"{what} {path}: {_file_error_reason(e, path)}") from None
     except Exception as e:
         if type(e).__module__.startswith("av."):  # не звук и не видео: ошибка PyAV
             raise SystemExit(f"не прочитать {path}: {e}") from None
         raise
+
+
+FILE_ERROR_REASONS = (
+    (FileNotFoundError, "нет такого файла"),
+    (IsADirectoryError, "это каталог, а не файл"),
+    (PermissionError, "нет прав"),
+    (UnicodeDecodeError, "не текст в UTF-8"),
+)
+
+
+def _file_error_reason(error, path):
+    """Причина ошибки файла по-русски, без "[Errno 2]" и повтора пути (#238).
+
+    Каталог в Windows открывается с PermissionError, поэтому каталог проверяется до типа ошибки."""
+    if os.path.isdir(path):
+        return "это каталог, а не файл"
+    for kind, reason in FILE_ERROR_REASONS:
+        if isinstance(error, kind):
+            return reason
+    return getattr(error, "strerror", None) or str(error)
+
+
+def _ensure_readable(paths):
+    """Входные файлы открываются до загрузки моделей: опечатка в имени - сразу, а не после скачивания (#238)."""
+    for path in paths:
+        with _readable(path), open(path, "rb"):
+            pass
 
 
 def _speed(value):
@@ -473,6 +500,7 @@ def _record(parser, args):
 def _transcribe(parser, args):
     from .voice.transcribe import transcribe
 
+    _ensure_readable(args.files)
     transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
 
 
