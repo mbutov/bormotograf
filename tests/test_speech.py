@@ -3,7 +3,7 @@ import unittest
 
 import golden
 
-from bormotograf.voice.speech import speakable
+from bormotograf.voice.speech import speakable, stress_as_plus, without_stress
 
 CASES = {case["text"]: case["spoken"] for case in golden.cases("say-dry-run")}
 ENGLISH_WORDS = {case["text"]: case["spoken"] for case in golden.cases("english-words")}
@@ -72,6 +72,31 @@ class SpeakableTest(unittest.TestCase):
                     with self.subTest(preposition=preposition, number=number, unit=unit):
                         self.assertEqual(speakable(f"{preposition} {number} {unit}").rstrip("."),
                                          f"{preposition} {form}")
+
+
+ACUTE = "\u0301"
+
+
+class StressMarksTest(unittest.TestCase):
+    """Знаки ударения для движков (#242): плюс перед гласной и ударение над гласной."""
+
+    def test_acute_becomes_plus(self):
+        self.assertEqual(stress_as_plus(f"за{ACUTE}мок и второ{ACUTE}й"), "з+амок и втор+ой")
+        self.assertEqual(stress_as_plus(f"ЗА{ACUTE}МОК"), "З+АМОК")
+
+    def test_plus_kept_once(self):
+        self.assertEqual(stress_as_plus(f"з+а{ACUTE}мок и зам+ок"), "з+амок и зам+ок")
+
+    def test_marks_removed(self):
+        self.assertEqual(without_stress(f"з+амок, за{ACUTE}мок, +эхо и З+АМОК"), "замок, замок, эхо и ЗАМОК")
+        self.assertEqual(without_stress(f"з+а{ACUTE}мок"), "замок")
+
+    def test_other_pluses_kept(self):
+        for text in ("2+2", "a + b", "C++", "си++", "+7 999", "a+б", "x+y"):
+            with self.subTest(text=text):
+                self.assertEqual(without_stress(text), text)
+                self.assertEqual(stress_as_plus(text), text)
+
 
 if __name__ == "__main__":
     unittest.main()

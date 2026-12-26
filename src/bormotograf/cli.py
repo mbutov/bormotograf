@@ -124,8 +124,9 @@ def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
         from .system import uvtool
         from .voice.tts import silero_model
 
-        uvtool.ensure_torch()
+        uvtool.ensure_silero()
         silero_model()
+        models.stress()
 
 
 def main():
@@ -181,7 +182,8 @@ def _device_commands(command):
                         f"{', '.join(models.VOICES)}, all - все они; голос Silero "
                         f"({', '.join(models.SILERO_VOICES)}) ставит Silero, как --silero")
     p.add_argument("--silero", action="store_true",
-                   help="синтез Silero: torch (около 800 МБ на диске) и модель на все его голоса (139 МБ)")
+                   help="синтез Silero: torch (около 800 МБ на диске), модель на все его голоса (139 МБ) "
+                        "и ударения RUAccent (около 220 МБ)")
     p.add_argument("--speakers", action="store_true", help="модель разметки по говорящим (27 МБ)")
     p.add_argument("--full", action="store_true",
                    help="всё: все модели распознавания и голоса Piper, Silero, разметка по говорящим")
@@ -405,23 +407,33 @@ def _check(parser, args):
     return run(args.mic, args.speaker, args.seconds)
 
 
+def _dry_run_accentor(engine):
+    """Ударения RUAccent для say --dry-run: только у Silero и только уже скачанные."""
+    if engine != "silero":
+        return None
+    from .voice.stress import Accentor
+
+    return Accentor(download=False)
+
+
 def _say(parser, args):
     from .client import server
     from .voice.speech import speakable
-    from .voice.tts import resolve
+    from .voice.tts import engine_text, resolve
 
     args.engine, args.voice = resolve(args.engine, args.voice)
     text = " ".join(args.text) or sys.stdin.read()
     if args.dry_run:
-        print(speakable(text))
+        print(engine_text(args.engine, text, _dry_run_accentor(args.engine)))
         return
     out = _say_target(args.out)
     if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
         from .system import uvtool
         from .voice.tts import silero_model
 
-        uvtool.ensure_torch()
+        uvtool.ensure_silero()
         silero_model()
+        models.stress()
     if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
         print("say: нечего произносить", file=sys.stderr)
         return

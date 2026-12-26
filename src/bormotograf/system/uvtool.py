@@ -1,10 +1,12 @@
-"""uv: где он, как его вызвать, torch для Silero.
+"""uv: где он, как его вызвать, пакеты для Silero.
 
 Нужен обновлению (`bormo update` ставит пакет через `uv tool install`) и
-синтезу: torch для Silero ставится при первом `bormo say --engine silero`.
+синтезу: torch и ruaccent (ударения) для Silero ставятся при первом
+`bormo say --engine silero`.
 """
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,21 +61,49 @@ def torch_args():
     return ["--index", PYTORCH_CPU, "--index-strategy", "unsafe-best-match"]
 
 
-def ensure_torch():
-    """torch для Silero - при первом `say --engine silero`: в окружение bormotograf
+def silero_requirements():
+    """Пакеты дополнения [silero] из метаданных bormotograf: версии - как в pyproject.toml."""
+    from importlib.metadata import requires
+
+    return [r.split(";")[0].strip() for r in requires("bormotograf") or () if _in_extra(r, "silero")]
+
+
+def missing_silero():
+    """Пакеты Silero, которых нет в окружении: ruaccent мог не стоять при torch от прежней версии."""
+    import importlib.util
+
+    return [r for r in silero_requirements() if importlib.util.find_spec(_module_name(r)) is None]
+
+
+def ensure_silero():
+    """torch и ruaccent для Silero - при первом `say --engine silero`: в окружение bormotograf
     добавляются только новые пакеты, сама утилита не переставляется (в Windows
-    её файлы заняты). `bormo update` потом сохраняет torch."""
-    if torch_installed():
+    её файлы заняты). `bormo update` потом сохраняет их."""
+    missing = missing_silero()
+    if not missing:
         return
     uv = find_uv()
     if not uv:
-        raise SystemExit(f"для Silero нужен torch: {sys.executable} -m pip install torch --index-url {PYTORCH_CPU}")
-    print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
-          file=sys.stderr, flush=True)
-    command = [uv, "pip", "install", "--python", sys.executable, "torch", *torch_args()]
+        raise SystemExit(f"для Silero нужны {', '.join(missing)}: "
+                         f"{sys.executable} -m pip install {' '.join(missing)} --extra-index-url {PYTORCH_CPU}")
+    if any(_module_name(r) == "torch" for r in missing):
+        print("для Silero ставлю torch, один раз: скачать около 200 МБ, на диске около 800 МБ",
+              file=sys.stderr, flush=True)
+    command = [uv, "pip", "install", "--python", sys.executable, *missing, *torch_args()]
     code = subprocess.run(command, stdin=subprocess.DEVNULL, env=uv_env(uv), check=False).returncode
     import importlib
 
     importlib.invalidate_caches()
-    if code or not torch_installed():
-        raise SystemExit(f"не удалось поставить torch (код {code}), команда: {' '.join(command)}")
+    if code or missing_silero():
+        raise SystemExit(f"не удалось поставить пакеты Silero (код {code}), команда: {' '.join(command)}")
+
+
+def _in_extra(requirement, extra):
+    """Требование из дополнения extra: 'torch; extra == "silero"'."""
+    marker = requirement.partition(";")[2].replace("'", '"').replace(" ", "")
+    return f'extra=="{extra}"' in marker
+
+
+def _module_name(requirement):
+    """Имя модуля пакета из требования: "ruaccent>=2,<3" - ruaccent."""
+    return re.match(r"[A-Za-z0-9_.-]+", requirement).group(0).replace("-", "_").lower()

@@ -87,6 +87,14 @@ EMBEDDING = HfModel("3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx
                     ["3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"], "speaker-recongition-models")
 
 
+# Ударения для Silero: RUAccent 2 (MIT), тир small - омографы и ударения обычных слов (#240).
+# Только с HF: запасного источника нет, без модели Silero ставит ударения сам.
+STRESS = HfModel("ruaccent-accentuator-v2", "ruaccent/accentuator-v2", "570b67d7dd5f76feeccaee992aada4b3cd7aac3a",
+                 [*(f"homograph_small/{f}" for f in ("cands.json", "ctx_multi.onnx", "majority.json", "meta.json",
+                                                     "morph_pick.json.gz", "morphdict.json.gz", "var_table.npy",
+                                                     "variants.json", "tokenizer/tokenizer.json",
+                                                     "tokenizer/tokenizer_config.json")),
+                  "stress_small/meta.json", "stress_small/model.onnx", "stress_patch.json.gz"], None)
 
 REPLACE_TRIES = 50  # write_json: попыток подменить файл, занятый читателем (Windows)
 REPLACE_PAUSE_S = 0.01
@@ -590,6 +598,14 @@ def embedding():
     if path:
         return path / EMBEDDING.name
     return _file(home() / EMBEDDING.name, f"{RELEASES}/{EMBEDDING.release}/{EMBEDDING.name}")
+
+
+def stress(download=True):
+    """Каталог модели ударений RUAccent; None - её нет и скачать нельзя (или download=False).
+
+    download=False - только уже скачанная: say --dry-run не качает модели.
+    """
+    return _from_hf(STRESS) if download else _cached(STRESS)
 
 
 def journals():

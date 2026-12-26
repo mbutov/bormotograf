@@ -65,6 +65,15 @@ class BlackboxTest(unittest.TestCase):
             with self.subTest(text=case["text"]):
                 self.assertEqual(got, case["spoken"])
 
+    def test_say_dry_run_stress_by_engine(self):
+        """Ударение в тексте (#242): Silero получает плюс перед гласной, Piper - слово без знаков."""
+        text = "Это втор+ой за\u0301мок, 2+2 и C++."
+        silero = self.bormo("say", "--dry-run", "--engine", "silero", text)
+        # с поставленным Silero RUAccent добавит ударения и в остальные слова (#240)
+        for part in ("втор+ой з+амок,", "два плюс два", "си++."):
+            self.assertIn(part, silero)
+        self.assertNotIn("\u0301", silero)
+        self.assertEqual(self.bormo("say", "--dry-run", text).strip(), "Это второй замок, два плюс два и си++.")
 
     def test_commands_and_options(self):
         """Команды, их ключи и значения ключей из справки."""

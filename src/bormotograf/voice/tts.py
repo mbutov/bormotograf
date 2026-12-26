@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import models
-from .speech import speakable
+from .speech import speakable, stress_as_plus, without_stress
 from .stt import threads
 
 SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
@@ -79,7 +79,7 @@ class Piper:
 
     def __call__(self, text, speed=1.0):
         """Скорость - в вызове: одна модель на голос при любых --speed."""
-        text = speakable(text)
+        text = engine_text("piper", text)
         parts = [np.array(self._tts.generate(p, sid=0, speed=speed).samples, dtype=np.float32) for p in chunks(text)]
         return _join(parts, self.rate)
 
@@ -90,10 +90,12 @@ def silero_model():
 
 class Silero:
     def __init__(self, voice="xenia"):
-        from ..system.uvtool import ensure_torch
+        from ..system.uvtool import ensure_silero
 
-        ensure_torch()
+        ensure_silero()
         import torch
+
+        from .stress import Accentor
 
         path = silero_model()
         torch.set_num_threads(threads())
@@ -101,11 +103,24 @@ class Silero:
         self._model.to(torch.device("cpu"))
         self.voice = voice if voice in SILERO_VOICES else "xenia"
         self.rate = SILERO_RATE
+        self._stress = Accentor()
 
     def __call__(self, text, speed=1.0):  # скорость - только у Piper
-        text = speakable(text)
+        text = engine_text("silero", text, self._stress)
         parts = [self._model.apply_tts(text=p, speaker=self.voice, sample_rate=self.rate).numpy() for p in chunks(text)]
         return _join(parts, self.rate)
+
+
+def engine_text(engine, text, accentor=None):
+    """Текст, который получит движок: произносимый, со знаками ударения в понятном ему виде (#242).
+
+    Silero - ещё и с ударениями RUAccent (#240), если передан accentor.
+    """
+    text = speakable(text)
+    if engine != "silero":
+        return without_stress(text)
+    text = stress_as_plus(text)
+    return accentor(text) if accentor else text
 
 
 def _join(parts, rate):

@@ -86,7 +86,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 [uv](https://docs.astral.sh/uv/) - сначала его.
 Модели скачиваются один раз, около 320 МБ.
 Где они лежат и сколько занимают - [Модели](#models).
-Всё сразу, с Silero и разметкой по говорящим, около 1.9 ГБ на диске - ключ `--full`:
+Всё сразу, с Silero и разметкой по говорящим, около 2.1 ГБ на диске - ключ `--full`:
 `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh -s -- --full`,
 в Windows - переменная `$env:BORMO_SETUP="--full"` перед командой установки.
 Повторный запуск установщика обновляет утилиту.
@@ -118,6 +118,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 | Голос `irina` | нет | записи - неизвестна, основа - некоммерческая | нельзя |
 | Голос `ruslan` | нет | CC BY-NC-SA | нельзя |
 | Голоса Silero | нет | CC BY-NC-SA 4.0 | нельзя |
+| RUAccent, ударения для Silero | нет | MIT | можно |
 | espeak-ng, словарь произношения голосов Piper | ставит | GPL 3.0 | можно, условия GPL - при распространении |
 | num2words, числа словами | ставит | LGPL 2.1 | можно, условия LGPL - при распространении |
 
@@ -162,12 +163,12 @@ bormo devices             # какие устройства звука видн�
   Ключ можно повторить.
   Голос Silero (`--voice xenia`) ставит Silero, как `--silero`;
   если других голосов в `--voice` нет, Piper `dmitri` не скачивается.
-* `--silero` - синтез Silero: torch (около 800 МБ на диске) и модель на все
-  его голоса (139 МБ).
+* `--silero` - синтез Silero: torch (около 800 МБ на диске), модель на все
+  его голоса (139 МБ) и ударения RUAccent (пакет 75 МБ и модель 142 МБ).
   Без этого их ставит первый `say` голосом Silero.
 * `--speakers` - модель разметки по говорящим.
 * `--full` - всё: обе модели распознавания, все голоса Piper, Silero и
-  разметка по говорящим, около 1.9 ГБ на диске.
+  разметка по говорящим, около 2.1 ГБ на диске.
 
 Модели лежат в общем кэше Hugging Face (`~/.cache/huggingface/hub`),
 подробно - в [Модели](#models).
@@ -795,6 +796,11 @@ Telegram).
   эмодзи и пути не зачитываются, см. [Синтез](#synthesis).
 * Голоса Piper (по умолчанию `dmitri`) и Silero, скорость `--speed` - только у
   Piper.
+* Silero ставит ударения по смыслу фразы: "старинный замок" и "дверной
+  замок" звучат по-разному, см. [Ударения](#stress).
+* Ударение можно подсказать плюсом перед ударной гласной (`з+амок`) или
+  знаком ударения над гласной (U+0301).
+  Silero его учитывает, Piper пока нет: читает слово с обычным ударением.
 * `--ssh user@host` играет на другой Linux-машине.
   Ответ уходит туда кусками по паузам речи и звучит без разрывов, даже если
   сеть подвисает: пауза, если и будет, придётся на паузу между фразами.
@@ -1545,6 +1551,7 @@ MCP-сервер - `bormo agents --install-mcp` (см. [Подключение M
 | Piper `ruslan` | синтез, мужской голос, только некоммерческое использование | `bormo setup --voice ruslan` или первый `say --voice ruslan` | 79 |
 | 3D-Speaker CAM++ | отпечатки голосов | `bormo setup --speakers` или первый `transcribe --speakers` | 27 |
 | Silero TTS v5.5 | синтез Silero, одна модель на пять голосов: `aidar`, `eugene` (мужские), `baya`, `kseniya`, `xenia` (женские), только некоммерческое использование | `bormo setup --silero` или первый `say --engine silero` | 139 |
+| RUAccent small | ударения и омографы для Silero | вместе с Silero | 142 |
 
 С Hugging Face модели скачиваются без сжатия,
 размер загрузки равен размеру на диске.
@@ -1557,10 +1564,11 @@ MCP-сервер - `bormo agents --install-mcp` (см. [Подключение M
 * `bormo setup` - около 320 МБ загрузки, на диске около 380 МБ.
 * `bormo setup --speakers` - ещё 27 МБ.
 * Каждый дополнительный голос Piper - 63-79 МБ, все четыре - около 300 МБ.
-* Silero - 139 МБ и torch, около 800 МБ, при первом `say --engine silero`
-  или `bormo setup --silero`.
-* `bormo setup --full` - всё вместе: скачивается около 1.1 ГБ,
-  на диске около 1.9 ГБ.
+* Silero - 139 МБ, ударения RUAccent - 142 МБ и пакеты: torch, около 800 МБ,
+  и ONNX Runtime для ударений, 75 МБ.
+  Всё это - при первом `say --engine silero` или `bormo setup --silero`.
+* `bormo setup --full` - всё вместе: скачивается около 1.3 ГБ,
+  на диске около 2.1 ГБ.
 
 В каталоге `bormotograf` лежат ещё:
 
@@ -1627,6 +1635,9 @@ MCP-сервер - `bormo agents --install-mcp` (см. [Подключение M
 * Silero TTS, синтез -
   [проект Silero Models](https://github.com/snakers4/silero-models),
   [файл модели v5.5](https://models.silero.ai/models/tts/ru/v5_5_ru.pt).
+* RUAccent, ударения для Silero -
+  [проект RUAccent](https://github.com/Den4ikAI/ruaccent),
+  [Hugging Face](https://huggingface.co/ruaccent/accentuator-v2).
 
 <a id="recognition"></a>
 
@@ -1764,11 +1775,33 @@ bormo say --voice xenia "текст"
 без голоса - `bormo say --engine silero "текст"` (голос `xenia`).
 
 * Первый такой вызов сам ставит torch для процессора
-  (скачать около 200 МБ, на диске около 800 МБ)
-  и скачивает модель Silero (139 МБ).
-* Если torch уже стоит, он остаётся и после `bormo update`.
+  (скачать около 200 МБ, на диске около 800 МБ) и пакет ударений `ruaccent`,
+  скачивает модель Silero (139 МБ) и модель ударений (142 МБ).
+* Если Silero уже стоит, он остаётся и после `bormo update`.
 * Фоновый процесс после установки torch перезапускается сам: он замечает,
   что набор пакетов изменился.
+
+<a id="stress"></a>
+
+### Ударения
+
+Перед Silero bormo расставляет ударения моделью
+[RUAccent](https://github.com/Den4ikAI/ruaccent): она различает омографы
+по смыслу фразы ("старинный замок" и "дверной замок", "все" и "всё",
+"белки" в лесу и в еде) и не ошибается в частых словах вроде "второй".
+Без неё Silero ставит ударения сам и в таких словах ошибается.
+Модель занимает 142 МБ, на фразу уходит несколько миллисекунд.
+
+* Ударение можно подсказать самому: плюс перед ударной гласной (`з+амок`)
+  или знак ударения над гласной (U+0301).
+  Подсказку RUAccent не меняет.
+* `say --dry-run --engine silero` показывает расставленные ударения, если
+  Silero уже поставлен.
+* RUAccent тоже ошибается, чаще всего в игре слов: в "мука - не мука" обе
+  "муки" получат одно ударение.
+  Такое слово стоит подсказать.
+* Piper ударений из текста пока не понимает: знаки он убирает и читает слово
+  с обычным ударением.
 
 <a id="feedback"></a>
 
@@ -1885,6 +1918,8 @@ uv sync
   синтез Piper и Silero.
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу.
+* [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
+  ударения RUAccent для Silero.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
   устройства, запись, воспроизведение.
 * [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
@@ -1933,7 +1968,7 @@ uv sync
   MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
 * [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py) -
   проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка torch для Silero.
+  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка пакетов Silero.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py) -
   где лежат модели и откуда скачиваются.
 * [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/config.py) -

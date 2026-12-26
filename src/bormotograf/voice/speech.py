@@ -1502,3 +1502,27 @@ def speakable(text):
     for pattern, words in SYMBOLS:
         text = _sub(pattern, words, text)
     return text.strip()
+
+
+STRESS_ACUTE = "\u0301"
+STRESS_VOWELS = "аеёиоуыэюя"
+# плюс - знак ударения только перед русской гласной в слове: 2+2, a + b, C++ и +7 не трогать
+STRESS_PLUS = re.compile(rf"(?:(?<=[а-яё])|(?<![\w+]))\+(?=[{STRESS_VOWELS}])", re.I)
+STRESS_OVER_VOWEL = re.compile(rf"\+?([{STRESS_VOWELS}]){STRESS_ACUTE}", re.I)
+
+
+def stress_as_plus(text):
+    """Знак ударения над гласной (U+0301) - плюсом перед ней (з+амок): Silero понимает только плюс.
+
+    Знак над гласной Silero молча выбрасывает, и слово звучит с ударением по умолчанию (#242).
+    """
+    return STRESS_OVER_VOWEL.sub(r"+\1", text)
+
+
+def without_stress(text):
+    """Текст без знаков ударения (з+амок и U+0301 над гласной): слово с обычным ударением, но целиком.
+
+    Piper (espeak-ng) читает плюс словом "плюс", а ударение над гласной не учитывает или
+    переносит не туда: "второй" с ним звучит с ударением на "о" первого слога (#242).
+    """
+    return STRESS_PLUS.sub("", STRESS_OVER_VOWEL.sub(r"\1", text))

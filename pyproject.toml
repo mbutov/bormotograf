@@ -52,7 +52,8 @@ Changelog = "https://mbutov.github.io/bormotograf/changes/"
 Issues = "https://github.com/mbutov/bormotograf/issues"
 
 [project.optional-dependencies]
-silero = ["torch"]
+# ruaccent - ударения для Silero (#240): ONNX Runtime, без torch
+silero = ["torch", "ruaccent>=2.0.0,<3"]
 
 [project.scripts]
 bormo = "bormotograf.cli:main"

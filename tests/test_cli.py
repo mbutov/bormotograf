@@ -74,8 +74,9 @@ class SetupTest(unittest.TestCase):
                 mock.patch("bormotograf.core.models.vad", side_effect=record("vad")), \
                 mock.patch("bormotograf.core.models.voice", side_effect=record("voice")), \
                 mock.patch("bormotograf.core.models.embedding", side_effect=record("speakers")), \
-                mock.patch("bormotograf.system.uvtool.ensure_torch", side_effect=record("torch")), \
+                mock.patch("bormotograf.system.uvtool.ensure_silero", side_effect=record("torch")), \
                 mock.patch("bormotograf.voice.tts.silero_model", side_effect=record("silero")), \
+                mock.patch("bormotograf.core.models.stress", side_effect=record("stress")), \
                 mock.patch("bormotograf.core.models.hf_cache", return_value="hf"), \
                 mock.patch("bormotograf.core.models.home", return_value="home"):
             code, _, err = run("setup", *argv, env=env)
@@ -92,18 +93,18 @@ class SetupTest(unittest.TestCase):
 
     def test_voices(self):
         self.assertEqual(self.setup("--voice", "denis", "--voice", "xenia")[2:],
-                         [("voice", "denis"), ("torch",), ("silero",)])  # голос Silero - как --silero
+                         [("voice", "denis"), ("torch",), ("silero",), ("stress",)])  # голос Silero - как --silero
         self.assertEqual([c for c in self.setup("--voice", "all") if c[0] == "voice"],
                          [("voice", name) for name in models.VOICES])
 
     def test_silero_and_speakers(self):
         self.assertEqual(self.setup("--silero", "--speakers")[2:],
-                         [("voice", "dmitri"), ("speakers",), ("torch",), ("silero",)])
+                         [("voice", "dmitri"), ("speakers",), ("torch",), ("silero",), ("stress",)])
 
     def test_full(self):
         self.assertEqual(self.setup("--full"),
                          [*(("asr", name) for name in models.ASR), ("vad",),
-                          *(("voice", name) for name in models.VOICES), ("speakers",), ("torch",), ("silero",)])
+                          *(("voice", name) for name in models.VOICES), ("speakers",), ("torch",), ("silero",), ("stress",)])
 
     def test_unknown_voice_rejected(self):
         code, _, err = run("setup", "--voice", "никто")
@@ -143,12 +144,14 @@ class SayTest(unittest.TestCase):
 
     def test_voice_chooses_engine_and_silero_installs_here(self):
         with mock.patch("bormotograf.client.server.answer", return_value={"ok": True}) as answer, \
-                mock.patch("bormotograf.system.uvtool.ensure_torch") as torch, \
-                mock.patch("bormotograf.voice.tts.silero_model") as model:
+                mock.patch("bormotograf.system.uvtool.ensure_silero") as packages, \
+                mock.patch("bormotograf.voice.tts.silero_model") as model, \
+                mock.patch("bormotograf.core.models.stress") as stress:
             run("say", "--voice", "xenia", "текст")
         self.assertEqual(answer.call_args.kwargs["engine"], "silero")
-        torch.assert_called_once()
+        packages.assert_called_once()
         model.assert_called_once()
+        stress.assert_called_once()
 
     def test_dry_run_and_empty_text(self):
         with mock.patch("bormotograf.client.server.answer") as answer:
