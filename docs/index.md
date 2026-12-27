@@ -2011,6 +2011,30 @@ sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 н
 Проверено в Linux, Windows 11 и macOS 15 (Apple Silicon).
 О проблемах пишите в issues проекта.
 
+### Спецификации
+
+Перед переносом на Rust (#230) поведение bormo описывается спецификациями
+[OpenSpec](https://github.com/Fission-AI/OpenSpec) в каталоге `openspec/`
+(#243): что Rust-версия обязана повторить.
+Спецификации пишутся не на всё сразу, а по областям, когда до них доходит
+перенос.
+Мелкие исправления - как раньше, задачей на GitHub без спецификации.
+
+* `openspec/specs/` - как bormo ведёт себя сейчас, по областям.
+* `openspec/changes/` - задуманные изменения: предложение, дельта
+  спецификации, дизайн, задачи; сделанные - в `changes/archive/`.
+* `openspec/config.yaml` - принципы bormo и правила для спецификаций, их
+  читают скиллы OpenSpec.
+
+Скиллы OpenSpec в репозитории не лежат, их ставят на машину разработчика:
+в репозитории они попали бы в каталог skills.sh рядом со скиллом bormo.
+
+```bash
+npm install -g @fission-ai/openspec@2.4.2
+openspec config set telemetry.enabled false
+openspec init --scope global --tools claude
+```
+
 ### Слои модулей
 
 Модули лежат в пакетах по слоям.
