@@ -69,7 +69,7 @@
 
 ## 7. Проверка на машинах трёх ОС
 
-- [ ] 7.1 Linux, Windows (домашний PC) и тестовый Mac: `bormo transcribe` на
+- [x] 7.1 Linux, Windows (домашний PC) и тестовый Mac: `bormo transcribe` на
   эталонных файлах и `bormo say -o` во всех форматах без ffmpeg в PATH;
   проверка - итог по каждой ОС в комментарии к #232
 

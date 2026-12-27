@@ -65,7 +65,10 @@ ogg (Opus, Vorbis), mp3, m4a, mp4, mkv, webm, файл с чужим расши�
 * `encode`: ffprobe видит Opus 48 кГц, MP3, AAC LC, PCM; ffmpeg читает файлы
   без предупреждений, `decode` - с той же длительностью;
 * `bormo transcribe` распознаёт эталонную фразу во всех форматах одинаково
-  (сценарии в tests/test_blackbox.py, они же проходят на 0.19.0 с PyAV).
+  (сценарии в tests/test_blackbox.py, они же проходят на 0.19.0 с PyAV);
+* сценарии с моделями без ffmpeg в PATH прошли на Linux (рабочая машина),
+  macOS 15 arm64 (тестовый Mac) и Windows 11 x64 (виртуалка cs-win11; домашний
+  PC был недоступен), PyAV в окружении Linux и Windows нет.
 
 ## Goals / Non-Goals
 
