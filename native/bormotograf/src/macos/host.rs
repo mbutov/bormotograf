@@ -50,16 +50,17 @@ pub fn run(command: &[String]) -> Result<i32, String> {
         return Err("host: нужна команда, bormotograf host -- КОМАНДА...".into());
     }
     let hosted = std::env::var_os(GUARD).is_some();
-    if own_responsible() == Some(false) && !hosted {
-        if let Some(disclaim) = symbol(c"responsibility_spawnattrs_setdisclaim") {
-            // SAFETY: symbol вернул не NULL адрес responsibility_spawnattrs_setdisclaim:
-            // (posix_spawnattr_t*, int) -> int, как SetDisclaim.
-            let disclaim: SetDisclaim = unsafe { std::mem::transmute(disclaim) };
-            let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
-            let mut args = vec![me.into_os_string(), "host".into(), "--".into()];
-            args.extend(command.iter().map(OsString::from));
-            return spawn_wait(&args, &environment(None), Some(disclaim));
-        }
+    if own_responsible() == Some(false)
+        && !hosted
+        && let Some(disclaim) = symbol(c"responsibility_spawnattrs_setdisclaim")
+    {
+        // SAFETY: symbol вернул не NULL адрес responsibility_spawnattrs_setdisclaim:
+        // (posix_spawnattr_t*, int) -> int, как SetDisclaim.
+        let disclaim: SetDisclaim = unsafe { std::mem::transmute(disclaim) };
+        let me = std::env::current_exe().map_err(|e| format!("host: путь к себе: {e}"))?;
+        let mut args = vec![me.into_os_string(), "host".into(), "--".into()];
+        args.extend(command.iter().map(OsString::from));
+        return spawn_wait(&args, &environment(None), Some(disclaim));
     }
     if own_responsible() == Some(false) {
         eprintln!(
