@@ -191,7 +191,10 @@ jobs:
       - name: Публикация в реестр MCP (PyPI отдаёт новую версию не сразу)
         run: |
           for _ in 1 2 3 4 5 6; do
-            ./mcp-publisher publish && exit 0
+            ./mcp-publisher publish 2>&1 | tee publish.log
+            [ "${PIPESTATUS[0]}" = 0 ] && exit 0
+            # перезапуск выпуска: версия уже в реестре с прошлой попытки
+            grep -q version_already_exists publish.log && exit 0
             sleep 30
           done
           exit 1
