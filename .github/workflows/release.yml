@@ -149,7 +149,12 @@ jobs:
   # а не целиком: задания после PyPI повторяемы (github дозагружает файлы).
   pypi:
     needs: [build, pypi-native]
-    if: ${{ !cancelled() && !failure() }}
+    # Только после собранных пакетов и, если помощник новый, - после его публикации:
+    # 0.20.0 ушёл на PyPI без помощника - сборку macOS отменили, pypi-native пропущен, а
+    # пропуск не считается сбоем, и bormotograf закрепил помощник, которого нет.
+    if: >-
+      ${{ !cancelled() && !failure() && needs.build.result == 'success' &&
+      (needs.build.outputs.native != 'true' || needs.pypi-native.result == 'success') }}
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
