@@ -485,7 +485,10 @@ class _Engines:
             import numpy as np
 
             return self.recognize_phrase(np.frombuffer(base64.b64decode(msg["pcm"]), dtype="<f4"), msg.get("asr"))
-        seconds = audiofile.duration(msg["path"])
+        try:
+            seconds = audiofile.duration(msg["path"])
+        except audiofile.Unreadable:  # не звук: ошибку с именем файла скажет клиент, прочитав его сам
+            raise LocalOnly from None
         if not seconds or seconds > MAX_FILE_S:  # без длительности в заголовке (webm, незакрытый mkv) - как длинный
             raise LocalOnly
         with self.asr_lock:

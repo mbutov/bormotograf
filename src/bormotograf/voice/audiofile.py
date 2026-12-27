@@ -1,13 +1,18 @@
-"""Звук из файлов: декодирование в 16 кГц моно, дорожки записи `bormo record`.
+"""Звук из файлов: декодирование в 16 кГц моно, дорожки записи `bormo record`, запись say -o.
 
-Любой формат, который читает ffmpeg (через PyAV). PyAV загружается при
-первом чтении, а не при импорте: клиенту фонового процесса он не нужен.
+Файлы читает и пишет нативный помощник (`bormotograf probe`, `decode`, `encode`,
+native/bormotograf/src/files, #232): ffmpeg и PyAV для этого не нужны. Форматы -
+ogg, opus, m4a, aac, mp3, wav, flac, mp4, mkv, webm.
 """
 
-import gc
+import json
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 
+from ..system import native
 from . import stt
 
 # дорожки записи `bormo record`
@@ -16,29 +21,35 @@ THEM_TRACK = "собеседники"
 MIX_TRACK = "вместе"
 
 DECODE_GUESS_S = 60  # длительности в заголовке нет (webm, незакрытый mkv): начать с такого массива
+READ_BYTES = 1 << 20  # кусок звука из помощника
+PROBE_TIMEOUT_S = 60
+# коды выхода помощника (native/bormotograf/src/files/mod.rs)
+UNREADABLE = 3
+NO_AUDIO = 4
+HELPER_PREFIX = "помощник: "
+
+
+class Unreadable(Exception):
+    """Файл не читается как звук или видео, или в нём нет нужной звуковой дорожки."""
 
 
 def decode(path, index):
     """Дорожка index файла: float32, 16 кГц, моно.
 
     Звук пишется сразу в один массив по длительности из заголовка: список кусков и
-    их склейка держали бы в памяти три копии записи (час - около 700 МБ вместо 230, #216).
+    их склейка держали бы в памяти три копии записи (#216).
     """
-    import av  # не при импорте модуля: av загружается долго, а клиенту фонового процесса не нужен
-
-    # threads=1: иначе граф фильтров заводит пул потоков по числу ядер, а освобождает его только
-    # сборщик циклов Python - в фоновом процессе потоки копились сотнями (#215)
-    resampler = av.AudioResampler(format="flt", layout="mono", rate=stt.RATE, threads=1)
-    with av.open(str(path)) as container:
-        seconds = container.duration / av.time_base if container.duration else DECODE_GUESS_S
-        audio = Growing(int((seconds + 1) * stt.RATE))
-        for frame in container.decode(audio=index):
-            for out in resampler.resample(frame):
-                audio.add(out.to_ndarray().reshape(-1))
-        for out in resampler.resample(None):
-            audio.add(out.to_ndarray().reshape(-1))
-    del resampler
-    gc.collect()  # граф фильтров - в циклических ссылках, см. tts.write_audio (#215)
+    seconds = duration(path) or DECODE_GUESS_S  # и проверка, что файл есть
+    audio = Growing(int((seconds + 1) * stt.RATE))
+    cmd = [helper(), "decode", str(path), "--track", str(index), "--rate", str(stt.RATE)]
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        while chunk := proc.stdout.read(READ_BYTES):
+            audio.add(np.frombuffer(chunk, dtype="<f4"))
+        errors = proc.stderr.read().decode("utf-8", "replace")
+    check(proc.returncode, errors, path)
+    for line in errors.splitlines():  # файл оборван: звук до обрыва, сказать об этом
+        print(f"# {line.removeprefix(HELPER_PREFIX)}", file=sys.stderr, flush=True)
     return audio.samples()
 
 
@@ -70,12 +81,21 @@ class Growing:
         return self.data[:self.size]
 
 
+def probe(path):
+    """Заголовок файла: {"duration": секунды или None, "tracks": [{"title", "codec", "rate", "channels"}]}.
+
+    Нет файла, нет прав, это каталог - OSError, как у open: его текст bormo знает (cli.py).
+    """
+    Path(path).open("rb").close()
+    done = subprocess.run([helper(), "probe", str(path)], stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=PROBE_TIMEOUT_S, check=False)
+    check(done.returncode, done.stderr.decode("utf-8", "replace"), path)
+    return json.loads(done.stdout)
+
+
 def track_titles(path):
     """Названия звуковых дорожек файла по порядку ("" - без названия)."""
-    import av
-
-    with av.open(str(path)) as container:
-        return [s.metadata.get("title", "") for s in container.streams.audio]
+    return [track["title"] for track in probe(path)["tracks"]]
 
 
 def load(path):
@@ -97,8 +117,33 @@ def load(path):
 
 
 def duration(path):
-    """Длительность файла в секундах по заголовку, без декодирования."""
-    import av
+    """Длительность файла в секундах по заголовку, без декодирования; 0 - в заголовке её нет."""
+    return probe(path)["duration"] or 0
 
-    with av.open(str(path)) as container:
-        return (container.duration or 0) / 1_000_000
+
+def encode(path, samples, rate):
+    """Записать звук (float32 моно, частота rate) в файл; формат по расширению: ogg, opus, mp3, m4a, wav."""
+    done = subprocess.run([helper(), "encode", str(path), "--rate", str(rate)],
+                          input=np.asarray(samples, dtype="<f4").tobytes(), capture_output=True, check=False)
+    if done.returncode:
+        raise SystemExit(done.stderr.decode("utf-8", "replace").strip().removeprefix(HELPER_PREFIX))
+
+
+def helper():
+    """Путь к помощнику: без него файлы звука не читаются и не пишутся."""
+    found = native.path()
+    if found is None:
+        raise SystemExit("файлы звука читает и пишет нативный помощник, а его нет (пакет bormotograf-native "
+                         "для этой системы или BORMO_NATIVE=off): переустановите bormo")
+    return str(found)
+
+
+def check(code, errors, path):
+    """Код выхода помощника: файл не читается или нет дорожки - Unreadable (причина без имени файла),
+    иной сбой - SystemExit."""
+    message = errors.strip().splitlines()[-1].removeprefix(HELPER_PREFIX) if errors.strip() else f"код {code}"
+    message = message.removeprefix(f"{path}: ")
+    if code in (UNREADABLE, NO_AUDIO):
+        raise Unreadable(message)
+    if code:
+        raise SystemExit(f"помощник bormotograf: {message}")

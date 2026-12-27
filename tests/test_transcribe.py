@@ -66,18 +66,12 @@ class DecodeTest(unittest.TestCase):
 
 
 class ResamplerTest(unittest.TestCase):
-    """Пересчёт частоты (чтение файла, say -o) не оставляет ни потоков ffmpeg, ни графов фильтров
-    с буферами звука до сборщика циклов: в фоновом процессе копились сотни потоков и гигабайт (#215)."""
+    """Чтение файла и say -o не оставляют потоков: при PyAV в фоновом процессе копились сотни
+    потоков и гигабайт (#215), теперь файлы читает и пишет помощник (#232)."""
 
     @staticmethod
     def threads():
         return len(list(Path("/proc/self/task").iterdir()))
-
-    @staticmethod
-    def graphs():
-        import gc
-
-        return sum(type(o).__module__ == "av.filter.graph" for o in gc.get_objects())
 
     def read_and_write(self):
         """Потоки до и после трёх записей и чтений wav и ogg, сборщик циклов выключен."""
@@ -97,17 +91,13 @@ class ResamplerTest(unittest.TestCase):
                         tts.write_audio(path, speech, stt.RATE)
                         audiofile.load(path)
                 after = self.threads() if Path("/proc/self/task").is_dir() else 0
-                left = self.graphs()
         finally:
             gc.enable()
-        return before, after, left
-
-    def test_no_filter_graphs_left(self):
-        self.assertEqual(self.read_and_write()[2], 0)
+        return before, after
 
     @unittest.skipUnless(Path("/proc/self/task").is_dir(), "потоки процесса видны только в Linux")
     def test_no_threads_left(self):
-        before, after, _ = self.read_and_write()
+        before, after = self.read_and_write()
         self.assertLessEqual(after, before)
 
 

@@ -61,7 +61,9 @@ def _readable(path):
         what = "не записать" if isinstance(e, PermissionError) and os.path.isfile(path) else "не прочитать"
         raise SystemExit(f"{what} {path}: {_file_error_reason(e, path)}") from None
     except Exception as e:
-        if type(e).__module__.startswith("av."):  # не звук и не видео: ошибка PyAV
+        from .voice.audiofile import Unreadable
+
+        if isinstance(e, Unreadable):  # не звук и не видео (#232)
             raise SystemExit(f"не прочитать {path}: {e}") from None
         raise
 

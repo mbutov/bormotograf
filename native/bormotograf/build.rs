@@ -2,14 +2,14 @@
 //! диспетчер задач, брандмауэр и список программ, бравших микрофон (#110).
 //! macOS: ScreenCaptureKit связан слабо - помощник запускается и в macOS до 12.3,
 //! где этого фреймворка нет (#113).
-//! Linux x86_64: __cpu_model для LAME, если его нет в библиотеках компилятора
-//! (zig, manylinux2014), - src/files/cpu_model.c (#232).
+//! x86_64 (Linux, macOS): __cpu_model для LAME, если его нет в библиотеках
+//! компилятора (zig для manylinux2014, rustc для macOS), - src/files/cpu_model.c (#232).
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/bormotograf.ico");
     println!("cargo:rerun-if-changed=src/files/cpu_model.c");
     let target = |name: &str| std::env::var(format!("CARGO_CFG_TARGET_{name}")).unwrap_or_default();
-    if target("OS") == "linux" && target("ARCH") == "x86_64" {
+    if target("ARCH") == "x86_64" && target("OS") != "windows" {
         cc::Build::new()
             .file("src/files/cpu_model.c")
             .compile("bormotograf_cpu_model");

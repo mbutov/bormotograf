@@ -222,13 +222,11 @@ def transcribe(paths, timestamps=True, speakers=False, num_speakers=0, out=None,
                         report.stage("загрузка модели распознавания")
                         lower_priority()
                         recognizer = stt.Recognizer()
-                    import av
-
                     try:
                         labeled = labeled_phrases(path, recognizer, speakers, num_speakers, key, me, them, report,
                                                   said)
-                    except av.error.FFmpegError as e:  # не звук и не видео, файл обрезан
-                        raise SystemExit(f"не удалось прочитать {path}: {e}") from None
+                    except audiofile.Unreadable as e:  # не звук и не видео, нет звуковой дорожки
+                        raise SystemExit(f"{path}: {e}") from None
                 finally:
                     report.clear()  # строка "разобрано" - не поверх ошибки
         except BaseException:

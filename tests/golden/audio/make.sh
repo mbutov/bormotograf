@@ -1,8 +1,8 @@
 #!/bin/sh
 # Эталонные файлы tests/golden/audio (README.md рядом). Фразы - bormo say,
 # голос Piper dmitri:
-#   bormo say -o a.wav "Сборка прошла, тесты зелёные."
-#   bormo say -o b.wav "Можно вливать в основную ветку."
+#   bormo say -o a.wav "Сегодня хорошая погода, пойдём гулять в парк."
+#   bormo say -o b.wav "Завтра утром мы поедем на дачу."
 # Затем в каталоге с a.wav, b.wav и этим файлом (ffmpeg с libfdk_aac):
 #   docker run --rm -v $PWD:/w -w /w --user $(id -u):$(id -g) \
 #       --entrypoint sh lscr.io/linuxserver/ffmpeg make.sh
@@ -34,8 +34,8 @@ head -c $(( $(wc -c < $O/phrase.mp3) / 2 )) $O/phrase.mp3 > $O/cut.mp3
 head -c $(( $(wc -c < $O/voice.ogg) / 2 )) $O/voice.ogg > $O/cut.ogg
 printf 'заметки, а не звук\n' > $O/notes.txt
 # запись звонка bormo record: микрофон - фраза a с 0.5 с, собеседники - фраза b с 3.5 с
-$F -i a.wav -af adelay=500,apad=whole_dur=6 -ar 48000 -c:a libopus -b:a 24k mic.mka
-$F -i b.wav -af adelay=3500,apad=whole_dur=6 -ar 48000 -c:a libopus -b:a 24k them.mka
+$F -i a.wav -af adelay=500,apad=whole_dur=8 -ar 48000 -c:a libopus -b:a 24k mic.mka
+$F -i b.wav -af adelay=4500,apad=whole_dur=8 -ar 48000 -c:a libopus -b:a 24k them.mka
 $F -i mic.mka -i them.mka -filter_complex "[0:a][1:a]amix=inputs=2:normalize=0[m]" \
    -map 0:a -map 1:a -map "[m]" -c:a libopus -b:a 24k \
    -metadata:s:a:0 title=микрофон -metadata:s:a:1 title=собеседники -metadata:s:a:2 title=вместе $O/call.mka
@@ -48,9 +48,9 @@ $F -i mic.mka -i them.mka -map 0:a -map 1:a -c copy $O/two-tracks.mka
 # дорожки "вместе" (фраза a) и "другое" (фраза b)
 $F -i mic.mka -i them.mka -map 0:a -map 1:a -c copy \
    -metadata:s:a:0 title=вместе -metadata:s:a:1 title=другое $O/mix-and-other.mka
-# 3 минуты: фраза a на 02:50, до неё тишина
-L="-af adelay=170000,apad=whole_dur=180"
+# минута: фраза a на 00:50, до неё тишина
+L="-af adelay=50000,apad=whole_dur=60"
 $F -i a.wav $L -ac 1 -ar 48000 -c:a libopus -b:a 16k -dtx 1 $O/long.ogg
 $F -i a.wav $L -ar 16000 -c:a aac -b:a 16k $O/long.m4a
-$F -i a.wav $L -ar 8000 -c:a libmp3lame -b:a 8k $O/long.mp3
+$F -i a.wav $L -ar 16000 -c:a libmp3lame -b:a 16k $O/long.mp3
 rm -f mic.mka them.mka unfinished.mka
