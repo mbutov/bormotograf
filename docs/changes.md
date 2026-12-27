@@ -7,7 +7,7 @@ description: "Что нового в каждой версии Бормотог�
 Версия по [семантическому версионированию](https://semver.org/lang/ru/),
 установленная - `bormo --version`.
 
-## Не выпущено
+## 0.20.0
 
 * Файлы звука `transcribe`, `voices --add` и `say -o` читает и пишет помощник
   `bormotograf` (#232), а не PyAV: шаг переноса bormo на Rust.
