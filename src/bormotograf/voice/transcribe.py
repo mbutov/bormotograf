@@ -158,7 +158,10 @@ def in_server(path, me, them, said=()):
     with tempfile.TemporaryDirectory(prefix="bormo-") as folder:
         copy = Path(folder) / f"audio{path.suffix}"
         shutil.copyfile(path, copy)
-        return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr, said=list(said))
+        try:
+            return server.ask(cmd="transcribe", path=str(copy), me=me, them=them, asr=asr, said=list(said))
+        except SystemExit as e:  # в ошибке - имя файла пользователя, а не временной копии
+            raise SystemExit(str(e).replace(str(copy), str(path))) from None
 
 
 def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник",

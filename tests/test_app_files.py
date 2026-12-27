@@ -111,6 +111,17 @@ class TranscribeCopyTest(unittest.TestCase):
         self.assertEqual(sent.suffix, ".m4a")
         self.assertFalse(sent.exists())  # временный каталог убран
 
+    def test_error_names_users_file(self):
+        """Ошибка фонового процесса называет файл пользователя, а не временную копию (#232)."""
+        def fail(**message):
+            raise SystemExit(f"в файле {message['path']} нет звуковой дорожки")
+
+        with mock.patch.object(audiofile, "duration", return_value=12.0), \
+                mock.patch.object(server, "ask", side_effect=fail):
+            with self.assertRaises(SystemExit) as raised:
+                transcribe.in_server(self.path, "я", "собеседник")
+        self.assertEqual(str(raised.exception), f"в файле {self.path} нет звуковой дорожки")
+
     def test_long_or_unknown_done_here(self):
         for seconds in (None, server.MAX_FILE_S + 1):
             with mock.patch.object(audiofile, "duration", return_value=seconds):
