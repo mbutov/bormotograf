@@ -39,6 +39,8 @@ mod play;
 #[cfg(target_os = "linux")]
 mod pulse;
 
+mod files;
+
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -267,6 +269,9 @@ fn host_command(args: &[String]) -> Result<&[String], String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(code) = files::run(&args) {
+        return code;
+    }
     if args.first().map(String::as_str) == Some("host") {
         return match host_command(&args[1..]).and_then(system::host) {
             Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
