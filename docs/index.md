@@ -121,6 +121,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 | RUAccent, ударения для Silero | нет | MIT | можно |
 | espeak-ng, словарь произношения голосов Piper | ставит | GPL 3.0 | можно, условия GPL - при распространении |
 | num2words, числа словами | ставит | LGPL 2.1 | можно, условия LGPL - при распространении |
+| LAME, `say -o` в mp3 (в помощнике `bormotograf`) | ставит | LGPL | можно, условия LGPL - при распространении |
 
 * Чего нет в обычной установке, команды докачивают при первом обращении, а
   `--full` ставит всё сразу.
@@ -136,9 +137,12 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 * sherpa-onnx, livekit (подавитель эха WebRTC AEC3), huggingface_hub -
   Apache 2.0.
-* soundcard, PyAV - BSD.
+* soundcard - BSD, PyAV (только в macOS, запись `bormo record`) - BSD.
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
-  libc - MIT или Apache 2.0.
+  libc, rusty_aac, rubato - MIT или Apache 2.0, symphonia - MPL 2.0, libopus и
+  ogg - BSD.
+  Тексты лицензий всего, что собрано в помощник, - в его пакете
+  (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
 <a id="install-manual"></a>
 
@@ -357,8 +361,8 @@ bormo transcribe --plain голосовое.ogg    # без отметок вр�
 bormo transcribe --speakers созвон.mp4    # с разметкой по говорящим
 ```
 
-`transcribe` читает любой звук и видео, которые понимает ffmpeg: ogg, m4a,
-mp3, wav, mp4, mkv.
+`transcribe` читает звук и видео: ogg, opus, m4a, aac, mp3, wav, flac, mp4,
+mkv, mka, webm.
 Ставить ffmpeg для этого не нужно.
 Файл режется на фразы по паузам, каждая фраза - строка `[ЧЧ:ММ:СС] текст`.
 `-o` пишет расшифровку в файл, текст при этом печатается и в терминал.
@@ -1661,8 +1665,9 @@ GigaAM v4 через sherpa-onnx на процессоре: русский и а
   Тихие и короткие "Yes.", "No.", "Okay." могут пропасть, как выдумки.
   Одни междометия ("Mm-hmm", "Ohh") отбрасываются всегда.
 * Длинные файлы режутся на фразы тем же детектором.
-* Любой формат, который читает ffmpeg: ogg, m4a, mp3, wav, mp4, mkv.
-  Для распознавания ставить ffmpeg не нужно, он входит в PyAV.
+* Форматы: ogg, opus, m4a, aac, mp3, wav, flac, mp4, mkv, mka, webm (звук -
+  Opus, Vorbis, AAC, в том числе HE-AAC, MP3, FLAC, PCM).
+  Файлы читает помощник `bormotograf`, ставить ffmpeg не нужно.
 
 Модель выбирается ключом `--asr` у `transcribe`,
 `live` и `chat` или переменной `BORMO_ASR`:

@@ -177,7 +177,7 @@ macOS 12.3+ - ffmpeg не нужен, нужно разрешение на за�
 
 * `bormo transcribe <файл>...` - текст по фразам с отметками `[ЧЧ:ММ:СС]`
   (`--plain` - без них).
-  Любой формат: ogg, m4a, mp3, wav, mp4, mkv.
+  Форматы: ogg, opus, m4a, aac, mp3, wav, flac, mp4, mkv, mka, webm.
 * `bormo say "текст"`, `bormo say -o out.ogg "текст"` - озвучить,
   в динамики или файл (wav, ogg/opus для голосовых сообщений, mp3, m4a).
   Голоса: `--voice dmitri|denis|irina|ruslan` (`irina` и `ruslan` - только

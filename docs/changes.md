@@ -9,6 +9,15 @@ description: "Что нового в каждой версии Бормотог�
 
 ## Не выпущено
 
+* Файлы звука `transcribe`, `voices --add` и `say -o` читает и пишет помощник
+  `bormotograf` (#232), а не PyAV: шаг переноса bormo на Rust.
+  Форматы чтения перечислены явно: ogg, opus, m4a, aac, mp3, wav, flac, mp4,
+  mkv, mka, webm.
+  Редкие форматы, которые читал ffmpeg внутри PyAV (AMR, WMA, AC-3 и другие),
+  больше не читаются.
+  `say -o` пишет те же форматы: wav, ogg и opus (Opus), mp3, m4a.
+  PyAV остался только в macOS, для записи `bormo record`; пакет bormo в Linux
+  и Windows стал меньше на ffmpeg.
 * `bormo update` и `bormo agents` сохраняют копию прежнего скилла в
   `backups/`, только если его правили: он не совпадает со скиллом ни одного
   выпуска.
