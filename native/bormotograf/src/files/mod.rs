@@ -13,10 +13,14 @@
 //! читается как звук или видео, 4 - нет звуковой дорожки. Сообщение - одной
 //! строкой в stderr. Протокол внутренний, Python - `voice/audiofile.py`.
 
+mod m4a;
 mod matroska;
+mod mp3;
 mod mp4;
+mod opus;
 mod read;
 mod resample;
+mod write;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -94,6 +98,7 @@ pub fn run(args: &[String]) -> Option<ExitCode> {
     let result = match args.first().map(String::as_str) {
         Some("probe") => probe(rest),
         Some("decode") => decode(rest),
+        Some("encode") => encode(rest),
         _ => return None,
     };
     Some(match result {
@@ -141,6 +146,40 @@ fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T,
     value
         .parse()
         .map_err(|_| FileError::usage(format!("{name}: не число {value:?}")))
+}
+
+/// Параметры `encode`: файл и частота звука в stdin.
+fn parse_encode(args: &[String]) -> Result<(PathBuf, write::Format, u32), FileError> {
+    let (path, rate) = match args {
+        [path, flag, rate] if flag == "--rate" => {
+            (PathBuf::from(path), number("--rate", Some(rate))?)
+        }
+        _ => return Err(FileError::usage("encode: нужно ФАЙЛ --rate N".into())),
+    };
+    if rate == 0 {
+        return Err(FileError::usage("--rate: нужна частота больше нуля".into()));
+    }
+    let format = write::Format::of(&path).ok_or_else(|| {
+        FileError::usage(format!(
+            "{}: неизвестное расширение, можно .wav, .ogg, .opus, .mp3, .m4a",
+            path.display()
+        ))
+    })?;
+    Ok((path, format, rate))
+}
+
+fn encode(args: &[String]) -> Result<(), FileError> {
+    let (path, format, rate) = parse_encode(args)?;
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut bytes)
+        .map_err(|e| FileError::usage(format!("ввод: {e}")))?;
+    let samples: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    write::write(&path, format, &samples, rate).map_err(FileError::usage)
 }
 
 fn single_path(command: &str, args: &[String]) -> Result<PathBuf, FileError> {
@@ -256,6 +295,18 @@ mod tests {
         assert!(parse_decode(&args(&["a", "b"])).is_err());
         assert!(parse_decode(&args(&["a", "--rate", "0"])).is_err());
         assert!(parse_decode(&args(&["a", "--loud"])).is_err());
+    }
+
+    #[test]
+    fn encode_options() {
+        let (path, format, rate) = parse_encode(&args(&["a.OGG", "--rate", "22050"])).unwrap();
+        assert_eq!(
+            (path, format, rate),
+            ("a.OGG".into(), write::Format::OggOpus, 22050)
+        );
+        assert!(parse_encode(&args(&["a.flac", "--rate", "22050"])).is_err());
+        assert!(parse_encode(&args(&["a.wav"])).is_err());
+        assert!(parse_encode(&args(&["a.wav", "--rate", "0"])).is_err());
     }
 
     #[test]
