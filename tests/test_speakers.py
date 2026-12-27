@@ -156,5 +156,35 @@ class SpeakersTest(unittest.TestCase):
         self.assertIn("Говорящий 1: привет", transcript.read_text(encoding="utf-8"))  # файл не тронут
 
 
+class AddVoiceFromRecordTest(unittest.TestCase):
+    """voices --add на записи bormo record берёт голос только с дорожки "микрофон" (#232)."""
+
+    def test_mic_track_only(self):
+        import golden
+
+        from bormotograf.voice import audiofile
+
+        pushed = []
+
+        class Segmenter:
+            def __init__(self, on_phrase):
+                pass
+
+            def push(self, frame):
+                pushed.append(frame)
+
+            def flush(self):
+                pass
+
+        record = golden.FOLDER / "audio" / "call.mka"
+        with mock.patch("bormotograf.voice.stt.Segmenter", Segmenter), \
+                mock.patch.object(audiofile, "decode", wraps=audiofile.decode) as decode:
+            with self.assertRaises(SystemExit):  # речи меньше ADD_MIN_S: отпечаток не пишется
+                speakers.add_voice("Тест", record)
+        decode.assert_called_once_with(record, audiofile.track_titles(record).index(audiofile.MIC_TRACK))
+        mic = audiofile.decode(record, 0)
+        np.testing.assert_array_equal(np.concatenate(pushed), mic[:len(np.concatenate(pushed))])
+
+
 if __name__ == "__main__":
     unittest.main()

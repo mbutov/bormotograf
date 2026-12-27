@@ -173,10 +173,10 @@ fn find_device(
         let Some(id) = id else {
             return Ok((default.map_err(error)?, None));
         };
-        if let Ok(default) = default {
-            if same_id(&default, id) {
-                return Ok((default, None));
-            }
+        if let Ok(default) = default
+            && same_id(&default, id)
+        {
+            return Ok((default, None));
         }
         let devices = enumerator
             .EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)
@@ -377,8 +377,10 @@ impl Output {
         self.samples.clear();
         // по байтам, а не приведением указателя к *const i16: буфер Vec<u8> выровнен по байту (#218)
         self.samples.extend(
-            pcm.chunks_exact(2)
-                .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0),
+            pcm.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b) as f32 / 32768.0),
         );
         self.resampled.clear();
         self.resampler.process(&self.samples, &mut self.resampled);
