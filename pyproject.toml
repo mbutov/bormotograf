@@ -67,6 +67,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bormotograf"]
 
+# эталонные файлы звука (около 800 КБ) - только в репозитории, не в архиве исходников
+[tool.hatch.build.targets.sdist]
+exclude = ["tests/golden/audio", "tests/golden/audio/*.wav"]
+
 # скилл этой версии - в пакете: bormo agents --update обновляет им подключённые копии (#168)
 [tool.hatch.build.targets.wheel.force-include]
 "skills/bormo/SKILL.md" = "bormotograf/skill/SKILL.md"

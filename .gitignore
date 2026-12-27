@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 dist/
 *.wav
+!tests/golden/audio/*.wav
 transcript*.txt
 .idea/
 local/

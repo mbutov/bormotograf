@@ -61,6 +61,7 @@ name = "bormotograf"
 version = "0.18.0"
 dependencies = [
  "block2",
+ "cc",
  "dispatch2",
  "libc",
  "libloading",
