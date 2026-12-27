@@ -1,7 +1,7 @@
 # Пакеты .whl нативного помощника bormotograf под платформу: Linux - x86_64 и
 # aarch64 (manylinux2014 через zig: glibc 2.17 и новее), macOS - один на arm64
 # и x86_64 (universal2), Windows - x64 и arm64.
-# Вызывается из release.yml (выпуск) и сам - на push с изменениями native/:
+# Вызывается из release.yml (выпуск) и сам - на push в ветку с изменениями native/:
 # кодеки файлов звука (#232) собираются из исходников на C (libopus - cmake,
 # LAME - cc), и сборка под чужую платформу ломается раньше выпуска.
 
@@ -10,6 +10,8 @@ name: native
 on:
   workflow_call:
   push:
+    # только ветки: метку выпуска собирает release.yml, вторая сборка не нужна
+    branches: ["**"]
     paths:
       - "native/**"
       - ".github/workflows/native.yml"
