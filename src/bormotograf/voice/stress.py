@@ -17,6 +17,10 @@ import threading
 from ..core import models
 
 STRESS_TIER = "small"
+# Омограф, в котором модель уверена меньше чем на STRESS_UNSURE, - самое частое чтение, а не догадка модели.
+# Проверено на слух (12 фраз, Silero xenia): 0.7 исправило "хлопок - это ткань" (догадка 0.50),
+# не задев верные "сорок сорок" (0.51) и "Стоит." (0.55); игру слов "мука - не мука" не спасает ничто.
+STRESS_UNSURE = 0.7
 
 
 class Accentor:
@@ -50,4 +54,4 @@ def _load(download):
         if download:
             print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
         return None
-    return RUAccent().load(model=STRESS_TIER, workdir=str(root))
+    return RUAccent().load(model=STRESS_TIER, workdir=str(root), conservative=STRESS_UNSURE)

@@ -53,6 +53,7 @@ class AccentorTest(unittest.TestCase):
         self.assertIn("зам+ок", accentor("Дверной замок сломался."))
         self.assertIn("втор+ой", accentor("Это второй вариант."))
         self.assertIn("зам+ок", accentor("Это з+амок, нет, зам+ок."))
+        self.assertIn("Хл+опок - +это ткань", accentor("Хлопок - это ткань, а громкий хлопок напугал кота."))
 
 
 class SileroPackagesTest(unittest.TestCase):
