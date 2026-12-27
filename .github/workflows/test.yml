@@ -50,6 +50,9 @@ jobs:
           CLIPPY_CONF_DIR: ${{ github.workspace }}/.github/clippy
       - run: cargo test --locked
         working-directory: native
+      # тексты лицензий крейтов и libopus, LAME в пакете помощника - по Cargo.lock (#232)
+      - if: runner.os == 'Linux'
+        run: python3 native/third_party.py --check
       # uv sync собирает и нативного помощника (участник рабочей области uv)
       - run: uv sync --locked --quiet --python 3.13
       # помощник - в пакете bormotograf_native, а не в каталоге команд (#119)

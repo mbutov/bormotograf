@@ -31,8 +31,8 @@ dependencies = [
     "sherpa-onnx-core>=1.13.8,<2",
     "numpy",
     "soundcard>=0.4.3",
-    # AudioResampler(threads=...) - с PyAV 18: без него каждый пересчёт частоты оставлял пул потоков (#215)
-    "av>=18",
+    # запись bormo record в macOS: H.264 и Opus (avrecord.py); файлы звука читает и пишет помощник (#232)
+    "av>=18 ; sys_platform == 'darwin'",
     "num2words>=0.5.14",
     "huggingface-hub>=0.34",
     # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)

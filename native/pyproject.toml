@@ -16,6 +16,8 @@ version = "0.18.0"
 description = "Нативный помощник bormotograf: то, что требует API операционной системы (звук выхода в macOS без BlackHole и другое)"
 readme = "README.md"
 license = "Apache-2.0"
+# крейты и библиотеки на C (libopus, LAME) внутри помощника: native/third_party.py (#232)
+license-files = ["THIRD-PARTY-LICENSES.md"]
 authors = [{name = "Maxim Butov"}]
 requires-python = ">=3.11"
 classifiers = [
@@ -41,6 +43,7 @@ module-name = "bormotograf_native"
 [tool.uv]
 cache-keys = [
     {file = "pyproject.toml"},
+    {file = "THIRD-PARTY-LICENSES.md"},
     {file = "build_native.py"},
     {file = "Cargo.toml"},
     {file = "Cargo.lock"},

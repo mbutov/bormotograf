@@ -1,5 +1,6 @@
 """Запись в macOS без ffmpeg (#113): файл PyAV, экран помощником, остановка."""
 
+import importlib.util
 import io
 import sys
 import tempfile
@@ -23,6 +24,11 @@ def nv12(width, height, value):
     return bytes([value]) * (width * height * 3 // 2)
 
 
+# PyAV ставится только в macOS: им пишет запись bormo record только там (#232)
+HAS_PYAV = importlib.util.find_spec("av") is not None
+
+
+@unittest.skipUnless(HAS_PYAV, "PyAV - только в macOS")
 class WriterTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
