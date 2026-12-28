@@ -77,6 +77,7 @@ pub struct TapOptions {
 }
 
 /// Параметры захвата входа.
+#[derive(Clone)]
 pub struct MicOptions {
     /// Устройство - id из `devices`; None - вход по умолчанию.
     pub device: Option<String>,

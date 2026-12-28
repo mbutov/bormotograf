@@ -1,26 +1,29 @@
-//! Windows: микрофон с системным подавителем эха (aec.rs). Остальное - как в
-//! Linux (other.rs): звук выхода и экран пишет bormo сам, разрешения не нужны.
-//! У exe есть иконка и сведения о версии (build.rs).
+//! Windows: устройства, захват и воспроизведение - WASAPI (wasapi.rs),
+//! микрофон с системным подавителем эха - aec.rs. Экран пишет ffmpeg,
+//! разрешения не нужны (other.rs). У exe есть иконка и сведения о версии
+//! (build.rs).
 
 mod aec;
+mod wasapi;
+
+use crate::listen::Source;
+use crate::play::Sink;
 
 pub use crate::other::{host, screen, screen_supported, tap, tap_supported};
-pub use aec::run as mic;
+pub use wasapi::{devices, mic};
 
-/// Микрофон помощником - только с подавителем эха (--aec): без него пишет bormo сам.
-pub const MIC_SUPPORTED: bool = false;
+/// Микрофон и звук выходов (loopback) - помощником (#232).
+pub const MIC_SUPPORTED: bool = true;
 pub const AEC_SUPPORTED: bool = true;
-pub const PLAY_SUPPORTED: bool = false;
+pub const PLAY_SUPPORTED: bool = true;
+/// Как другая машина для `--ssh` Windows не обещана.
 pub const LISTEN_SUPPORTED: bool = false;
 
-pub fn devices() -> Result<crate::devices::Devices, String> {
-    Err("перечень устройств - пока только в Linux".into())
+/// Выход для `play`: device или выход по умолчанию.
+pub fn sink(rate: u32, device: Option<&str>) -> Result<Box<dyn Sink>, String> {
+    Ok(Box::new(wasapi::Playback::open(rate, device)?))
 }
 
-pub fn sink(_rate: u32, _device: Option<&str>) -> Result<Box<dyn crate::play::Sink>, String> {
-    Err("play - пока только в Linux".into())
-}
-
-pub fn listen_source(_rate: u32, _output: bool) -> Result<Box<dyn crate::listen::Source>, String> {
+pub fn listen_source(_rate: u32, _output: bool) -> Result<Box<dyn Source>, String> {
     Err("listen - только в Linux".into())
 }

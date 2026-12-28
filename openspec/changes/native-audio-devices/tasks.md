@@ -34,12 +34,12 @@
 
 ## 4. Помощник: Windows
 
-- [ ] 4.1 `devices`: конечные точки WASAPI, выходы ещё раз как loopback,
+- [x] 4.1 `devices`: конечные точки WASAPI, выходы ещё раз как loopback,
   имена и id как у `soundcard`; проверка - сверка с `soundcard` на
   виртуалке cs-win11
-- [ ] 4.2 `mic` с `--loopback` и `--raw`, нули в тишине loopback; проверка -
+- [x] 4.2 `mic` с `--loopback` и `--raw`, нули в тишине loopback; проверка -
   тест Rust на дополнении нулями, запись с виртуалки
-- [ ] 4.3 `play` с `--device` (WASAPI, AUTOCONVERTPCM); проверка - тест Rust
+- [x] 4.3 `play` с `--device` (WASAPI, AUTOCONVERTPCM); проверка - тест Rust
   на подменённом Sink, воспроизведение на виртуалке
 
 ## 5. Помощник: macOS
