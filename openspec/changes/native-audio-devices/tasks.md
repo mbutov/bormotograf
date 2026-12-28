@@ -72,7 +72,7 @@
 - [ ] 7.2 Windows: виртуалка cs-win11 (по договорённости о замке
   /tmp/cs-win11.lock) и, с разрешения владельца на звук, домашний PC -
   `devices`, `check`, `chat --raw-mic`, `live`, `record`
-- [ ] 7.3 macOS: тестовый Mac - `devices`, `check`, `chat --interrupt`,
+- [x] 7.3 macOS: тестовый Mac - `devices`, `check`, `chat --interrupt`,
   `live` (process tap и BlackHole, если стоит), `record`, разрешения у
   "Бормотограф"
 
