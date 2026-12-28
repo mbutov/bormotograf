@@ -43,6 +43,7 @@ NAME = "bormotograf"
 TAP_NAME = "звук выхода (process tap)"
 APP = "Бормотограф.app"
 APP_ID = "io.github.mbutov.bormotograf"
+STDERR_DRAIN_S = 1  # дочитать stderr вышедшего помощника: в последних строках - причина
 ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
 NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит и не играет "
              "звук - переустановите bormotograf")
@@ -260,6 +261,7 @@ class StreamRecorder:
         data = self.proc.stdout.read(size)
         if len(data) < size:
             code = self.proc.wait()
+            self.drain.join(STDERR_DRAIN_S)  # иначе причина ("устройство отказало") ещё не прочитана (#248)
             reason = "; ".join(e.removeprefix("помощник: ") for e in self.errors) or f"код выхода {code}"
             raise SystemExit(f"захват {self.what} прервался: {reason}")
         return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы)
@@ -274,7 +276,7 @@ class StreamRecorder:
         except subprocess.TimeoutExpired:
             kill_hosted(self.proc)  # под host - ещё процесс с микрофоном от имени приложения (#137)
             self.proc.wait()
-        self.drain.join(1)
+        self.drain.join(STDERR_DRAIN_S)
         self.proc.stdout.close()
         self.proc.stderr.close()
         return False
