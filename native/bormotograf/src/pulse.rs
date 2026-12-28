@@ -291,6 +291,8 @@ pub struct Playback {
     stream: PlaybackStream,
     pending: SharedPending,
     bytes_per_s: f64,
+    /// С какого момента буфер потока пуст: дальше доигрывает только устройство.
+    emptied: Option<Instant>,
 }
 
 impl Playback {
@@ -332,6 +334,7 @@ impl Playback {
             stream,
             pending,
             bytes_per_s,
+            emptied: None,
         })
     }
 
@@ -366,11 +369,19 @@ impl Sink for Playback {
 
     fn pending_s(&mut self) -> f64 {
         let local = self.queued() as f64 / self.bytes_per_s;
-        let server = block_on(self.stream.timing_info()).map_or(0.0, |t| {
-            (t.write_offset - t.read_offset).max(0) as f64 / self.bytes_per_s
-                + t.sink_usec as f64 / 1e6
+        let (buffered, device) = block_on(self.stream.timing_info()).map_or((0.0, 0.0), |t| {
+            (
+                (t.write_offset - t.read_offset).max(0) as f64 / self.bytes_per_s,
+                t.sink_usec as f64 / 1e6,
+            )
         });
-        local + server
+        let queued = local + buffered;
+        if queued > 0.0 {
+            self.emptied = None;
+            return queued + device;
+        }
+        let emptied = *self.emptied.get_or_insert_with(Instant::now);
+        device_tail_s(device, emptied.elapsed())
     }
 
     fn drain(&mut self) -> Result<(), String> {
@@ -387,5 +398,26 @@ impl Sink for Playback {
         }
         // не вышло выбросить буфер - звук доиграет его, меньше TARGET_LATENCY_S
         let _ = block_on(self.stream.flush());
+    }
+}
+
+/// Сколько ещё звучит хвост в устройстве, когда буфер потока уже пуст.
+///
+/// Задержка устройства, которую сообщает сервер, - постоянная его буфера, а не
+/// остаток звука: она не убывает, и её отсчитывают от момента, когда буфер опустел.
+fn device_tail_s(device_latency_s: f64, since_emptied: Duration) -> f64 {
+    (device_latency_s - since_emptied.as_secs_f64()).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_tail_runs_out_even_with_long_device_latency() {
+        assert!((device_tail_s(0.425, Duration::ZERO) - 0.425).abs() < 1e-9);
+        assert!((device_tail_s(0.425, Duration::from_millis(400)) - 0.025).abs() < 1e-9);
+        assert_eq!(device_tail_s(0.425, Duration::from_millis(500)), 0.0);
+        assert_eq!(device_tail_s(0.0, Duration::ZERO), 0.0);
     }
 }
