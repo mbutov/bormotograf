@@ -43,6 +43,7 @@ NAME = "bormotograf"
 TAP_NAME = "звук выхода (process tap)"
 APP = "Бормотограф.app"
 APP_ID = "io.github.mbutov.bormotograf"
+NOTICE = "# внимание: "  # строка помощника для пользователя: сменился выход, вынут микрофон (#247)
 STDERR_DRAIN_S = 1  # дочитать stderr вышедшего помощника: в последних строках - причина
 ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
 NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит и не играет "
@@ -237,6 +238,7 @@ class StreamRecorder:
     (кадры, 1)."""
 
     what = "звука"
+    on_notice = None  # куда ещё отдать сообщение для пользователя (NOTICE): процесс захвата - в журнал
 
     def __init__(self, cmd):
         self.cmd = cmd
@@ -253,7 +255,10 @@ class StreamRecorder:
         for raw in self.proc.stderr:
             line = raw.decode("utf-8", errors="replace").strip()
             if line:
-                self.errors[:] = [*self.errors[-4:], line]
+                if not line.startswith("#"):
+                    self.errors[:] = [*self.errors[-4:], line]
+                if line.startswith(NOTICE) and StreamRecorder.on_notice:
+                    StreamRecorder.on_notice(line.removeprefix("# "))
                 print(line if line.startswith("#") else f"# {line}", file=sys.stderr, flush=True)
 
     def record(self, numframes):
@@ -303,6 +308,8 @@ def mic_recorder(device, rate, raw=False):
     cmd = [str(helper), "mic", "--device", str(device.id), "--rate", str(rate)]
     if device.isloopback:
         cmd.append("--loopback")
+        if device.follow_default:
+            cmd.append("--follow-default")
     elif raw:
         cmd.append("--raw")
     recorder = StreamRecorder(hosted(cmd))

@@ -21,7 +21,7 @@ import os
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -37,11 +37,13 @@ class Device:
     """Вход или выход звука: имя и id - как в звуковой системе.
 
     isloopback - вход, который пишет звук выхода (монитор PulseAudio, loopback WASAPI).
+    follow_default - это звук выхода по умолчанию: сменится он - писать звук нового (Linux, #247).
     """
 
     id: str
     name: str
     isloopback: bool = False
+    follow_default: bool = False
 
     def recorder(self, samplerate, channels=1, blocksize=None, raw=False):
         """Запись входа: record(numframes) - массив (кадры, 1) float32.
@@ -138,10 +140,15 @@ def remember(mic=None, speaker_=None, reset=False):
     return lines
 
 
+def _speaker_spec(spec):
+    """Выход, выбранный явно: ключом, BORMO_SPEAKER или запомненный; None - по умолчанию."""
+    return spec or os.environ.get("BORMO_SPEAKER") or remembered().get("speaker")
+
+
 def speaker(spec=None, found=None):
     """Выход по части имени или id, иначе - из BORMO_SPEAKER, запомненный, по умолчанию."""
     found = found or devices()
-    spec = spec or os.environ.get("BORMO_SPEAKER") or remembered().get("speaker")
+    spec = _speaker_spec(spec)
     if spec:
         return _match(found.outputs, spec, "выходов")
     if not found.outputs:
@@ -175,7 +182,11 @@ def microphone(spec=None, found=None):
 
 
 def loopback(spec=None):
-    """Звук, который играет на выходе (собеседник в звонке)."""
+    """Звук, который играет на выходе (собеседник в звонке).
+
+    Linux: выход не выбран явно - запись идёт за выходом по умолчанию (подключили гарнитуру
+    посреди звонка); выбран - остаётся на нём.
+    """
     found = devices()
     out = speaker(spec, found)
     if sys.platform == "darwin":
@@ -190,7 +201,8 @@ def loopback(spec=None):
     for mic in found.inputs:
         # Linux: <выход>.monitor; Windows: тот же id, что у выхода
         if mic.isloopback and mic.id in (out.id, out.id + ".monitor"):
-            return mic
+            follow = sys.platform.startswith("linux") and not _speaker_spec(spec)
+            return replace(mic, follow_default=follow)
     raise SystemExit(
         f"у выхода '{out.name}' нет loopback-записи; на macOS старше 14.2 поставьте BlackHole "
         f"и выведите звук звонка через него: {MACOS_DOC}"

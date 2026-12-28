@@ -290,6 +290,8 @@ class Source:
         state = _ReadState(self._segmenter())
         while not self.stop.is_set():
             data = self.reader.read()
+            for note in self.reader.notes():
+                self.hub.source_note(self, note)
             if len(data) == 0:
                 if self._capture_failed(state):
                     return

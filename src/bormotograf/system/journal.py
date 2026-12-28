@@ -12,6 +12,7 @@
 * `clock` - строки "номер_сэмпла время": MARKS_PER_S раз в секунду, по ним
   сэмплу сопоставляется время по часам (общим для всех источников);
 * `info.json` - имя устройства, pid процесса захвата и частота;
+* `notes` - сообщения захвата пользователю, по строке (#247);
 * `error` - ошибка устройства, `end` - захват закончен.
 
 Журнал - это звук разговора: он доступен только владельцу и удаляется после
@@ -118,6 +119,11 @@ class Writer:
                 except OSError:  # Windows: сегмент открыт читателем - в следующий раз, захват не падает
                     pass
 
+    def note(self, text):
+        """Сообщение пользователю: сменился выход, вынут микрофон."""
+        with open(self.path / "notes", "a", encoding="utf-8", newline="\n") as f:
+            f.write(text + "\n")
+
     def fail(self, error):
         self.clock.close()
         fail(self.path, error)
@@ -148,6 +154,7 @@ class Reader:
         self.marks = []  # [(сэмпл, время)]
         self.keys = None  # (сэмплы, времена) отметок для поиска: строятся, когда пришли новые
         self.clock_offset = 0
+        self.notes_offset = self._notes_size()  # сообщения до этого читателя - уже не новость
         self.wanted = rate
         self.native = None  # частота журнала: из info.json, когда захват его запишет
 
@@ -305,6 +312,24 @@ class Reader:
     def _oldest_segment(self):
         segments = sorted(int(p.stem) for p in self.path.glob("*.pcm") if p.stem.isdigit())
         return segments[0] if segments else None
+
+    def _notes_size(self):
+        try:
+            return (self.path / "notes").stat().st_size
+        except OSError:
+            return 0
+
+    def notes(self):
+        """Новые сообщения захвата пользователю."""
+        if self._notes_size() == self.notes_offset:
+            return []
+        with open(self.path / "notes", "rb") as f:
+            f.seek(self.notes_offset)
+            lines = f.read().rpartition(b"\n")[0]
+        if not lines:  # строка ещё пишется
+            return []
+        self.notes_offset += len(lines) + 1
+        return lines.decode("utf-8").split("\n")
 
     def ended(self):
         return (self.path / "end").exists()

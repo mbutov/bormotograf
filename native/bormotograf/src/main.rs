@@ -15,7 +15,7 @@
 //! * `bormotograf devices` - выходы и входы звука, JSON (devices.rs, #232)
 //! * `bormotograf tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
-//! * `bormotograf mic [--device ID] [--rate N] [--loopback] [--raw] [--aec [--speaker ID]]` -
+//! * `bormotograf mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]]` -
 //!   вход звука в stdout, как `tap`, непрерывно; id - из `devices`.
 //!   `--loopback` - Windows: id - выход, писать то, что на нём играет (в Linux
 //!   монитор выхода - обычный вход); `--raw` - Windows: микрофон без обработки
@@ -85,6 +85,8 @@ pub struct MicOptions {
     pub rate: Option<u32>,
     /// Windows: device - выход, писать то, что на нём играет.
     pub loopback: bool,
+    /// Linux, с loopback: device - выход по умолчанию; сменился он - писать звук нового (#247).
+    pub follow_default: bool,
     /// Windows: микрофон в режиме RAW, без обработки драйвера.
     pub raw: bool,
     /// С системным подавителем эха (Windows).
@@ -102,7 +104,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -116,6 +118,7 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
         device: None,
         rate: None,
         loopback: false,
+        follow_default: false,
         raw: false,
         aec: false,
         speaker: None,
@@ -132,6 +135,7 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
             "--speaker" => options.speaker = Some(text("--speaker")?),
             "--aec" => options.aec = true,
             "--loopback" => options.loopback = true,
+            "--follow-default" => options.follow_default = true,
             "--raw" => options.raw = true,
             "--rate" => options.rate = Some(number("--rate", rest.next())?),
             other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
@@ -142,6 +146,9 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
     }
     if options.speaker.is_some() && !options.aec {
         return Err("--speaker - только с --aec".into());
+    }
+    if options.follow_default && !options.loopback {
+        return Err("--follow-default: только с --loopback".into());
     }
     if options.aec && (options.loopback || options.raw) {
         return Err("--aec - только у микрофона, без --loopback и --raw".into());
@@ -397,6 +404,12 @@ mod tests {
         assert!(options.loopback && options.raw && !options.aec);
         assert!(parse_mic(&args(&["--aec", "--loopback"])).is_err());
         assert!(parse_mic(&args(&["--loud"])).is_err());
+        assert!(parse_mic(&args(&["--follow-default"])).is_err()); // следить - только за выходом
+        assert!(
+            parse_mic(&args(&["--loopback", "--follow-default"]))
+                .unwrap()
+                .follow_default
+        );
     }
 
     #[test]

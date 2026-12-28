@@ -110,6 +110,19 @@ class FakeCapture:
 
 
 class JournalTest(unittest.TestCase):
+    def test_notes_only_new(self):
+        """Читатель получает сообщения, записанные при нём, каждое один раз."""
+        with tempfile.TemporaryDirectory() as tmp:
+            writer = journal.Writer(tmp, "fake")
+            writer.note("старое")
+            reader = journal.Reader(tmp)
+            self.assertEqual(reader.notes(), [])
+            writer.note("выход сменился")
+            writer.note("микрофон отключён")
+            self.assertEqual(reader.notes(), ["выход сменился", "микрофон отключён"])
+            self.assertEqual(reader.notes(), [])
+            writer.close()
+
     def test_write_json_whole(self):
         """Читатель state.json никогда не видит файл пустым: запись - подменой."""
         import json
@@ -930,6 +943,15 @@ class HubTest(unittest.TestCase):
             self.hub.subscribe([("mic", None, None)], late.append)
             self.assertEqual(late, events)
             self.assertEqual(self.wait_events(), events)  # не повторяется
+
+    def test_capture_note_reaches_clients(self):
+        """Сообщение процесса захвата (сменился выход, вынут микрофон) доходит до клиентов (#247)."""
+        FakeCapture.signals = {"mic": bursts([], 3.0)}
+        self.hub.subscribe([("mic", None, None)], self.send)
+        source = next(iter(self.hub.sources.values()))
+        with open(source.path / "notes", "a", encoding="utf-8") as f:
+            f.write("внимание: микрофон отключён\n")
+        self.assertEqual(self.wait_count(1, 10), [{"note": "внимание: микрофон отключён"}])
 
     def test_quiet_live_mic_no_note(self):
         FakeCapture.signals = {"mic": bursts([], 2.5)}  # тишина, но живой микрофон шумит

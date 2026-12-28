@@ -27,7 +27,7 @@ def main():
     if sys.platform == "win32":
         sys.stderr.reconfigure(encoding="utf-8")
 
-    from ..system import journal, procs
+    from ..system import journal, native, procs
 
     stop = threading.Event()
 
@@ -43,6 +43,7 @@ def main():
 
         name, frames = open_device(args.kind, args.spec, args.ssh, args.raw)
         writer = journal.Writer(args.path, name, journal.CAPTURE_RATE)
+        native.StreamRecorder.on_notice = writer.note
         for item in frames(stop):
             # звук другой машины - со временем конца кадра по её отметке (#224)
             frame, t = item if isinstance(item, tuple) else (item, None)

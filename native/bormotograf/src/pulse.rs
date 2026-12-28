@@ -150,34 +150,16 @@ fn record_params(
 /// `mic`: источник (микрофон или монитор выхода) в stdout, float32 моно с частотой --rate.
 pub fn mic(options: &MicOptions) -> Result<(), String> {
     let closed = watch_stdin();
-    let client = connect()?;
     let rate = options.rate.unwrap_or(48000);
-    let name = options
-        .device
-        .clone()
-        .unwrap_or_else(|| "вход по умолчанию".into());
-    let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize * CAPTURE_QUEUE_S);
-    let params = record_params(
-        device_name(options.device.as_deref())?,
-        SampleFormat::Float32Le,
-        rate,
-    );
-    let stream = block_on(client.create_record_stream(params, move |data: &[u8]| {
-        for sample in data.as_chunks::<4>().0 {
-            // очередь полна - stdout не читают: лишнее выбросить, а не держать сервер
-            let _ = producer.push(f32::from_le_bytes(*sample));
-        }
-    }))
-    .map_err(|e| format!("запись {name} не открылась: {e}"))?;
+    let (producer, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize * CAPTURE_QUEUE_S);
+    let mut capture = MicCapture::open(options, rate, producer)?;
     let mut checked = Instant::now();
     let mut alive = || {
         if checked.elapsed() < HEARTBEAT {
             return Ok(());
         }
         checked = Instant::now();
-        block_on(stream.timing_info())
-            .map(|_| ())
-            .map_err(|e| format!("устройство отказало: {name}: {e}"))
+        capture.check()
     };
     let rate = f64::from(rate);
     pump(
@@ -187,6 +169,159 @@ pub fn mic(options: &MicOptions) -> Result<(), String> {
         &closed,
         &mut alive,
     )
+}
+
+/// Поток записи для `mic` и присмотр за ним: жив ли, тот ли выход, воткнут ли микрофон.
+struct MicCapture {
+    client: Client,
+    rate: u32,
+    producer: Arc<Mutex<rtrb::Producer<f32>>>,
+    /// None - прежний выход пропал, а новый ещё не открылся: в stdout пока тишина.
+    stream: Option<RecordStream>,
+    /// Имя источника; None - вход по умолчанию.
+    source: Option<String>,
+    follow_default: bool,
+    loopback: bool,
+    /// С какого момента звука нет (следим за выходом по умолчанию).
+    lost: Option<Instant>,
+    is_unplugged: bool,
+}
+
+impl MicCapture {
+    fn open(
+        options: &MicOptions,
+        rate: u32,
+        producer: rtrb::Producer<f32>,
+    ) -> Result<Self, String> {
+        let mut capture = Self {
+            client: connect()?,
+            rate,
+            producer: Arc::new(Mutex::new(producer)),
+            stream: None,
+            source: options.device.clone(),
+            follow_default: options.follow_default,
+            loopback: options.loopback,
+            lost: None,
+            is_unplugged: false,
+        };
+        capture.stream = Some(capture.record(options.device.as_deref())?);
+        capture.is_unplugged = capture.unplugged().unwrap_or(false);
+        Ok(capture)
+    }
+
+    fn name(&self) -> &str {
+        self.source.as_deref().unwrap_or("вход по умолчанию")
+    }
+
+    fn record(&self, source: Option<&str>) -> Result<RecordStream, String> {
+        let mut params = record_params(device_name(source)?, SampleFormat::Float32Le, self.rate);
+        // устройство выдернули - сервер перевёл бы поток на другое (веб-камеру) молча (#247)
+        params.flags.no_move = source.is_some();
+        let producer = self.producer.clone();
+        block_on(
+            self.client
+                .create_record_stream(params, move |data: &[u8]| {
+                    let Ok(mut producer) = producer.lock() else {
+                        return;
+                    };
+                    for sample in data.as_chunks::<4>().0 {
+                        // очередь полна - stdout не читают: лишнее выбросить, а не держать сервер
+                        let _ = producer.push(f32::from_le_bytes(*sample));
+                    }
+                }),
+        )
+        .map_err(|e| {
+            format!(
+                "запись {} не открылась: {e}",
+                source.unwrap_or("вход по умолчанию")
+            )
+        })
+    }
+
+    /// Раз в HEARTBEAT; ошибка - устройство отказало, конец работы.
+    fn check(&mut self) -> Result<(), String> {
+        if self.follow_default {
+            self.follow();
+        }
+        let result = match &self.stream {
+            Some(stream) => block_on(stream.timing_info())
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+            None => Err("выход пропал".into()),
+        };
+        match result {
+            Ok(()) => {
+                self.lost = None;
+                self.watch_plug();
+                Ok(())
+            }
+            // выход пропал: новый по умолчанию сервер назовёт через мгновение
+            Err(_)
+                if self.follow_default
+                    && self.lost.get_or_insert_with(Instant::now).elapsed() < STALL =>
+            {
+                Ok(())
+            }
+            Err(e) => Err(format!("устройство отказало: {}: {e}", self.name())),
+        }
+    }
+
+    /// Сменился выход по умолчанию - писать звук нового.
+    fn follow(&mut self) {
+        let Some((monitor, description)) = self.default_monitor() else {
+            return;
+        };
+        if self.source.as_deref() == Some(monitor.as_str()) && self.stream.is_some() {
+            return;
+        }
+        self.stream = None;
+        if let Ok(stream) = self.record(Some(&monitor)) {
+            self.stream = Some(stream);
+            self.source = Some(monitor);
+            notice(&format!("выход сменился, пишу звук нового: {description}"));
+        }
+    }
+
+    /// Монитор выхода по умолчанию и описание этого выхода.
+    fn default_monitor(&self) -> Option<(String, String)> {
+        let name = block_on(self.client.server_info())
+            .ok()?
+            .default_sink_name?;
+        let sink = block_on(self.client.sink_info_by_name(name)).ok()?;
+        let description = sink.description.as_ref().unwrap_or(&sink.name);
+        Some((text(sink.monitor_source_name.as_ref()?), text(description)))
+    }
+
+    /// Штекер микрофона вынули или вставили: источник тот же, а звука в нём нет.
+    fn watch_plug(&mut self) {
+        let Some(unplugged) = self.unplugged() else {
+            return;
+        };
+        if unplugged != self.is_unplugged {
+            self.is_unplugged = unplugged;
+            notice(if unplugged {
+                "микрофон отключён, пишется тишина: вставьте его обратно"
+            } else {
+                "микрофон снова подключён"
+            });
+        }
+    }
+
+    /// Вынут ли штекер активного порта; None - не микрофон или сервер не ответил.
+    fn unplugged(&self) -> Option<bool> {
+        if self.loopback {
+            return None;
+        }
+        let source = CString::new(self.source.as_deref()?).ok()?;
+        let info = block_on(self.client.source_info_by_name(source)).ok()?;
+        let port = info.ports.get(info.active_port)?;
+        Some(port.available == protocol::port_info::PortAvailable::No)
+    }
+}
+
+/// Сообщение пользователю: bormo покажет его в терминале команды (native.py, NOTICE).
+fn notice(text: &str) {
+    eprintln!("# внимание: {text}");
 }
 
 /// Запись для `listen`: байты s16le из потока сервера.

@@ -506,6 +506,8 @@ class JournalFeeder:
                         sent += -first
                     reader.position = max(first, 0)
                 while not self.stop.is_set():
+                    for note in reader.notes():
+                        print(f"# {note}", file=sys.stderr, flush=True)
                     data = reader._read_native(RATE // 10) if reader._rate() else []
                     if len(data):
                         conn.sendall(data.astype("<f4").tobytes())

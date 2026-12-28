@@ -273,6 +273,11 @@ class MicRecorderTest(unittest.TestCase):
         self.assertEqual(self.command(out, raw=True)[-1], "--loopback")  # RAW - только у микрофона
         self.assertEqual(self.command(audio.Device("{0.0.1}.{b}", "Микрофон"), raw=True)[-1], "--raw")
 
+    def test_follow_default_flag(self):
+        native.app.return_value = None
+        out = audio.Device("a.monitor", "Monitor of a", isloopback=True, follow_default=True)
+        self.assertEqual(self.command(out)[-2:], ["--loopback", "--follow-default"])
+
     def test_without_helper(self):
         native.path.return_value = None
         with self.assertRaises(SystemExit) as caught:

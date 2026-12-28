@@ -57,6 +57,25 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(audio.microphone("90"), mic)
         self.assertEqual(audio.loopback("BlackHole"), blackhole_in)  # звук звонка - вход BlackHole
 
+    def test_loopback_follows_only_default_output(self):
+        """Linux: запись звука выхода идёт за выходом по умолчанию, пока его не выбрали явно (#247)."""
+        out, hdmi = device("alsa_output.usb", "Гарнитура"), device("alsa_output.hdmi", "HDMI")
+        monitors = [device(f"{d.id}.monitor", f"Monitor of {d.name}", True) for d in (out, hdmi)]
+        devices = found([out, hdmi], [device("alsa_input.usb", "Гарнитура")], monitors)
+        self.use(devices, platform="linux")
+        self.assertEqual((audio.loopback().id, audio.loopback().follow_default), ("alsa_output.usb.monitor", True))
+        self.assertFalse(audio.loopback("гарнитура").follow_default)
+        with mock.patch.dict(audio.os.environ, {"BORMO_SPEAKER": "hdmi"}):
+            self.assertFalse(audio.loopback().follow_default)
+        audio.remember(None, "hdmi")
+        self.assertFalse(audio.loopback().follow_default)
+
+    def test_loopback_elsewhere_stays(self):
+        """Windows: помощник за выходом по умолчанию не следит."""
+        out = device("{0}", "Динамики")
+        self.use(found([out], [], [device("{0}", "Динамики", True)]), platform="win32")
+        self.assertFalse(audio.loopback().follow_default)
+
     def test_remembered_devices(self):
         """bormo devices --mic/--speaker (#169): запомненное - по умолчанию, переменные и ключи - важнее."""
         out = device("alsa_output.usb-headset", "Гарнитура")
@@ -118,7 +137,7 @@ class DeviceTest(unittest.TestCase):
         monitor = device("alsa_output.usb-headset.analog-stereo.monitor", "Monitor of Гарнитура", loopback=True)
         self.use(found([out], [mic, pair], [monitor], default_mic=mic), platform="linux")
         self.assertEqual(audio.microphone(), pair)  # вход того же устройства, что выход по умолчанию
-        self.assertEqual(audio.loopback(), monitor)
+        self.assertEqual(audio.loopback(), audio.replace(monitor, follow_default=True))
 
     def test_windows_loopback_has_output_id(self):
         out = device("{0.0.0.00000000}.{a1}", "Динамики")
