@@ -1,270 +1,391 @@
-//! Linux: звук через libpulse-simple (PulseAudio и PipeWire с pipewire-pulse):
-//! воспроизведение для `play` и захват микрофона или выхода для `listen`.
+//! Linux: звук через PulseAudio или PipeWire (pipewire-pulse) - протокол
+//! PulseAudio на Rust (крейт `pulseaudio`), без libpulse (#224, #232).
 //!
-//! Библиотека загружается при запуске (dlopen), а не связывается при сборке:
-//! пакет manylinux2014 собирается без неё и запускается на любом Linux, а где её
-//! нет, `play` сообщает об этом, остальные команды работают.
+//! Перечень устройств (`devices`), запись любого источника, в том числе
+//! монитора выхода (`mic`, `listen`), и воспроизведение в любой выход (`play`).
+//! Частоту и каналы пересчитывает сервер: помощник просит моно с нужной
+//! частотой.
 
-use std::ffi::{CStr, c_char, c_int, c_void};
+use std::collections::VecDeque;
+use std::ffi::CString;
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::{Duration, Instant};
 
-use libloading::{Library, Symbol};
+use futures::executor::block_on;
+use pulseaudio::protocol::{
+    self, SampleFormat, SampleSpec, stream::BufferAttr, stream::StreamFlags,
+};
+use pulseaudio::{Client, PlaybackSource, PlaybackStream, RecordStream};
 
+use crate::MicOptions;
+use crate::devices::{Devices, Input, Output};
 use crate::listen::Source;
 use crate::play::Sink;
+use crate::stream::{Resampler, pump, watch_stdin};
 
-const PA_STREAM_PLAYBACK: c_int = 1;
-const PA_STREAM_RECORD: c_int = 2;
-const PA_SAMPLE_S16LE: c_int = 3;
+const NO_SERVER: &str = "нет связи со звуковым сервером (PulseAudio или PipeWire): он не \
+    запущен или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER)";
 /// Буфер сервера при воспроизведении: помощнику на занятой машине не дали процессор на
 /// столько - звук не рвётся. Перебили - буфер выбрасывается (flush), звук смолкает сразу.
 const TARGET_LATENCY_S: f64 = 1.0;
 const PREBUF_S: f64 = 0.05;
+/// Свой буфер помощника перед сервером: write ждёт, пока в нём больше.
+const LOCAL_BUFFER_S: f64 = 0.1;
 /// Захват отдаёт звук кусками по столько: задержка микрофона небольшая.
 const FRAGMENT_S: f64 = 0.02;
+/// Запись микрофона: столько секунд звука ждут в очереди, пока их не заберёт stdout.
+const CAPTURE_QUEUE_S: usize = 10;
+/// Как часто проверять, что сервер и поток живы (иначе молчание выглядит как тишина).
+const HEARTBEAT: Duration = Duration::from_millis(500);
+/// Сервер молчит дольше - звук не читается или не играет.
+const STALL: Duration = Duration::from_secs(5);
+/// Монитор выхода по умолчанию - имя, которое понимает сервер.
+const DEFAULT_MONITOR: &str = "@DEFAULT_MONITOR@";
 
-#[repr(C)]
-struct SampleSpec {
-    format: c_int,
+unsafe extern "C" {
+    fn getuid() -> u32;
+}
+
+/// Сокет сервера: PULSE_SERVER, PULSE_RUNTIME_PATH, XDG_RUNTIME_DIR, /run/user/UID.
+fn socket_path() -> PathBuf {
+    if let Ok(server) = std::env::var("PULSE_SERVER") {
+        let path = server.strip_prefix("unix:").unwrap_or(&server);
+        if path.starts_with('/') {
+            return PathBuf::from(path);
+        }
+    }
+    let runtime = std::env::var_os("PULSE_RUNTIME_PATH")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("XDG_RUNTIME_DIR").map(|dir| PathBuf::from(dir).join("pulse")))
+        .unwrap_or_else(|| {
+            // SAFETY: getuid не имеет предусловий и не меняет состояние процесса.
+            PathBuf::from(format!("/run/user/{}/pulse", unsafe { getuid() }))
+        });
+    runtime.join("native")
+}
+
+/// Подключение к серверу.
+fn connect() -> Result<Client, String> {
+    let path = socket_path();
+    let socket =
+        UnixStream::connect(&path).map_err(|e| format!("{NO_SERVER}: {}: {e}", path.display()))?;
+    let cookie = pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok());
+    Client::new_unix(c"bormotograf", socket, cookie).map_err(|e| format!("{NO_SERVER}: {e}"))
+}
+
+fn text(value: &CString) -> String {
+    value.to_string_lossy().into_owned()
+}
+
+/// Выходы, входы (с мониторами) и устройства по умолчанию.
+pub fn devices() -> Result<Devices, String> {
+    let client = connect()?;
+    let server = block_on(client.server_info()).map_err(|e| format!("звуковой сервер: {e}"))?;
+    let sinks = block_on(client.list_sinks()).map_err(|e| format!("выходы: {e}"))?;
+    let sources = block_on(client.list_sources()).map_err(|e| format!("входы: {e}"))?;
+    Ok(Devices {
+        outputs: sinks
+            .iter()
+            .map(|sink| Output {
+                id: text(&sink.name),
+                name: sink
+                    .description
+                    .as_ref()
+                    .map_or_else(|| text(&sink.name), text),
+            })
+            .collect(),
+        inputs: sources
+            .iter()
+            .map(|source| Input {
+                id: text(&source.name),
+                name: source
+                    .description
+                    .as_ref()
+                    .map_or_else(|| text(&source.name), text),
+                loopback: source.monitor_of_sink_name.is_some(),
+            })
+            .collect(),
+        default_output: server.default_sink_name.as_ref().map(text),
+        default_input: server.default_source_name.as_ref().map(text),
+    })
+}
+
+fn device_name(device: Option<&str>) -> Result<Option<CString>, String> {
+    device
+        .map(|name| CString::new(name).map_err(|_| format!("--device: недопустимое имя {name:?}")))
+        .transpose()
+}
+
+fn record_params(
+    source: Option<CString>,
+    format: SampleFormat,
     rate: u32,
-    channels: u8,
-}
-
-#[repr(C)]
-struct BufferAttr {
-    maxlength: u32,
-    tlength: u32,
-    prebuf: u32,
-    minreq: u32,
-    fragsize: u32,
-}
-
-type NewFn = unsafe extern "C" fn(
-    *const c_char,
-    *const c_char,
-    c_int,
-    *const c_char,
-    *const c_char,
-    *const SampleSpec,
-    *const c_void,
-    *const BufferAttr,
-    *mut c_int,
-) -> *mut c_void;
-type WriteFn = unsafe extern "C" fn(*mut c_void, *const c_void, usize, *mut c_int) -> c_int;
-type StreamFn = unsafe extern "C" fn(*mut c_void, *mut c_int) -> c_int;
-type FreeFn = unsafe extern "C" fn(*mut c_void);
-type ReadFn = unsafe extern "C" fn(*mut c_void, *mut c_void, usize, *mut c_int) -> c_int;
-type LatencyFn = unsafe extern "C" fn(*mut c_void, *mut c_int) -> u64;
-type StrerrorFn = unsafe extern "C" fn(c_int) -> *const c_char;
-
-fn library() -> Result<Library, String> {
-    // SAFETY: libpulse-simple при загрузке не выполняет ничего, кроме своих
-    // конструкторов; загружаем по имени soname из системного каталога.
-    unsafe { Library::new("libpulse-simple.so.0") }
-        .map_err(|e| format!("нет libpulse-simple (PulseAudio или pipewire-pulse): {e}"))
-}
-
-/// Есть ли на этой машине чем играть.
-pub fn supported() -> bool {
-    library().is_ok()
-}
-
-/// Поток PulseAudio: воспроизведение или захват.
-pub struct Pulse {
-    library: Library,
-    stream: *mut c_void,
-}
-
-/// Байт в отрезке длиной seconds при частоте rate (s16, моно).
-fn bytes_for(rate: u32, seconds: f64) -> u32 {
-    (f64::from(rate) * seconds) as u32 * 2
-}
-
-impl Pulse {
-    /// Воспроизведение с небольшим буфером сервера (TARGET_LATENCY_S).
-    pub fn playback(rate: u32) -> Result<Self, String> {
-        let attr = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: bytes_for(rate, TARGET_LATENCY_S),
-            // начать, как только что-то есть: короткий ответ ("Да.") меньше буфера
-            prebuf: bytes_for(rate, PREBUF_S),
-            minreq: u32::MAX,
-            fragsize: u32::MAX,
-        };
-        Self::open(PA_STREAM_PLAYBACK, None, c"bormo say", rate, &attr)
-    }
-
-    /// Захват микрофона по умолчанию или, с output, того, что играет на выходе.
-    pub fn record(rate: u32, output: bool) -> Result<Self, String> {
-        let attr = BufferAttr {
-            maxlength: u32::MAX,
-            tlength: u32::MAX,
-            prebuf: u32::MAX,
-            minreq: u32::MAX,
-            fragsize: bytes_for(rate, FRAGMENT_S),
-        };
-        let device = output.then_some(c"@DEFAULT_MONITOR@");
-        Self::open(PA_STREAM_RECORD, device, c"bormo listen", rate, &attr)
-    }
-
-    fn open(
-        direction: c_int,
-        device: Option<&CStr>,
-        name: &CStr,
-        rate: u32,
-        attr: &BufferAttr,
-    ) -> Result<Self, String> {
-        let library = library()?;
-        let spec = SampleSpec {
-            format: PA_SAMPLE_S16LE,
-            rate,
+) -> protocol::RecordStreamParams {
+    let bytes = format.bytes_per_sample() as f64;
+    protocol::RecordStreamParams {
+        source_name: source,
+        sample_spec: SampleSpec {
+            format,
             channels: 1,
-        };
-        let mut error: c_int = 0;
-        // SAFETY: сигнатура pa_simple_new из pulse/simple.h; строки - нулём
-        // оканчивающиеся CStr, spec и attr живут до конца вызова.
-        let stream = unsafe {
-            let new: Symbol<NewFn> = library
-                .get(b"pa_simple_new\0")
-                .map_err(|e| format!("libpulse-simple без pa_simple_new: {e}"))?;
-            new(
-                std::ptr::null(),
-                c"bormotograf".as_ptr(),
-                direction,
-                device.map_or(std::ptr::null(), CStr::as_ptr),
-                name.as_ptr(),
-                &spec,
-                std::ptr::null(),
-                attr,
-                &mut error,
-            )
-        };
-        if stream.is_null() {
-            return Err(format!("звук не открылся: {}", strerror(error)));
-        }
-        Ok(Self { library, stream })
-    }
-
-    /// Захват: заполнить buf звуком (блокирует, пока не наберётся).
-    pub fn read(&mut self, buf: &mut [u8]) -> Result<(), String> {
-        let mut error: c_int = 0;
-        // SAFETY: pa_simple_read(pa_simple*, void*, size_t, int*); buf изменяемый
-        // и живёт до конца вызова, длина - его длина.
-        let code = unsafe {
-            let read: Symbol<ReadFn> = self
-                .library
-                .get(b"pa_simple_read\0")
-                .map_err(|e| format!("libpulse-simple: {e}"))?;
-            read(self.stream, buf.as_mut_ptr().cast(), buf.len(), &mut error)
-        };
-        if code < 0 {
-            return Err(format!("звук не читается: {}", strerror(error)));
-        }
-        Ok(())
-    }
-
-    /// Задержка устройства и сервера, с: у захвата - насколько прочитанное старше "сейчас".
-    pub fn latency_s(&mut self) -> f64 {
-        let mut error: c_int = 0;
-        // SAFETY: pa_simple_get_latency(pa_simple*, int*) -> pa_usec_t; stream открыт.
-        let usec = unsafe {
-            match self.library.get::<LatencyFn>(b"pa_simple_get_latency\0") {
-                Ok(latency) => latency(self.stream, &mut error),
-                Err(_) => return 0.0,
-            }
-        };
-        if usec == u64::MAX {
-            0.0
-        } else {
-            usec as f64 / 1e6
-        }
-    }
-
-    fn call(&self, name: &[u8], what: &str) -> Result<(), String> {
-        let mut error: c_int = 0;
-        // SAFETY: pa_simple_drain и pa_simple_flush - (pa_simple*, int*) -> int,
-        // stream открыт и не освобождён до drop.
-        let code = unsafe {
-            let function: Symbol<StreamFn> = self
-                .library
-                .get(name)
-                .map_err(|e| format!("libpulse-simple: {e}"))?;
-            function(self.stream, &mut error)
-        };
-        if code < 0 {
-            return Err(format!("{what}: {}", strerror(error)));
-        }
-        Ok(())
+            sample_rate: rate,
+        },
+        channel_map: protocol::ChannelMap::mono(),
+        buffer_attr: BufferAttr {
+            max_length: u32::MAX,
+            fragment_size: (f64::from(rate) * FRAGMENT_S * bytes) as u32,
+            ..Default::default()
+        },
+        flags: StreamFlags {
+            adjust_latency: true,
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
-impl Sink for Pulse {
-    fn write(&mut self, pcm: &[u8]) -> Result<(), String> {
-        let mut error: c_int = 0;
-        // SAFETY: pa_simple_write(pa_simple*, const void*, size_t, int*); pcm
-        // живёт до конца вызова, длина - его длина.
-        let code = unsafe {
-            let write: Symbol<WriteFn> = self
-                .library
-                .get(b"pa_simple_write\0")
-                .map_err(|e| format!("libpulse-simple: {e}"))?;
-            write(self.stream, pcm.as_ptr().cast(), pcm.len(), &mut error)
+/// `mic`: источник (микрофон или монитор выхода) в stdout, float32 моно с частотой --rate.
+pub fn mic(options: &MicOptions) -> Result<(), String> {
+    let closed = watch_stdin();
+    let client = connect()?;
+    let rate = options.rate.unwrap_or(48000);
+    let name = options
+        .device
+        .clone()
+        .unwrap_or_else(|| "вход по умолчанию".into());
+    let (mut producer, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize * CAPTURE_QUEUE_S);
+    let params = record_params(
+        device_name(options.device.as_deref())?,
+        SampleFormat::Float32Le,
+        rate,
+    );
+    let stream = block_on(client.create_record_stream(params, move |data: &[u8]| {
+        for sample in data.as_chunks::<4>().0 {
+            // очередь полна - stdout не читают: лишнее выбросить, а не держать сервер
+            let _ = producer.push(f32::from_le_bytes(*sample));
+        }
+    }))
+    .map_err(|e| format!("запись {name} не открылась: {e}"))?;
+    let mut checked = Instant::now();
+    let mut alive = || {
+        if checked.elapsed() < HEARTBEAT {
+            return Ok(());
+        }
+        checked = Instant::now();
+        block_on(stream.timing_info())
+            .map(|_| ())
+            .map_err(|e| format!("устройство отказало: {name}: {e}"))
+    };
+    let rate = f64::from(rate);
+    pump(
+        consumer,
+        Resampler::new(rate, rate),
+        rate,
+        &closed,
+        &mut alive,
+    )
+}
+
+/// Запись для `listen`: байты s16le из потока сервера.
+pub struct Capture {
+    _client: Client,
+    stream: RecordStream,
+    queue: Arc<(Mutex<VecDeque<u8>>, Condvar)>,
+}
+
+impl Capture {
+    /// Микрофон по умолчанию или, с output, то, что играет на выходе по умолчанию.
+    pub fn open(rate: u32, output: bool) -> Result<Self, String> {
+        let client = connect()?;
+        let source = if output {
+            device_name(Some(DEFAULT_MONITOR))?
+        } else {
+            None
         };
-        if code < 0 {
-            return Err(format!("звук не играет: {}", strerror(error)));
+        let queue = Arc::new((Mutex::new(VecDeque::new()), Condvar::new()));
+        let incoming = queue.clone();
+        let params = record_params(source, SampleFormat::S16Le, rate);
+        let stream = block_on(client.create_record_stream(params, move |data: &[u8]| {
+            let (lock, ready) = &*incoming;
+            if let Ok(mut queue) = lock.lock() {
+                queue.extend(data);
+                ready.notify_all();
+            }
+        }))
+        .map_err(|e| format!("звук не открылся: {e}"))?;
+        Ok(Self {
+            _client: client,
+            stream,
+            queue,
+        })
+    }
+}
+
+impl Source for Capture {
+    fn read(&mut self, buf: &mut [u8]) -> Result<(), String> {
+        let (lock, ready) = &*self.queue;
+        let mut queue = lock.lock().map_err(|e| e.to_string())?;
+        while queue.len() < buf.len() {
+            let (next, timeout) = ready
+                .wait_timeout(queue, STALL)
+                .map_err(|e| e.to_string())?;
+            queue = next;
+            if timeout.timed_out() && queue.len() < buf.len() {
+                return Err("звук не читается: сервер молчит".into());
+            }
+        }
+        let wanted = buf.len();
+        for (slot, byte) in buf.iter_mut().zip(queue.drain(..wanted)) {
+            *slot = byte;
+        }
+        Ok(())
+    }
+
+    fn latency_s(&mut self) -> f64 {
+        let queued = self.queue.0.lock().map_or(0, |queue| queue.len());
+        let rate = f64::from(self.stream.sample_spec().sample_rate);
+        let server =
+            block_on(self.stream.timing_info()).map_or(0.0, |t| t.source_usec as f64 / 1e6);
+        server + queued as f64 / 2.0 / rate
+    }
+}
+
+/// Звук, который ждёт, пока сервер его запросит.
+#[derive(Default)]
+struct Pending {
+    bytes: VecDeque<u8>,
+    waker: Option<Waker>,
+}
+
+type SharedPending = Arc<(Mutex<Pending>, Condvar)>;
+
+/// Источник потока воспроизведения: сервер забирает звук из очереди помощника.
+struct Feed(SharedPending);
+
+impl PlaybackSource for Feed {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, out: &mut [u8]) -> Poll<usize> {
+        let (lock, taken) = &*self.0;
+        let Ok(mut pending) = lock.lock() else {
+            return Poll::Ready(0);
+        };
+        if pending.bytes.is_empty() {
+            // 0 значило бы конец потока: пока звука нет - ждать, сервер доигрывает буфер
+            pending.waker = Some(cx.waker().clone());
+            return Poll::Pending;
+        }
+        let n = out.len().min(pending.bytes.len()) & !1;
+        for (slot, byte) in out.iter_mut().zip(pending.bytes.drain(..n)) {
+            *slot = byte;
+        }
+        taken.notify_all();
+        Poll::Ready(n)
+    }
+}
+
+/// Воспроизведение s16le моно в выход (или выход по умолчанию).
+pub struct Playback {
+    _client: Client,
+    stream: PlaybackStream,
+    pending: SharedPending,
+    bytes_per_s: f64,
+}
+
+impl Playback {
+    pub fn open(rate: u32, device: Option<&str>) -> Result<Self, String> {
+        let client = connect()?;
+        let bytes_per_s = f64::from(rate) * 2.0;
+        let params = protocol::PlaybackStreamParams {
+            sample_spec: SampleSpec {
+                format: SampleFormat::S16Le,
+                channels: 1,
+                sample_rate: rate,
+            },
+            channel_map: protocol::ChannelMap::mono(),
+            sink_name: device_name(device)?,
+            buffer_attr: BufferAttr {
+                max_length: u32::MAX,
+                target_length: (bytes_per_s * TARGET_LATENCY_S) as u32,
+                // начать, как только что-то есть: короткий ответ ("Да.") меньше буфера
+                pre_buffering: (bytes_per_s * PREBUF_S) as u32,
+                minimum_request_length: u32::MAX,
+                fragment_size: u32::MAX,
+            },
+            flags: StreamFlags {
+                adjust_latency: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let pending = SharedPending::default();
+        let stream = block_on(client.create_playback_stream(params, Feed(pending.clone())))
+            .map_err(|e| {
+                format!(
+                    "звук не открылся ({}): {e}",
+                    device.unwrap_or("выход по умолчанию")
+                )
+            })?;
+        Ok(Self {
+            _client: client,
+            stream,
+            pending,
+            bytes_per_s,
+        })
+    }
+
+    fn queued(&self) -> usize {
+        self.pending
+            .0
+            .lock()
+            .map_or(0, |pending| pending.bytes.len())
+    }
+}
+
+impl Sink for Playback {
+    fn write(&mut self, pcm: &[u8]) -> Result<(), String> {
+        let limit = (self.bytes_per_s * LOCAL_BUFFER_S) as usize;
+        let (lock, taken) = &*self.pending;
+        let mut pending = lock.lock().map_err(|e| e.to_string())?;
+        while pending.bytes.len() > limit {
+            let (next, timeout) = taken
+                .wait_timeout(pending, STALL)
+                .map_err(|e| e.to_string())?;
+            pending = next;
+            if timeout.timed_out() && pending.bytes.len() > limit {
+                return Err("звук не играет: сервер не забирает звук".into());
+            }
+        }
+        pending.bytes.extend(pcm);
+        if let Some(waker) = pending.waker.take() {
+            waker.wake();
         }
         Ok(())
     }
 
     fn pending_s(&mut self) -> f64 {
-        self.latency_s()
+        let local = self.queued() as f64 / self.bytes_per_s;
+        let server = block_on(self.stream.timing_info()).map_or(0.0, |t| {
+            (t.write_offset - t.read_offset).max(0) as f64 / self.bytes_per_s
+                + t.sink_usec as f64 / 1e6
+        });
+        local + server
     }
 
     fn drain(&mut self) -> Result<(), String> {
-        self.call(b"pa_simple_drain\0", "звук не доиграл")
+        let started = Instant::now();
+        while self.queued() > 0 && started.elapsed() < STALL {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        block_on(self.stream.drain()).map_err(|e| format!("звук не доиграл: {e}"))
     }
 
     fn flush(&mut self) {
+        if let Ok(mut pending) = self.pending.0.lock() {
+            pending.bytes.clear();
+        }
         // не вышло выбросить буфер - звук доиграет его, меньше TARGET_LATENCY_S
-        let _ = self.call(b"pa_simple_flush\0", "буфер не сброшен");
-    }
-}
-
-impl Source for Pulse {
-    fn read(&mut self, buf: &mut [u8]) -> Result<(), String> {
-        Pulse::read(self, buf)
-    }
-
-    fn latency_s(&mut self) -> f64 {
-        Pulse::latency_s(self)
-    }
-}
-
-impl Drop for Pulse {
-    fn drop(&mut self) {
-        // SAFETY: pa_simple_free(pa_simple*); stream открыт в open и освобождается один раз.
-        unsafe {
-            if let Ok(free) = self.library.get::<FreeFn>(b"pa_simple_free\0") {
-                free(self.stream);
-            }
-        }
-    }
-}
-
-/// Текст ошибки PulseAudio; pa_strerror - в libpulse, её подгружает libpulse-simple.
-fn strerror(code: c_int) -> String {
-    // SAFETY: libpulse уже загружена как зависимость libpulse-simple; pa_strerror
-    // возвращает статическую строку или NULL.
-    unsafe {
-        let Ok(library) = Library::new("libpulse.so.0") else {
-            return format!("код {code}");
-        };
-        let Ok(function) = library.get::<StrerrorFn>(b"pa_strerror\0") else {
-            return format!("код {code}");
-        };
-        let text = function(code);
-        if text.is_null() {
-            return format!("код {code}");
-        }
-        CStr::from_ptr(text).to_string_lossy().into_owned()
+        let _ = block_on(self.stream.flush());
     }
 }

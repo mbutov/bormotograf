@@ -10,69 +10,52 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
+import fakedevices
 import numpy as np
 
 from bormotograf.system import audio, mute, native
 
 
 def device(id, name, loopback=False):
-    return SimpleNamespace(id=id, name=name, isloopback=loopback)
+    return audio.Device(str(id), name, loopback)
 
 
-class FakeSoundcard:
-    def __init__(self, speakers, mics, loopbacks=(), default_mic=None):
-        self.speakers, self.mics, self.loopbacks, self.default_mic = speakers, mics, list(loopbacks), default_mic
-
-    def all_speakers(self):
-        return self.speakers
-
-    def default_speaker(self):
-        return self.speakers[0]
-
-    def all_microphones(self, include_loopback=False):
-        # как PulseAudio: мониторы выходов - раньше входов
-        return (self.loopbacks if include_loopback else []) + self.mics
-
-    def default_microphone(self):
-        if self.default_mic is None:
-            raise AssertionError("Core Audio does not have the requested property")  # как soundcard в macOS
-        return self.default_mic
+def found(outputs, mics, loopbacks=(), default_mic=None, default_output=None):
+    """Перечень, как его отдаёт помощник: мониторы выходов (PulseAudio) - раньше входов."""
+    return audio.Devices(outputs=tuple(outputs), inputs=tuple(loopbacks) + tuple(mics),
+                         default_output=default_output or (outputs[0].id if outputs else None),
+                         default_input=default_mic.id if default_mic else None)
 
 
 MAC_SPEAKERS = [device(71, "Mac mini Speakers"), device(85, "BlackHole 2ch")]
 
 
 class DeviceTest(unittest.TestCase):
-    def use(self, fake, platform="darwin"):
+    def use(self, devices, platform="darwin"):
         stack = contextlib.ExitStack()
-        stack.enter_context(mock.patch.object(audio, "_sc", return_value=fake))
+        stack.enter_context(mock.patch.object(audio, "devices", return_value=devices))
         stack.enter_context(mock.patch.object(audio.sys, "platform", platform))
-        # macOS без помощника bormotograf (старше 14.2): звук выхода - только BlackHole; с ним - test_native
+        # macOS без process tap (старше 14.2): звук выхода - только BlackHole; с ним - test_native
         stack.enter_context(mock.patch.object(native, "tap_supported", return_value=False))
         stack.enter_context(mock.patch.dict(audio.os.environ, {}, clear=False))
         audio.os.environ.pop("BORMO_MIC", None)
         audio.os.environ.pop("BORMO_SPEAKER", None)
         # запомненные устройства (#169) - во временном каталоге настроек, а не у владельца машины
-        import tempfile
-
         config = tempfile.TemporaryDirectory()
         stack.callback(config.cleanup)
         audio.os.environ["XDG_CONFIG_HOME"] = config.name
-        # выбор устройства - как в фоновом процессе под Бормотограф.app: без обёртки app_device (test_native)
-        audio.os.environ["BORMO_NATIVE_APP"] = "/Applications/Бормотограф.app/Contents/MacOS/bormotograf"
         self.addCleanup(stack.close)
 
     def test_mac_numeric_ids(self):
         blackhole_in = device(85, "BlackHole 2ch")
         mic = device(90, "MacBook Pro Microphone")
-        self.use(FakeSoundcard(MAC_SPEAKERS, [mic, blackhole_in], default_mic=mic))
-        self.assertIs(audio.speaker("blackhole"), MAC_SPEAKERS[1])
-        self.assertIs(audio.microphone(), mic)
-        self.assertIs(audio.microphone("90"), mic)
-        self.assertIs(audio.loopback("BlackHole"), blackhole_in)  # звук звонка - вход BlackHole
+        self.use(found(MAC_SPEAKERS, [mic, blackhole_in], default_mic=mic))
+        self.assertEqual(audio.speaker("blackhole"), MAC_SPEAKERS[1])
+        self.assertEqual(audio.microphone(), mic)
+        self.assertEqual(audio.microphone("90"), mic)
+        self.assertEqual(audio.loopback("BlackHole"), blackhole_in)  # звук звонка - вход BlackHole
 
     def test_remembered_devices(self):
         """bormo devices --mic/--speaker (#169): запомненное - по умолчанию, переменные и ключи - важнее."""
@@ -80,16 +63,16 @@ class DeviceTest(unittest.TestCase):
         hdmi = device("alsa_output.hdmi", "HDMI")
         mic = device("alsa_input.usb-headset", "Гарнитура")
         webcam = device("alsa_input.usb-webcam", "Webcam C310")
-        self.use(FakeSoundcard([out, hdmi], [mic, webcam], default_mic=mic), platform="linux")
+        self.use(found([out, hdmi], [mic, webcam], default_mic=mic), platform="linux")
         self.assertEqual(audio.remember("webcam", "hdmi"), ["микрофон по умолчанию: Webcam C310",
                                                             "выход по умолчанию: HDMI"])
-        self.assertIs(audio._microphone(), webcam)
-        self.assertIs(audio.speaker(), hdmi)
-        self.assertIs(audio._microphone("Гарнитура"), mic)  # ключ важнее
+        self.assertEqual(audio.microphone(), webcam)
+        self.assertEqual(audio.speaker(), hdmi)
+        self.assertEqual(audio.microphone("Гарнитура"), mic)  # ключ важнее
         with mock.patch.dict(audio.os.environ, {"BORMO_MIC": "Гарнитура"}):
-            self.assertIs(audio._microphone(), mic)  # и переменная
+            self.assertEqual(audio.microphone(), mic)  # и переменная
         audio.remember(reset=True)
-        self.assertIs(audio._microphone(), mic)
+        self.assertEqual(audio.microphone(), mic)
         self.assertEqual(audio.remembered(), {})
 
     def test_mic_by_name_prefers_input_over_monitor(self):
@@ -98,13 +81,21 @@ class DeviceTest(unittest.TestCase):
         monitor = device("alsa_output.pci-0000_00_1f.3.analog-stereo.monitor",
                          "Monitor of Built-in Audio Analog Stereo", loopback=True)
         mic = device("alsa_input.pci-0000_00_1f.3.analog-stereo", "Built-in Audio Analog Stereo")
-        self.use(FakeSoundcard([out], [mic], loopbacks=[monitor], default_mic=mic), platform="linux")
+        self.use(found([out], [mic], loopbacks=[monitor], default_mic=mic), platform="linux")
         for spec in ("Built-in", "analog", "pci"):
-            self.assertIs(audio.microphone(spec), mic, spec)
-        self.assertIs(audio.microphone("monitor"), monitor)  # монитор - когда его и просили
+            self.assertEqual(audio.microphone(spec), mic, spec)
+        self.assertEqual(audio.microphone("monitor"), monitor)  # монитор - когда его и просили
+
+    def test_unknown_device_lists_inputs(self):
+        mic = device("alsa_input.usb", "USB Audio")
+        self.use(found([device("alsa_output.usb", "USB Audio")], [mic], default_mic=mic), platform="linux")
+        with self.assertRaises(SystemExit) as error:
+            audio.microphone("нет-такого")
+        self.assertIn("нет-такого", str(error.exception))
+        self.assertIn("USB Audio (alsa_input.usb)", str(error.exception))
 
     def test_mac_without_microphone(self):
-        self.use(FakeSoundcard(MAC_SPEAKERS[:1], []))
+        self.use(found(MAC_SPEAKERS[:1], []))
         with self.assertRaises(SystemExit) as error:
             audio.microphone()
         self.assertIn("нет микрофона", str(error.exception))
@@ -114,7 +105,7 @@ class DeviceTest(unittest.TestCase):
         self.assertIn("вход - нет", out.getvalue())
 
     def test_mac_speaker_without_loopback(self):
-        self.use(FakeSoundcard(MAC_SPEAKERS[:1], [device(90, "USB Microphone")], default_mic=None))
+        self.use(found(MAC_SPEAKERS[:1], [device(90, "USB Microphone")], default_mic=None))
         self.assertEqual(audio.microphone().name, "USB Microphone")  # без входа по умолчанию - первый
         with self.assertRaises(SystemExit) as error:
             audio.loopback()
@@ -125,77 +116,88 @@ class DeviceTest(unittest.TestCase):
         mic = device("alsa_input.usb-headset.mono-fallback", "Микрофон гарнитуры")
         pair = device("alsa_input.usb-headset.analog-stereo", "Вход гарнитуры")
         monitor = device("alsa_output.usb-headset.analog-stereo.monitor", "Monitor of Гарнитура", loopback=True)
-        self.use(FakeSoundcard([out], [mic, pair], [monitor], default_mic=mic), platform="linux")
-        self.assertIs(audio.microphone(), pair)  # вход того же устройства, что выход по умолчанию
-        self.assertIs(audio.loopback(), monitor)
+        self.use(found([out], [mic, pair], [monitor], default_mic=mic), platform="linux")
+        self.assertEqual(audio.microphone(), pair)  # вход того же устройства, что выход по умолчанию
+        self.assertEqual(audio.loopback(), monitor)
+
+    def test_windows_loopback_has_output_id(self):
+        out = device("{0.0.0.00000000}.{a1}", "Динамики")
+        loop = device("{0.0.0.00000000}.{a1}", "Динамики", loopback=True)
+        mic = device("{0.0.1.00000000}.{b2}", "Микрофон")
+        self.use(found([out], [mic], [loop], default_mic=mic), platform="win32")
+        self.assertEqual(audio.microphone(), mic)
+        self.assertEqual(audio.loopback(), loop)
+
+    def test_parse_helper_json(self):
+        parsed = audio.parse_devices(b'{"outputs": [{"id": "77", "name": "Speakers"}], "inputs": '
+                                     b'[{"id": "77", "name": "Speakers", "loopback": true}, '
+                                     b'{"id": "90", "name": "Mic", "loopback": false}], '
+                                     b'"default_output": "77", "default_input": null}')
+        self.assertEqual(parsed.outputs, (device(77, "Speakers"),))
+        self.assertEqual(parsed.microphones, (device(90, "Mic"),))
+        self.assertIsNone(parsed.default_input)
 
 
-class InterruptiblePlayTest(unittest.TestCase):
-    def test_mac_player_block_within_coreaudio_limit(self):
-        """Прерываемое воспроизведение (chat --interrupt) в macOS - буфер не больше 512 кадров (#90)."""
-        opened = []
+@unittest.skipUnless(fakedevices.helper_fakes(), "помощник этой сборки не умеет подменённые устройства")
+class HelperDevicesTest(unittest.TestCase):
+    """Перечень, запись и воспроизведение - настоящим помощником на подменённых устройствах (#232)."""
 
-        class Player:
-            def __init__(self, samplerate, blocksize):
-                opened.append(blocksize)
+    def setUp(self):
+        self.fake = fakedevices.FakeDevices(
+            [("headset", "Гарнитура"), ("hdmi", "HDMI")],
+            [("headset.monitor", "Monitor of Гарнитура", {"loopback": True}), ("mic", "Гарнитура"),
+             ("webcam", "Веб-камера")])
+        self.fake.write()
+        self.addCleanup(self.fake.cleanup)
+        patcher = mock.patch.dict(os.environ, {**self.fake.env, "XDG_CONFIG_HOME": self.fake.path.as_posix()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("BORMO_MIC", "BORMO_SPEAKER"):
+            os.environ.pop(name, None)
 
-            def __enter__(self):
-                return self
+    def test_devices_from_helper(self):
+        listed = audio.devices()
+        self.assertEqual([d.name for d in listed.outputs], ["Гарнитура", "HDMI"])
+        self.assertEqual([d.name for d in listed.microphones], ["Гарнитура", "Веб-камера"])
+        self.assertEqual(audio.microphone("камера").id, "webcam")
 
-            def __exit__(self, *exc):
-                return False
-
-            def play(self, chunk, wait=True):
-                pass
-
-        spk = SimpleNamespace(name="Mac mini Speakers", player=Player)
-        for platform, limit in (("darwin", audio.MAC_MAX_BLOCK), ("linux", None)):
-            opened.clear()
-            with mock.patch.object(audio, "speaker", return_value=spk), \
-                    mock.patch.object(audio.sys, "platform", platform):
-                self.assertFalse(audio.play([0.0] * 22050, 22050, stop=threading.Event()))
-            self.assertEqual(opened, [limit or int(audio.PLAY_BUFFER_S * 22050)])
-
-    def test_mac_queue_fed_ahead_without_gaps(self):
-        """macOS: куски - в очередь без ожидания, с запасом вперёд по часам (#92); перебили - сразу."""
-        calls = []
-
-        class Player:
-            def __init__(self, samplerate, blocksize):
-                pass
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                calls.append("closed")
-                return False
-
-            def play(self, chunk, wait=True):
-                calls.append((len(chunk), wait, time.monotonic()))
-
-        spk = SimpleNamespace(name="Mac mini Speakers", player=Player)
-        rate = 8000
-        with mock.patch.object(audio, "speaker", return_value=spk), mock.patch.object(audio.sys, "platform", "darwin"):
-            t0 = time.monotonic()
-            self.assertFalse(audio.play(np.zeros(rate, np.float32), rate, stop=threading.Event()))
-            took = time.monotonic() - t0
-        plays = [c for c in calls if c != "closed"]
-        self.assertEqual(sum(n for n, _, _ in plays), rate)
-        self.assertTrue(all(w is False for _, w, _ in plays))  # play() не ждёт, пока кусок прозвучит
-        # первые куски - сразу (запас PLAY_BUFFER_S), остальные - в темпе звука
-        self.assertLess(plays[2][2] - t0, audio.PLAY_CHUNK_S)  # в темпе третий кусок ушёл бы позже (#164)
-        self.assertGreater(plays[-1][2] - t0, 1.0 - audio.PLAY_CHUNK_S - audio.PLAY_BUFFER_S - 0.05)
-        self.assertGreater(took, 0.95)  # вернулся, когда очередь доиграла
-        self.assertEqual(calls[-1], "closed")
-
-        calls.clear()
+    def test_frames_from_input(self):
+        tone = np.sin(np.arange(4800) * 2 * np.pi * 440 / 48000).astype(np.float32) * 0.5
+        self.fake.sound("mic", tone)
         stop = threading.Event()
-        threading.Timer(0.3, stop.set).start()
-        with mock.patch.object(audio, "speaker", return_value=spk), mock.patch.object(audio.sys, "platform", "darwin"):
-            t0 = time.monotonic()
-            self.assertTrue(audio.play(np.zeros(rate * 5, np.float32), rate, stop=stop))
-            self.assertLess(time.monotonic() - t0, 0.3 + 1.0)  # перебили - не доигрывает очередь (5 с)
+        got = []
+        for frame in audio.frames(audio.microphone(), stop, rate=16000, block=480):
+            got.append(frame)
+            if len(got) == 10:
+                stop.set()
+        joined = np.concatenate(got)
+        self.assertEqual(len(joined), 4800)
+        self.assertGreater(np.abs(joined[:1500]).max(), 0.4)  # 0.1 с тона
+        self.assertEqual(np.abs(joined[1700:]).max(), 0.0)  # потом тишина
+
+    def test_play_whole_on_chosen_output(self):
+        audio_ = np.full(16000, 0.25, np.float32)
+        t0 = time.monotonic()
+        starts = []
+        self.assertFalse(audio.play(audio_, 16000, spec="hdmi", stop=threading.Event(), on_start=starts.append))
+        took = time.monotonic() - t0
+        self.assertGreaterEqual(took, 0.95)
+        self.assertLess(took, 1.5)
+        self.assertEqual(len(starts), 1)
+        played = self.fake.played("hdmi")
+        self.assertEqual(len(played), 16000)
+        self.assertAlmostEqual(float(played.mean()), 0.25, places=3)
+        self.assertEqual(len(self.fake.played("headset")), 0)
+
+    def test_play_interrupted(self):
+        stop = threading.Event()
+        threading.Timer(0.5, stop.set).start()
+        t0 = time.monotonic()
+        self.assertTrue(audio.play(np.zeros(16000 * 5, np.float32), 16000, stop=stop))
+        self.assertLess(time.monotonic() - t0, 0.5 + audio.PLAY_BUFFER_S + 0.3)
+        played = len(self.fake.played("headset")) / 16000
+        self.assertGreater(played, 0.3)
+        self.assertLess(played, 0.5 + audio.PLAY_BUFFER_S)
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "подменный ssh - скрипт sh")
@@ -387,18 +389,15 @@ class RuntimeDirTest(unittest.TestCase):
             self.assertNotIn("XDG_RUNTIME_DIR", os.environ)  # не Linux - не нужна
 
     def test_sound_server_unreachable_explained(self):
-        import builtins
-
-        real_import = builtins.__import__
-
-        def failing(name, *args, **kwargs):
-            if name == "soundcard":
-                raise AssertionError
-            return real_import(name, *args, **kwargs)
-
-        with mock.patch.object(builtins, "__import__", failing), self.assertRaises(SystemExit) as caught:
-            audio._sc()
-        self.assertIn("нет связи со звуковым сервером", str(caught.exception))
+        """Причина сбоя помощника - его словами, без приставки "помощник: "."""
+        stderr = ("помощник: нет связи со звуковым сервером (PulseAudio или PipeWire): он не запущен "
+                  "или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER): /x/pulse/native\n").encode()
+        failed = mock.Mock(returncode=1, stdout=b"", stderr=stderr)
+        with mock.patch.object(audio.subprocess, "run", return_value=failed), \
+                mock.patch.object(native, "path", return_value=Path("/x/bormotograf")), \
+                self.assertRaises(SystemExit) as caught:
+            audio.devices()
+        self.assertTrue(str(caught.exception).startswith("нет связи со звуковым сервером"), caught.exception)
 
 
 if __name__ == "__main__":

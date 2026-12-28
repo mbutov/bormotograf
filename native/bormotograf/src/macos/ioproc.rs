@@ -161,7 +161,13 @@ pub fn capture(
             "запуск захвата",
         )?;
         running.started = true;
-        pump(consumer, Resampler::new(rate, out_rate), out_rate, closed)
+        pump(
+            consumer,
+            Resampler::new(rate, out_rate),
+            out_rate,
+            closed,
+            &mut || Ok(()),
+        )
     })();
     drop(running); // сначала остановить IOProc, потом освобождать его состояние
     // SAFETY: state - из Box::into_raw выше; IOProc уже остановлен и уничтожен (drop(running)),

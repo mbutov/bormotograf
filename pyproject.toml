@@ -30,7 +30,6 @@ dependencies = [
     # uv не видит эту зависимость sherpa-onnx (динамические метаданные)
     "sherpa-onnx-core>=1.13.8,<2",
     "numpy",
-    "soundcard>=0.4.3",
     # запись bormo record в macOS: H.264 и Opus (avrecord.py); файлы звука читает и пишет помощник (#232)
     "av>=18 ; sys_platform == 'darwin'",
     "num2words>=0.5.14",
@@ -40,7 +39,8 @@ dependencies = [
     "livekit>=1.0",
     # D-Bus без сборки (чистый Python): экран в Wayland - через портал рабочего стола
     "jeepney>=0.8 ; sys_platform == 'linux'",
-    # нативный помощник на Rust (native/): звук выхода в macOS без BlackHole и другое; версия - та же (#104)
+    # нативный помощник на Rust (native/): звуковые устройства, файлы звука, звук выхода в macOS и
+    # другое; версия - та же (#104)
     "bormotograf-native==0.20.0",
 ]
 

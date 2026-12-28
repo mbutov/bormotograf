@@ -8,8 +8,9 @@
   stdout float32 моно с запрошенной частотой, непрерывно, в тишине - нули;
 * `screen` - экран в macOS 12.3+ (ScreenCaptureKit): кадры NV12 с отметкой
   времени, их кодирует и пишет в файл bormo record (avrecord.py, #113);
-* `mic` - микрофон в macOS, как `tap`: его пишет помощник от имени приложения
-  без фонового процесса (AppDevice, #115).
+* `devices`, `mic`, `play` - устройства, запись входа и воспроизведение во
+  всех трёх ОС (#232): перечень - audio.py, запись - mic_recorder (в macOS -
+  от имени приложения), воспроизведение - remote.play_with.
 
 Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
 приложение Бормотограф.app (#110): bormo собирает его из помощника в
@@ -43,6 +44,8 @@ TAP_NAME = "звук выхода (process tap)"
 APP = "Бормотограф.app"
 APP_ID = "io.github.mbutov.bormotograf"
 ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
+NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит и не играет "
+             "звук - переустановите bormotograf")
 
 
 def path():
@@ -200,14 +203,6 @@ def hosted(cmd):
     return [str(exe), "host", "--", *cmd] if exe else list(cmd)
 
 
-def app_device(device):
-    """macOS: устройство soundcard, которое пишет процесс захвата от имени приложения: разрешение на
-    микрофон спросят у "Бормотографа", а не у терминала (#111). В фоновом процессе и не в macOS - как есть."""
-    if sys.platform != "darwin" or in_app() or isinstance(device, (TapDevice, AppDevice)):
-        return device
-    return AppDevice(device)
-
-
 def kill_hosted(proc):
     """Снять запущенное через hosted() вместе с командой: kill достаётся только посреднику host,
     а под ним ещё host, перезапущенный от имени приложения, и сама команда."""
@@ -237,8 +232,8 @@ def descendants(pid):
 
 
 class StreamRecorder:
-    """Звук из процесса: float32 моно в его stdout, пока открыт его stdin. Как recorder() устройства
-    soundcard (record(numframes) - массив (кадры, 1))."""
+    """Звук из процесса: float32 моно в его stdout, пока открыт его stdin; record(numframes) - массив
+    (кадры, 1)."""
 
     what = "звука"
 
@@ -267,7 +262,7 @@ class StreamRecorder:
             code = self.proc.wait()
             reason = "; ".join(self.errors) or f"код выхода {code}"
             raise SystemExit(f"захват {self.what} прервался: {reason}")
-        return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы), как у soundcard
+        return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы)
 
     def __exit__(self, *exc):
         try:
@@ -294,35 +289,41 @@ class TapRecorder(StreamRecorder):
         super().__init__(hosted([str(path()), "tap", "--rate", str(rate)]))
 
 
-class AppDevice:
-    """Устройство soundcard, которое пишет процесс захвата от имени Бормотограф.app (capture.py stream)."""
+def mic_recorder(device, rate, raw=False):
+    """Запись входа помощником (`bormotograf mic`): float32 моно с частотой rate.
 
-    def __init__(self, device):
-        self.device = device
+    Звук выхода (isloopback) - `--loopback`; raw - микрофон Windows без обработки драйвера.
+    В macOS - от имени приложения: разрешение на микрофон спросят у "Бормотографа" (#111).
+    """
+    helper = path()
+    if helper is None:
+        raise SystemExit(NO_HELPER)
+    cmd = [str(helper), "mic", "--device", str(device.id), "--rate", str(rate)]
+    if device.isloopback:
+        cmd.append("--loopback")
+    elif raw:
+        cmd.append("--raw")
+    recorder = StreamRecorder(hosted(cmd))
+    recorder.what = f"звука {device.name}"
+    return recorder
 
-    def __getattr__(self, name):  # name, id, isloopback, channels - как у устройства
-        return getattr(self.device, name)
 
-    def recorder(self, samplerate, channels=1, blocksize=None):
-        if channels != 1 or app() is None:  # приложение не собралось - пишем сами, разрешение у терминала
-            return self.device.recorder(samplerate=samplerate, channels=channels, blocksize=blocksize)
-        if supports("mic"):  # сам помощник (#115): запускается сразу, памяти почти не занимает
-            cmd = [str(path()), "mic", "--device", str(self.device.id), "--rate", str(samplerate)]
-        else:  # прежний помощник - процесс Python
-            cmd = [sys.executable, "-m", "bormotograf.service.capture", "stream", str(self.device.id), str(samplerate)]
-        recorder = StreamRecorder(hosted(cmd))
-        recorder.what = f"звука {self.device.name}"
-        return recorder
+def helper_error(stderr, code):
+    """Причина сбоя помощника из его stderr, без приставки "помощник: "."""
+    lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    if not lines:
+        return f"помощник bormotograf вышел с кодом {code}"
+    return lines[-1].removeprefix("помощник: ")
 
 
 class TapDevice:
-    """Звук выхода помощником - вместо loopback-устройства soundcard (name, id, isloopback, recorder)."""
+    """Звук выхода помощником (process tap) - вместо loopback-устройства (name, id, isloopback, recorder)."""
 
     name = TAP_NAME
     id = "process-tap"
     isloopback = True
 
-    def recorder(self, samplerate, channels=1, blocksize=None):
+    def recorder(self, samplerate, channels=1, blocksize=None, raw=False):
         if channels != 1:
             raise ValueError("помощник пишет только моно")
         return TapRecorder(samplerate)

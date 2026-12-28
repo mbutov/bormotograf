@@ -1,7 +1,7 @@
 """Выключение микрофона и его громкость через API системы: Windows (WASAPI) и macOS (CoreAudio).
 
 В Linux микрофон выключает `pactl` (см. mute.py), здесь - то же для систем без
-него. Микрофон задаётся id устройства, как у soundcard: в Windows - строка
+него. Микрофон задаётся id устройства, как в bormo devices: в Windows - строка
 id конечной точки, в macOS - число AudioObjectID.
 
 Команда, которая вернёт микрофон после сбоя: `python -m bormotograf.system.sysmute

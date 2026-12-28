@@ -228,7 +228,8 @@ class FeederDeviceFailureTest(unittest.TestCase):
             def record(self, numframes):
                 Recorder.calls += 1
                 if Recorder.calls > 2:
-                    raise RuntimeError("Error getting source info")  # так SoundCard (PulseAudio)
+                    # так StreamRecorder, когда помощник вышел с ошибкой
+                    raise SystemExit("захват звука гарнитура прервался: устройство отказало: гарнитура: отключено")
                 time.sleep(numframes / RATE)
                 return np.ones((numframes, 1), dtype=np.float32)
 
@@ -242,7 +243,7 @@ class FeederDeviceFailureTest(unittest.TestCase):
             feeder = record.Feeder(device, sink)
             time.sleep(0.8)
             feeder.close()
-        self.assertIsInstance(feeder.error, RuntimeError)
+        self.assertIsInstance(feeder.error, SystemExit)
         self.assertIn("гарнитура: устройство отказало", err.getvalue())
         samples = np.frombuffer(b"".join(got), dtype="<f4")
         self.assertGreater(len(samples), 0.6 * RATE)  # тишина шла и после отказа, в темпе записи

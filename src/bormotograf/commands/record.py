@@ -23,9 +23,9 @@ macOS - ffmpeg с avfoundation. Экраны в macOS пишутся по одн
   `bormo live`, одни часы для микрофона и собеседника; захват переживает
   перезапуск рабочего процесса, а пропал журнал - запись переключается на
   своё устройство и заполняет разрыв тишиной;
-* без фонового процесса - сама: soundcard в Windows (ffmpeg не умеет
-  записывать звук выхода WASAPI) и в macOS (звук выхода - нативный помощник,
-  process tap), в Linux - ffmpeg из PulseAudio/PipeWire.
+* без фонового процесса - сама: помощник bormotograf в Windows (ffmpeg не
+  умеет записывать звук выхода WASAPI) и в macOS (звук выхода - process
+  tap), в Linux - ffmpeg из PulseAudio/PipeWire.
 
 Остановить - q, Ctrl+C, `bormo record --stop` или сигнал TERM (Linux),
 файл закрывается правильно.
@@ -55,7 +55,7 @@ AUTO = "auto"
 DEFAULTS = {"mic": AUTO, "speaker": AUTO, "mix": True, "video": "none", "screens": [], "fps": 15, "crf": 23}
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
-RATE = 48000  # звук в ffmpeg: soundcard и журналы захвата (journal.CAPTURE_RATE)
+RATE = 48000  # звук в ffmpeg: помощник и журналы захвата (journal.CAPTURE_RATE)
 MONITOR = re.compile(r"^\s*\d+: \S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)\s+(\S+)")
 
 
@@ -266,22 +266,21 @@ def yes(prompt, default=True):
 
 
 def setup(previous):
-    from soundcard import all_microphones, all_speakers
-
     print("Настройка записи. Enter - вариант в скобках.")
     settings = dict(previous)
-    auto_mic = audio.microphone()
+    found = audio.devices()
+    auto_mic = audio.microphone(found=found)
     settings["mic"] = choose(
         "Ваш микрофон:",
         [(AUTO, f"как в bormo: вход гарнитуры (сейчас - {auto_mic.name})")]
-        + [(m.id, m.name) for m in all_microphones()]
+        + [(m.id, m.name) for m in found.microphones]
         + [(None, "не записывать")],
         previous["mic"],
     )
     settings["speaker"] = choose(
         "Звук собеседников - то, что играет на выходе:",
-        [(AUTO, f"выход по умолчанию (сейчас - {audio.speaker().name})")]
-        + [(s.id, s.name) for s in all_speakers()]
+        [(AUTO, f"выход по умолчанию (сейчас - {audio.speaker(found=found).name})")]
+        + [(s.id, s.name) for s in found.outputs]
         + [(None, "не записывать")],
         previous["speaker"],
     )
@@ -368,7 +367,7 @@ def video_inputs(settings):
 
 
 def audio_inputs(settings):
-    """Звук: [(подпись, устройство soundcard, имя)]."""
+    """Звук: [(подпись, устройство, имя)]."""
     found = []
     if settings["mic"]:
         mic = audio.microphone(None if settings["mic"] == AUTO else settings["mic"])
@@ -403,12 +402,13 @@ def _device_failed(feeder, conn, error):
 
 
 class Feeder:
-    """Windows и macOS: звук устройства из soundcard в ffmpeg по локальному TCP (или в sink - avrecord).
+    """Windows и macOS: звук устройства (помощник bormotograf) в ffmpeg по локальному TCP (или в sink -
+    avrecord).
 
     ffmpeg подключается к порту как к входу f32le. Отсчёт звука в ffmpeg
     начинается с первого байта, а устройство открывается позже начала видео,
     поэтому сначала уходит тишина длиной в эту задержку: звук не отстаёт от
-    экрана. Тишину на выходе soundcard сам заполняет нулями, дорожка
+    экрана. Тишину на выходе помощник сам заполняет нулями, дорожка
     непрерывна.
     """
 
@@ -428,17 +428,13 @@ class Feeder:
         return f"tcp://127.0.0.1:{self.port}"
 
     def run(self):
-        import warnings
-
-        warnings.filterwarnings("ignore", message="data discontinuity")
         try:
             conn = self.sink or self.server.accept()[0]
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
             with conn:
                 try:
-                    with self.device.recorder(samplerate=RATE, channels=1,
-                                              blocksize=audio.device_block(1024)) as rec:
+                    with self.device.recorder(samplerate=RATE) as rec:
                         # задержка - по первому куску, а не по открытию: процесс захвата от имени приложения
                         # (macOS) начинает писать через полсекунды после запуска, и звук ушёл бы на столько
                         # раньше видео
@@ -450,7 +446,7 @@ class Feeder:
                             conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
                 except OSError:
                     raise
-                except Exception as e:  # noqa: BLE001 - устройство отказало, SoundCard бросает RuntimeError
+                except SystemExit as e:  # помощник вышел: устройство отказало, причина - его
                     _device_failed(self, conn, e)
         except OSError as e:  # ffmpeg закрыл вход
             self.error = e
@@ -527,13 +523,10 @@ class JournalFeeder:
 
     def _fallback(self, conn, t0, sent):
         """Журнала больше нет: своё устройство, разрыв - тишиной."""
-        import warnings
-
-        warnings.filterwarnings("ignore", message="data discontinuity")
         self.switched = True
         print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
         try:
-            with self.device.recorder(samplerate=RATE, channels=1, blocksize=audio.device_block(1024)) as rec:
+            with self.device.recorder(samplerate=RATE) as rec:
                 first = rec.record(numframes=RATE // 10)[:, 0]  # разрыв - по первому куску, как у Feeder
                 gap = int((time.time() - t0) * RATE) - len(first) - sent
                 if gap > 0:
@@ -543,7 +536,7 @@ class JournalFeeder:
                     conn.sendall(rec.record(numframes=RATE // 10)[:, 0].astype("<f4").tobytes())
         except OSError:
             raise
-        except Exception as e:  # noqa: BLE001 - устройство отказало, как в Feeder
+        except SystemExit as e:  # устройство отказало, как в Feeder
             _device_failed(self, conn, e)
 
     def close(self):

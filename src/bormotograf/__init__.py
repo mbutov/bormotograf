@@ -36,8 +36,8 @@ def _runtime_dir():
     """Linux: без XDG_RUNTIME_DIR - стандартный /run/user/<uid>, если он есть.
 
     Приложение с урезанным окружением не передаёт эту переменную: Claude Desktop
-    запускает расширения (.mcpb) только с HOME, USER, PATH. Без неё libpulse не
-    находит сокет PulseAudio и PipeWire - звук недоступен (soundcard падает), а
+    запускает расширения (.mcpb) только с HOME, USER, PATH. Без неё не найти
+    сокет PulseAudio и PipeWire (помощник ищет его и в /run/user/<uid> сам), а
     журналы захвата уходят из памяти в /tmp. Здесь, при импорте пакета: до звука,
     в каждом процессе bormo (команды, MCP-сервер, сторож, захват)."""
     import os

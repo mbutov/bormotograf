@@ -102,19 +102,17 @@ class LoopbackTest(unittest.TestCase):
     """audio.loopback в macOS: выход на BlackHole - с него, иначе - помощник, без него - подсказка."""
 
     def setUp(self):
-        self.speakers = mock.Mock(id=77)
-        self.speakers.name = "Mac mini Speakers"
-        self.blackhole = mock.Mock(id=90, isloopback=False)
-        self.blackhole.name = "BlackHole 2ch"
-        sc = mock.Mock(default_speaker=lambda: self.speakers, all_speakers=lambda: [self.speakers, self.blackhole],
-                       all_microphones=lambda include_loopback=False: [self.blackhole])
-        for patcher in (mock.patch.object(audio, "_sc", return_value=sc),
+        self.speakers = audio.Device("77", "Mac mini Speakers")
+        self.blackhole = audio.Device("90", "BlackHole 2ch")
+        found = audio.Devices(outputs=(self.speakers, self.blackhole), inputs=(self.blackhole,),
+                              default_output="77", default_input="90")
+        for patcher in (mock.patch.object(audio, "devices", return_value=found),
                         mock.patch.object(sys, "platform", "darwin"),
                         mock.patch.dict(os.environ, {}, clear=False)):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop("BORMO_SPEAKER", None)
-        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bormotograf"  # как в фоновом процессе
+        os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()  # без запомненных устройств владельца машины
 
     def test_tap_when_supported(self):
         with mock.patch.object(native, "tap_supported", return_value=True):
@@ -122,7 +120,7 @@ class LoopbackTest(unittest.TestCase):
 
     def test_blackhole_output_kept(self):
         with mock.patch.object(native, "tap_supported", return_value=True):
-            self.assertIs(audio.loopback("BlackHole"), self.blackhole)
+            self.assertEqual(audio.loopback("BlackHole"), self.blackhole)
 
     def test_hint_without_helper(self):
         with mock.patch.object(native, "tap_supported", return_value=False), self.assertRaises(SystemExit) as caught:
@@ -237,51 +235,49 @@ class KillHostedTest(unittest.TestCase):
         proc.kill.assert_called_once()
 
 
-class AppDeviceTest(unittest.TestCase):
-    """macOS не под приложением (команда без фонового процесса, запасной захват record): устройство пишет
-    процесс захвата от имени Бормотограф.app, разрешение на микрофон - у него (#111)."""
+class MicRecorderTest(unittest.TestCase):
+    """Вход пишет помощник (`bormotograf mic`, #232); в macOS вне приложения - от имени Бормотограф.app,
+    разрешение на микрофон - у него (#111)."""
 
     def setUp(self):
-        self.mic = mock.Mock(id=73, isloopback=False)
-        self.mic.name = "HECATE"
+        self.helper = Path("/env/bormotograf_native/bormotograf")
+        self.app = Path("/x/Бормотограф.app/Contents/MacOS/bn")
         for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
                         mock.patch.dict(os.environ, {}, clear=False),
-                        mock.patch.object(native, "app", return_value=Path("/x/Бормотограф.app/Contents/MacOS/bn"))):
+                        mock.patch.object(native, "path", return_value=self.helper),
+                        mock.patch.object(native, "app", return_value=self.app)):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop("BORMO_NATIVE_APP", None)
 
-    def test_wrapped_outside_app(self):
-        device = native.app_device(self.mic)
-        self.assertIsInstance(device, native.AppDevice)
-        self.assertEqual((device.name, device.id, device.isloopback), ("HECATE", 73, False))
-        with mock.patch.object(native, "supports", return_value=False):  # прежний помощник - процесс Python
-            recorder = device.recorder(samplerate=16000, channels=1, blocksize=512)
+    def command(self, device, raw=False):
+        recorder = device.recorder(samplerate=16000, raw=raw)
         self.assertIsInstance(recorder, native.StreamRecorder)
-        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", sys.executable, "-m",
-                                        "bormotograf.service.capture", "stream", "73", "16000"])
-        self.mic.recorder.assert_not_called()
+        return recorder.cmd
 
-    def test_helper_mic(self):
-        """Помощник умеет mic (#115): микрофон пишет он сам, от имени приложения."""
-        with mock.patch.object(native, "supports", side_effect=lambda f: f == "mic"), \
-                mock.patch.object(native, "path", return_value=Path("/env/bormotograf_native/bormotograf")):
-            recorder = native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
-        self.assertEqual(recorder.cmd, [str(native.app.return_value), "host", "--", str(Path("/env/bormotograf_native/bormotograf")),
-                                        "mic", "--device", "73", "--rate", "16000"])
+    def test_mac_mic_from_app(self):
+        self.assertEqual(self.command(audio.Device("73", "HECATE")),
+                         [str(self.app), "host", "--", str(self.helper), "mic", "--device", "73", "--rate", "16000"])
 
-    def test_as_is_in_app_or_elsewhere(self):
-        os.environ["BORMO_NATIVE_APP"] = "/x/Бормотограф.app/Contents/MacOS/bn"
-        self.assertIs(native.app_device(self.mic), self.mic)
-        self.assertEqual(native.hosted(["ffmpeg"]), ["ffmpeg"])  # уже под приложением - без второго host
+    def test_in_app_or_elsewhere_as_is(self):
+        os.environ["BORMO_NATIVE_APP"] = str(self.app)
+        plain = [str(self.helper), "mic", "--device", "73", "--rate", "16000"]
+        self.assertEqual(self.command(audio.Device("73", "HECATE")), plain)  # уже под приложением
         del os.environ["BORMO_NATIVE_APP"]
-        with mock.patch.object(native.sys, "platform", "linux"):
-            self.assertIs(native.app_device(self.mic), self.mic)
+        with mock.patch.object(native.sys, "platform", "linux"), mock.patch.object(native, "app", return_value=None):
+            self.assertEqual(self.command(audio.Device("73", "HECATE")), plain)
 
-    def test_no_app_records_itself(self):
+    def test_loopback_and_raw_flags(self):
         native.app.return_value = None
-        native.app_device(self.mic).recorder(samplerate=16000, channels=1, blocksize=512)
-        self.mic.recorder.assert_called_once()
+        out = audio.Device("{0.0.0}.{a}", "Динамики", isloopback=True)
+        self.assertEqual(self.command(out, raw=True)[-1], "--loopback")  # RAW - только у микрофона
+        self.assertEqual(self.command(audio.Device("{0.0.1}.{b}", "Микрофон"), raw=True)[-1], "--raw")
+
+    def test_without_helper(self):
+        native.path.return_value = None
+        with self.assertRaises(SystemExit) as caught:
+            audio.Device("73", "HECATE").recorder(samplerate=16000)
+        self.assertIn("bormotograf-native", str(caught.exception))
 
 
 class PathTest(unittest.TestCase):

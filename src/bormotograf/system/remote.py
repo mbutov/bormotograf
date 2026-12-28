@@ -1,5 +1,6 @@
 """Звук другой машины (`--ssh`, #224): помощник bormotograf там играет ответ кусками и
-пишет микрофон и выход с отметками времени.
+пишет микрофон и выход с отметками времени. Тем же протоколом помощник играет и
+на этой машине (play_with, audio.play).
 
 Звук ответа уходит на ту машину кусками целиком, разрезанный по паузам речи:
 первый короткий, чтобы начать быстро, следующие докачиваются, пока играет
@@ -47,7 +48,7 @@ STOP_S = 0.5  # перебили: звук на той машине смолка
 QUIT_WAIT_S = 2.0  # после закрытия stdin помощник выходит сам за столько, иначе - kill
 LISTEN_RATE = 16000  # микрофон по сети: 32 КБ/с вместо 96 при частоте журнала, распознаванию хватает
 OFFSET_WINDOW_S = 120  # расхождение часов двух машин - минимум за столько: дрейф часов успевает учесться
-# без XDG_RUNTIME_DIR (ssh-сеанс без systemd-logind) libpulse не находит сокет PulseAudio и PipeWire:
+# без XDG_RUNTIME_DIR (ssh-сеанс без systemd-logind) сокет PulseAudio и PipeWire не найти:
 # каталог пользователя по умолчанию, как делали parec и pacat раньше
 RUNTIME_DIR = "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SSH_TIMEOUT_S = 120  # проверка и копирование помощника: медленная сеть, но не вечно
@@ -66,14 +67,22 @@ def play(audio, rate, host, stop=None, on_start=None):
 
     on_start(t) - один раз, когда (по часам этой машины) пришла отметка "начал".
     """
-    stop = stop or threading.Event()
     samples, rate = to_transport(audio, rate)
     command = [*SSH, host, f"{RUNTIME_DIR} {shlex.quote(helper(host))} play --rate {rate}"]
+    return play_with(command, samples, rate, f"по ssh на {host}", stop or threading.Event(), on_start)
+
+
+def play_with(command, samples, rate, where, stop, on_start=None):
+    """Сыграть int16-звук помощником `bormotograf play` (command - его запуск, здесь или по ssh):
+    куски - в его stdin, отметки "начал" и "доиграл" - из stdout. True - замолчал по stop.
+
+    where - где играет, для сообщения об ошибке.
+    """
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     session = _Session(proc, on_start)
     threading.Thread(target=session.send, args=(pieces(samples, rate),), daemon=True).start()
     try:
-        return session.wait(stop, host)
+        return session.wait(stop, where)
     finally:
         session.close()
 
@@ -107,15 +116,15 @@ class _Session:
             elif mark == b"end":
                 self.ended.set()
 
-    def wait(self, stop, host):
-        """Ждать "доиграл", выхода ssh или stop; True - перебили."""
+    def wait(self, stop, where):
+        """Ждать "доиграл", выхода помощника (или ssh) или stop; True - перебили."""
         while not self.ended.is_set() and self.proc.poll() is None:
             if stop.wait(0.05):
                 return True
         self.reader.join(1)
         if not self.ended.is_set():
             reason = self.proc.stderr.read().decode(errors="replace").strip().splitlines()[-1:] or [""]
-            raise SystemExit(f"воспроизведение по ssh на {host} не удалось (код {self.proc.returncode}) {reason[0]}")
+            raise SystemExit(f"воспроизведение {where} не удалось (код {self.proc.returncode}) {reason[0]}")
         return False
 
     def close(self):

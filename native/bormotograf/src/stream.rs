@@ -99,11 +99,13 @@ fn write(stdout: &mut impl Write, samples: &[f32], bytes: &mut Vec<u8>) -> bool 
 
 /// Пишет звук из consumer в stdout с частотой rate, пока stdin открыт и stdout принимает.
 /// В тишине - нули по часам: отсчётов в потоке столько, сколько прошло времени.
+/// alive - жив ли источник (зовётся в каждом цикле); ошибка - устройство отказало, конец работы.
 pub fn pump(
     mut consumer: rtrb::Consumer<f32>,
     mut resampler: Resampler,
     rate: f64,
     closed: &AtomicBool,
+    alive: &mut dyn FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
     let start = Instant::now();
     let mut heard = start; // когда источник последний раз дал отсчёты
@@ -113,6 +115,7 @@ pub fn pump(
     let mut output = Vec::new();
     let mut bytes = Vec::new();
     while !closed.load(Ordering::SeqCst) {
+        alive()?;
         let ready = consumer.slots();
         if ready == 0 {
             let missing = silence_due(

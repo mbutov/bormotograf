@@ -8,33 +8,40 @@
 //! Команды:
 //!
 //! * `bormotograf --version`
-//! * `bormotograf supports tap|screen|mic|aec|play|listen` - код 0, если в этой системе есть
-//!   захват звука выхода, экрана, микрофона, микрофона с подавителем эха или
-//!   воспроизведение кусками (play) и захват с отметками времени (listen)
+//! * `bormotograf supports tap|screen|mic|aec|devices|play|listen` - код 0, если в этой
+//!   системе есть захват звука выхода (process tap), экрана, микрофона,
+//!   микрофона с подавителем эха, перечень устройств, воспроизведение кусками
+//!   (play) и захват с отметками времени (listen)
+//! * `bormotograf devices` - выходы и входы звука, JSON (devices.rs, #232)
 //! * `bormotograf tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
-//! * `bormotograf mic [--device ID] [--rate N] [--aec [--speaker ID]]` -
-//!   микрофон, как `tap` (macOS: вход Core Audio, id - AudioObjectID, как у
-//!   soundcard); `--aec` - Windows: с системным подавителем эха, образец - всё,
-//!   что играет на выходе --speaker (id конечных точек, как у soundcard)
+//! * `bormotograf mic [--device ID] [--rate N] [--loopback] [--raw] [--aec [--speaker ID]]` -
+//!   вход звука в stdout, как `tap`, непрерывно; id - из `devices`.
+//!   `--loopback` - Windows: id - выход, писать то, что на нём играет (в Linux
+//!   монитор выхода - обычный вход); `--raw` - Windows: микрофон без обработки
+//!   драйвера; `--aec` - Windows: с системным подавителем эха, образец - всё,
+//!   что играет на выходе --speaker
 //! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
-//! * `bormotograf play --rate N` - Linux: ответ bormo с другой машины (`--ssh`):
-//!   звук кусками из stdin, формат - в play.rs (#224)
+//! * `bormotograf play --rate N [--device ID]` - звук кусками из stdin в выход:
+//!   ответ bormo и на этой машине, и с другой (`--ssh`), формат - в play.rs
 //! * `bormotograf listen --rate N [--output]` - Linux: микрофон (с --output -
 //!   звук выхода) для bormo на другой машине: блоки с отметкой времени этой
 //!   машины, формат - в listen.rs (#224)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
+//!
+//! `BORMOTOGRAF_FAKE_DEVICES=КАТАЛОГ` - подменённые устройства для тестов
+//! (fake.rs): `devices`, `mic` и `play` работают с файлами, а не со звуком.
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))] // в Linux из него - только watch_stdin
+mod devices;
+mod fake;
 mod stream;
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen и play пока только в Linux
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen - только в Linux
 mod listen;
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod play;
 #[cfg(target_os = "linux")]
 mod pulse;
@@ -48,8 +55,11 @@ use macos as system;
 
 #[cfg(not(target_os = "macos"))]
 mod other;
-#[cfg(not(any(target_os = "macos", windows)))]
-use other as system;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as system;
 
 #[cfg(windows)]
 mod win;
@@ -66,12 +76,16 @@ pub struct TapOptions {
     pub exclude: Vec<i32>,
 }
 
-/// Параметры захвата микрофона.
+/// Параметры захвата входа.
 pub struct MicOptions {
-    /// Устройство (в macOS - AudioObjectID, в Windows - id конечной точки); None - вход по умолчанию.
+    /// Устройство - id из `devices`; None - вход по умолчанию.
     pub device: Option<String>,
     /// Частота звука в stdout; None - как у устройства.
     pub rate: Option<u32>,
+    /// Windows: device - выход, писать то, что на нём играет.
+    pub loopback: bool,
+    /// Windows: микрофон в режиме RAW, без обработки драйвера.
+    pub raw: bool,
     /// С системным подавителем эха (Windows).
     pub aec: bool,
     /// Выход, чей звук вычитать (с --aec); None - выход по умолчанию.
@@ -87,7 +101,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|play|listen | play --rate N | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -100,6 +114,8 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
     let mut options = MicOptions {
         device: None,
         rate: None,
+        loopback: false,
+        raw: false,
         aec: false,
         speaker: None,
     };
@@ -114,6 +130,8 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
             "--device" => options.device = Some(text("--device")?),
             "--speaker" => options.speaker = Some(text("--speaker")?),
             "--aec" => options.aec = true,
+            "--loopback" => options.loopback = true,
+            "--raw" => options.raw = true,
             "--rate" => options.rate = Some(number("--rate", rest.next())?),
             other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
         }
@@ -123,6 +141,9 @@ fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
     }
     if options.speaker.is_some() && !options.aec {
         return Err("--speaker - только с --aec".into());
+    }
+    if options.aec && (options.loopback || options.raw) {
+        return Err("--aec - только у микрофона, без --loopback и --raw".into());
     }
     Ok(options)
 }
@@ -180,56 +201,96 @@ fn parse_tap(args: &[String]) -> Result<TapOptions, String> {
     Ok(options)
 }
 
-fn parse_play(args: &[String]) -> Result<u32, String> {
-    match args {
-        [flag, value] if flag == "--rate" => match number("--rate", Some(value))? {
-            0 => Err("--rate: нужна частота больше нуля".into()),
-            rate => Ok(rate),
-        },
-        _ => Err(format!("play: нужно --rate N\n{USAGE}")),
+/// Параметры `play`.
+#[derive(Debug, PartialEq)]
+struct PlayOptions {
+    rate: u32,
+    /// Выход - id из `devices`; None - выход по умолчанию.
+    device: Option<String>,
+}
+
+fn parse_play(args: &[String]) -> Result<PlayOptions, String> {
+    let mut rate = None;
+    let mut device = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--rate" => rate = Some(number::<u32>("--rate", rest.next())?),
+            "--device" => {
+                device = Some(rest.next().cloned().ok_or("--device: нужно значение")?);
+            }
+            other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
+        }
+    }
+    match rate {
+        Some(0) => Err("--rate: нужна частота больше нуля".into()),
+        Some(rate) => Ok(PlayOptions { rate, device }),
+        None => Err(format!("play: нужно --rate N\n{USAGE}")),
     }
 }
 
 fn parse_listen(args: &[String]) -> Result<(u32, bool), String> {
     let output = args.iter().any(|a| a == "--output");
     let rest: Vec<String> = args.iter().filter(|a| *a != "--output").cloned().collect();
-    Ok((parse_play(&rest)?, output))
+    match parse_play(&rest)? {
+        PlayOptions { rate, device: None } => Ok((rate, output)),
+        PlayOptions {
+            device: Some(_), ..
+        } => Err("listen: устройство - только по умолчанию".into()),
+    }
 }
 
 /// Микрофон или выход этой машины - в stdout блоками с отметкой времени (#224).
-#[cfg(target_os = "linux")]
 fn listen_here(rate: u32, output: bool) -> Result<(), String> {
-    let mut source = pulse::Pulse::record(rate, output)?;
+    let mut source = system::listen_source(rate, output)?;
     let closed = stream::watch_stdin();
-    listen::listen(&mut source, &mut std::io::stdout().lock(), rate, &closed)
+    listen::listen(
+        source.as_mut(),
+        &mut std::io::stdout().lock(),
+        rate,
+        &closed,
+    )
 }
 
-#[cfg(not(target_os = "linux"))]
-fn listen_here(_rate: u32, _output: bool) -> Result<(), String> {
-    Err("listen - пока только в Linux".into())
-}
-
-#[cfg(target_os = "linux")]
-fn play_supported() -> bool {
-    pulse::supported()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn play_supported() -> bool {
-    false
-}
-
-/// Ответ bormo с другой машины: куски из stdin - в динамики этой (#224).
-#[cfg(target_os = "linux")]
-fn play_answer(rate: u32) -> Result<(), String> {
-    let mut sink = pulse::Pulse::playback(rate)?;
+/// Звук кусками из stdin - в выход этой машины (ответ bormo здесь или с другой машины).
+fn play_here(options: &PlayOptions) -> Result<(), String> {
+    let device = options.device.as_deref();
+    let mut sink: Box<dyn play::Sink> = match fake::dir() {
+        Some(dir) => Box::new(fake::FakeSink::open(&dir, options.rate, device)?),
+        None => system::sink(options.rate, device)?,
+    };
     let input = std::io::BufReader::new(std::io::stdin());
-    play::play(input, &mut std::io::stdout(), &mut sink, rate).map(|_| ())
+    play::play(input, &mut std::io::stdout(), sink.as_mut(), options.rate).map(|_| ())
 }
 
-#[cfg(not(target_os = "linux"))]
-fn play_answer(_rate: u32) -> Result<(), String> {
-    Err("play - пока только в Linux".into())
+fn list_devices() -> Result<(), String> {
+    let found = match fake::dir() {
+        Some(dir) => fake::devices(&dir)?,
+        None => system::devices()?,
+    };
+    devices::print(&found)
+}
+
+fn capture(options: &MicOptions) -> Result<(), String> {
+    match fake::dir() {
+        Some(dir) if !options.aec => fake::mic(&dir, options),
+        _ => system::mic(options),
+    }
+}
+
+/// Есть ли возможность в этой системе (с подменёнными устройствами - звук есть всегда).
+fn supported(feature: &str) -> Option<bool> {
+    let fake = fake::dir().is_some();
+    Some(match feature {
+        // подмена - без звуковой системы: process tap не нужен, loopback - вход из devices.json
+        "tap" => !fake && system::tap_supported(),
+        "screen" => system::screen_supported(),
+        "mic" | "devices" => fake || system::MIC_SUPPORTED,
+        "aec" => system::AEC_SUPPORTED,
+        "play" => fake || system::PLAY_SUPPORTED,
+        "listen" => system::LISTEN_SUPPORTED,
+        _ => return None,
+    })
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -238,19 +299,16 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("bormotograf-native {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some("supports") => match args.get(1).map(String::as_str) {
-            Some("tap") if system::tap_supported() => Ok(()),
-            Some("screen") if system::screen_supported() => Ok(()),
-            Some("mic") if system::MIC_SUPPORTED => Ok(()),
-            Some("aec") if system::AEC_SUPPORTED => Ok(()),
-            Some("play" | "listen") if play_supported() => Ok(()),
-            Some("tap" | "screen" | "mic" | "aec" | "play" | "listen") => Err(String::new()),
-            _ => Err(USAGE.into()),
+        Some("supports") => match args.get(1).map(String::as_str).and_then(supported) {
+            Some(true) => Ok(()),
+            Some(false) => Err(String::new()),
+            None => Err(USAGE.into()),
         },
+        Some("devices") => list_devices(),
         Some("tap") => system::tap(&parse_tap(&args[1..])?),
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
-        Some("mic") => system::mic(&parse_mic(&args[1..])?),
-        Some("play") => play_answer(parse_play(&args[1..])?),
+        Some("mic") => capture(&parse_mic(&args[1..])?),
+        Some("play") => play_here(&parse_play(&args[1..])?),
         Some("listen") => {
             let (rate, output) = parse_listen(&args[1..])?;
             listen_here(rate, output)
@@ -333,6 +391,10 @@ mod tests {
         assert!(parse_mic(&args(&["--rate", "0"])).is_err());
         assert!(parse_mic(&args(&["--device"])).is_err());
         assert!(parse_mic(&args(&["--speaker", "x"])).is_err()); // выход - только с подавителем
+        let options =
+            parse_mic(&args(&["--device", "{0.0.0}.{x}", "--loopback", "--raw"])).unwrap();
+        assert!(options.loopback && options.raw && !options.aec);
+        assert!(parse_mic(&args(&["--aec", "--loopback"])).is_err());
         assert!(parse_mic(&args(&["--loud"])).is_err());
     }
 
@@ -356,7 +418,21 @@ mod tests {
 
     #[test]
     fn play_options() {
-        assert_eq!(parse_play(&args(&["--rate", "24000"])), Ok(24000));
+        assert_eq!(
+            parse_play(&args(&["--rate", "24000"])),
+            Ok(PlayOptions {
+                rate: 24000,
+                device: None
+            })
+        );
+        assert_eq!(
+            parse_play(&args(&["--device", "hdmi", "--rate", "24000"])),
+            Ok(PlayOptions {
+                rate: 24000,
+                device: Some("hdmi".into())
+            })
+        );
+        assert!(parse_play(&args(&["--rate", "24000", "--device"])).is_err());
         assert!(parse_play(&args(&["--rate", "0"])).is_err());
         assert!(parse_play(&args(&[])).is_err());
         assert!(parse_play(&args(&["--rate", "x"])).is_err());
