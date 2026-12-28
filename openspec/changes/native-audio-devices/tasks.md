@@ -53,11 +53,11 @@
 
 ## 6. Python через помощника
 
-- [ ] 6.1 audio.py: список из `bormotograf devices`, `Device` с
+- [x] 6.1 audio.py: список из `bormotograf devices`, `Device` с
   `recorder` через `mic`, `play` через протокол `play` (общий с remote.py);
   `_raw_recorder`, `native.AppDevice`, `capture.py stream` уходят; проверка -
   test_audio.py на подменённом JSON, test_native, test_chain
-- [ ] 6.2 record.py: `--setup` и звук без фонового процесса - через
+- [x] 6.2 record.py: `--setup` и звук без фонового процесса - через
   audio.py, без `soundcard`; проверка - test_record и сценарии record в
   test_blackbox
 - [ ] 6.3 `soundcard` убран из pyproject.toml, uv.lock, report.py; проверка -
@@ -78,7 +78,7 @@
 
 ## 8. Документация
 
-- [ ] 8.1 docs/index.md (раздел "Как сделано" и лицензии крейтов помощника,
+- [x] 8.1 docs/index.md (раздел "Как сделано" и лицензии крейтов помощника,
   если нужно), docs/changes.md ("Не выпущено": устройства - через помощника,
   `soundcard` больше не ставится), native/THIRD-PARTY-LICENSES.md
   (`python native/third_party.py`); проверка - `third_party.py --check` и

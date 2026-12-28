@@ -137,10 +137,11 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 * sherpa-onnx, livekit (подавитель эха WebRTC AEC3), huggingface_hub -
   Apache 2.0.
-* soundcard - BSD, PyAV (только в macOS, запись `bormo record`) - BSD.
-* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation, rtrb,
-  libc, rusty_aac, rubato - MIT или Apache 2.0, symphonia - MPL 2.0, libopus и
-  ogg - BSD.
+* PyAV (только в macOS, запись `bormo record`) - BSD.
+* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
+  windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
+  rubato, serde, futures, mio - MIT или Apache 2.0, symphonia - MPL 2.0,
+  libopus и ogg - BSD.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
@@ -522,8 +523,9 @@ bormo live --ssh user@ноутбук       # звонок идёт на друг
 
 * Собеседники в `live` не различаются по голосам: все они - `собеседник`.
   Разметка по говорящим - в `transcribe --speakers` по записи.
-* Linux (PulseAudio, PipeWire) и Windows (WASAPI) записывают звук выхода сами,
-  macOS 14.2 и новее - через помощник bormo, см. ниже.
+* Звук выхода, как и микрофон, пишет помощник bormo: в Linux - с монитора
+  выхода (PulseAudio, PipeWire), в Windows - loopback WASAPI, в macOS 14.2 и
+  новее - process tap, см. ниже.
 * Голос `bormo say` на этой машине `live` отсеивает сам: он знает, когда
   звучал ответ.
 * `--typing`, `--raw-mic` и `--mic-gain` - как у `chat`.
@@ -1928,7 +1930,8 @@ uv sync
 * [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
   ударения RUAccent для Silero.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
-  устройства, запись, воспроизведение.
+  выбор устройств; перечень, запись и воспроизведение - помощник
+  (`bormotograf devices`, `mic`, `play`).
 * [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
   звук другой машины (`--ssh`): доставка помощника, ответ кусками,
   микрофон с отметками её времени.
