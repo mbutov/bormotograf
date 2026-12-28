@@ -252,6 +252,40 @@ class McpTest(unittest.TestCase):
         self.assertNotIn(id_, self.server.calls)
         self.assertIsNone(self.answer(id_, timeout=1))
 
+    def test_stdin_closed_answers_started_calls(self):
+        """Клиент закрыл stdin сразу после запроса: короткий вызов доделан и отвечен (#245)."""
+        id_ = self.send("tools/call", {"name": "voices", "arguments": {}})
+        self.server.finish()
+        self.assertFalse(self.answer(id_, timeout=0)["result"]["isError"])  # ответ ушёл до возврата finish
+
+    def test_stdin_closed_aborts_listen_at_once(self):
+        """listen после закрытия stdin микрофон не держит, но и он получает ответ (#245)."""
+        id_ = self.send("tools/call", {"name": "listen", "arguments": {"timeout": 30, "pause": 30}})
+        time.sleep(0.3)
+        started = time.monotonic()
+        self.server.finish()
+        self.assertLess(time.monotonic() - started, 5)
+        result = self.answer(id_, timeout=0)["result"]
+        self.assertTrue(result["isError"])
+        self.assertIn("listen прерван: клиент закрыл stdin", result["content"][0]["text"])
+
+    def test_stdin_closed_limits_waiting(self):
+        """Зависший вызов ждут не дольше срока, ответ - один (#245)."""
+        id_ = self.send("tools/call", {"name": "devices", "arguments": {"mic": "зависло"}})
+        time.sleep(0.3)
+        self.server.finish(timeout=0.3)
+        self.assertIn("devices прерван", self.answer(id_, timeout=0)["result"]["content"][0]["text"])
+        time.sleep(0.5)
+        self.assertEqual(sum(m.get("id") == id_ for m in self.sent), 1)
+
+    def test_stdin_closed_after_cancel_stays_silent(self):
+        """Отменённому клиентом вызову ответа нет и при закрытии stdin."""
+        id_ = self.send("tools/call", {"name": "devices", "arguments": {"mic": "зависло"}})
+        time.sleep(0.3)
+        self.send("notifications/cancelled", {"requestId": id_}, id_=False)
+        self.server.finish(timeout=2)
+        self.assertIsNone(self.answer(id_, timeout=0))
+
     def test_transcribe(self):
         audio = self.tmp / "звонок.m4a"
         audio.write_bytes(b"")

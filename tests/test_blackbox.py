@@ -324,20 +324,8 @@ class AudioDevicesTest(unittest.TestCase):
         self.devices()
         messages = [*MCP_LIST[:2], {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
                                     "params": {"name": "devices", "arguments": {}}}]
-        # stdin открыт до ответа: инструмент работает в своём потоке, а конец stdin - конец сервера
-        proc = subprocess.Popen([*bormo_command(), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, env=self.env, text=True, encoding="utf-8")
-        timer = threading.Timer(DEVICE_TIMEOUT_S, proc.kill)
-        timer.start()
-        try:
-            proc.stdin.write("".join(json.dumps(m) + "\n" for m in messages))
-            proc.stdin.flush()
-            reply = next(json.loads(line) for line in proc.stdout if re.search(r'"id": ?3\b', line))
-        finally:
-            timer.cancel()
-            proc.stdin.close()
-            proc.wait()
-            proc.stdout.close()
+        done = self.run_bormo("mcp", stdin="".join(json.dumps(m) + "\n" for m in messages))  # stdin сразу закрыт (#245)
+        reply = next(json.loads(line) for line in done.stdout.splitlines() if re.search(r'"id": ?3\b', line))
         text = reply["result"]["content"][0]["text"]
         for part in ("Гарнитура  [headset]", "HDMI  [hdmi]", "Веб-камера  [webcam]"):
             self.assertIn(part, text)

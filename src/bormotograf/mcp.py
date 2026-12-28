@@ -41,6 +41,7 @@ LIVE_START_S = 30
 # check ждёт и распознавания, а при первом запуске фоновый процесс может скачивать модель
 DEVICES_S = 60
 CHECK_S = 300
+FINISH_S = 30  # клиент закрыл stdin: столько ждать начатые вызовы
 
 INSTRUCTIONS = """\
 Бормотограф: русская речь на компьютере пользователя, без облака.
@@ -378,9 +379,11 @@ def _free_path(path):
 class Call:
     """Один вызов инструмента: его процессы, отмена и уведомления о ходе."""
 
-    def __init__(self, server, token):
+    def __init__(self, server, token, name=None):
         self.server = server
         self.token = token
+        self.name = name  # инструмент
+        self.answered = False  # ответ отдан или уже не нужен (отмена): второго не будет
         self.cancelled = threading.Event()
         self.procs = []
         self.ticks = 0
@@ -558,6 +561,7 @@ class Server:
         # и запуск chat или live - под этой блокировкой, иначе два вызова запустят два процесса.
         # Долгие ожидания (фразы listen, готовность live) - без неё, по своей ссылке на Stream
         self.state = threading.Lock()
+        self.answers = threading.Lock()
         self.calls = {}
         self.listener = None
         self.mic = None
@@ -642,7 +646,7 @@ class Server:
             if name not in self.handlers:
                 return self.reply(id_, error=(-32602, f"Unknown tool: {name}"))
             meta = params.get("_meta")
-            call = Call(self, meta.get("progressToken") if isinstance(meta, dict) else None)
+            call = Call(self, meta.get("progressToken") if isinstance(meta, dict) else None, name)
             self.calls[id_] = call
             threading.Thread(target=self._call, args=(id_, call, name, params.get("arguments") or {}),
                              daemon=True).start()
@@ -654,7 +658,7 @@ class Server:
             check(next(t for t in TOOLS if t["name"] == name)["inputSchema"], args)
             text, error = self.handlers[name](call, **args), False
         except Cancelled:
-            return
+            text, error = "", True  # отмену клиент не ждёт; оборванному по концу stdin ответил finish
         except ToolError as e:
             text, error = str(e), True
             if "ошибка bormo записана" in text:  # команда упала: предложить сообщить (#166)
@@ -664,10 +668,39 @@ class Server:
 
             record_error(["mcp", name], e)
             text, error = f"{type(e).__name__}: {e}\n{REPORT_HINT}", True
-        finally:
+        try:
+            if not call.cancelled.is_set():
+                self._answer(id_, call, text, error)
+        finally:  # после ответа: finish ждёт, пока вызовов не останется, и выход его бы оборвал
             self.calls.pop(id_, None)
-        if not call.cancelled.is_set():
-            self.reply(id_, {"content": [{"type": "text", "text": text}], "isError": error})
+
+    def _answer(self, id_, call, text, error):
+        """Ответ на вызов, один: вызов мог закончиться в тот же миг, когда его оборвал finish."""
+        with self.answers:
+            if call.answered:
+                return
+            call.answered = True
+        self.reply(id_, {"content": [{"type": "text", "text": text}], "isError": error})
+
+    def finish(self, timeout=FINISH_S):
+        """Клиент закрыл stdin: дождаться начатых вызовов и ответить на каждый (#245).
+
+        Не дольше timeout, а listen - сразу: микрофон не остаётся открытым для того, кто ушёл.
+        Оборванный вызов получает ошибку, а не молчание.
+        """
+        deadline = time.monotonic() + timeout
+        self._abort([(id_, call) for id_, call in list(self.calls.items()) if call.name == "listen"])
+        while self.calls and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self._abort(list(self.calls.items()))
+
+    def _abort(self, calls):
+        for id_, call in calls:
+            if call.cancelled.is_set():  # отменил сам клиент: ответа он не ждёт
+                continue
+            self._answer(id_, call, f"{call.name} прерван: клиент закрыл stdin. Держите его открытым "
+                                    "до ответа", True)
+            call.cancel()
 
     def spawn(self, args, stdin=subprocess.DEVNULL):
         env = {**os.environ, "PYTHONIOENCODING": "utf-8", "BORMO_NO_UPDATE_CHECK": "1"}
@@ -893,7 +926,7 @@ class Server:
 
 
 def serve():
-    """Читать запросы из stdin до его закрытия: клиент закрыл - выходим."""
+    """Читать запросы из stdin до его закрытия: клиент закрыл - ответить на начатые и выйти."""
     server = Server()
     import signal
 
@@ -907,7 +940,8 @@ def serve():
                 server.handle_line(raw.decode("utf-8", "replace"))
             except Exception as e:  # noqa: BLE001 - одно негодное сообщение не обрывает связь с агентом
                 print(f"# bormo mcp: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-    except KeyboardInterrupt:
+        server.finish()
+    except (KeyboardInterrupt, OSError):  # OSError - клиент закрыл и stdout: отвечать некуда
         pass
     finally:
         server.close()
