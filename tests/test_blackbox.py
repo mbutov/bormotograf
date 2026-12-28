@@ -265,9 +265,12 @@ class AudioDevicesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        for name in ("home", "run", "config"):
+        for name in ("home", "run", "config", "user"):
             (self.tmp / name).mkdir()
-        self.env = {**os.environ, "BORMO_MODELS": str(self.tmp / "home"), "XDG_RUNTIME_DIR": str(self.tmp / "run"),
+        # свой HOME: в macOS запись идёт через Бормотограф.app, а общее приложение пересобралось бы из
+        # помощника этой сборки, и macOS заново спросила бы разрешения у установленного bormo
+        self.env = {**os.environ, "HOME": str(self.tmp / "user"), "BORMO_MODELS": str(self.tmp / "home"),
+                    "XDG_RUNTIME_DIR": str(self.tmp / "run"),
                     "XDG_CONFIG_HOME": str(self.tmp / "config"), "BORMO_TEST_MODELS": "1",
                     "BORMO_NO_UPDATE_CHECK": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_NO_SERVER", "BORMO_ASR"):

@@ -150,9 +150,11 @@ class HelperDevicesTest(unittest.TestCase):
              ("webcam", "Веб-камера")])
         self.fake.write()
         self.addCleanup(self.fake.cleanup)
-        patcher = mock.patch.dict(os.environ, {**self.fake.env, "XDG_CONFIG_HOME": self.fake.path.as_posix()})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.dict(os.environ, {**self.fake.env, "XDG_CONFIG_HOME": self.fake.path.as_posix()}),
+                        # macOS: без Бормотограф.app - общее приложение не пересобирать из этой сборки помощника
+                        mock.patch.object(native, "app", return_value=None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         for name in ("BORMO_MIC", "BORMO_SPEAKER"):
             os.environ.pop(name, None)
 
