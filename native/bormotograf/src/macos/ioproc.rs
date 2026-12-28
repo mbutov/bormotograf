@@ -100,10 +100,10 @@ unsafe extern "C-unwind" fn io_proc(
 }
 
 /// IOProc устройства и его остановка в обратном порядке.
-struct Running {
-    device: AudioObjectID,
-    proc_id: AudioDeviceIOProcID,
-    started: bool,
+pub(super) struct Running {
+    pub(super) device: AudioObjectID,
+    pub(super) proc_id: AudioDeviceIOProcID,
+    pub(super) started: bool,
 }
 
 impl Drop for Running {

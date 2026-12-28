@@ -1,8 +1,9 @@
-//! macOS: Core Audio, ScreenCaptureKit.
+//! macOS: Core Audio (устройства, микрофон, звук выхода, воспроизведение), ScreenCaptureKit.
 
 mod host;
 mod ioproc;
 mod mic;
+mod output;
 mod property;
 mod screen;
 mod tap;
@@ -16,15 +17,16 @@ pub const MIC_SUPPORTED: bool = true;
 pub const AEC_SUPPORTED: bool = false;
 pub use screen::{run as screen, supported as screen_supported};
 pub use tap::{run as tap, supported as tap_supported};
-pub const PLAY_SUPPORTED: bool = false;
+/// Воспроизведение - IOProc на выходе (output.rs).
+pub const PLAY_SUPPORTED: bool = true;
+/// Как другая машина для `--ssh` macOS не обещана.
 pub const LISTEN_SUPPORTED: bool = false;
 
-pub fn devices() -> Result<crate::devices::Devices, String> {
-    Err("перечень устройств - пока только в Linux".into())
-}
+pub use output::devices;
 
-pub fn sink(_rate: u32, _device: Option<&str>) -> Result<Box<dyn crate::play::Sink>, String> {
-    Err("play - пока только в Linux".into())
+/// Выход для `play`: device или выход по умолчанию.
+pub fn sink(rate: u32, device: Option<&str>) -> Result<Box<dyn crate::play::Sink>, String> {
+    Ok(Box::new(output::Playback::open(rate, device)?))
 }
 
 pub fn listen_source(_rate: u32, _output: bool) -> Result<Box<dyn crate::listen::Source>, String> {
