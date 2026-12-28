@@ -369,12 +369,17 @@ impl Sink for Playback {
 
     fn pending_s(&mut self) -> f64 {
         let local = self.queued() as f64 / self.bytes_per_s;
-        let (buffered, device) = block_on(self.stream.timing_info()).map_or((0.0, 0.0), |t| {
-            (
-                (t.write_offset - t.read_offset).max(0) as f64 / self.bytes_per_s,
-                t.sink_usec as f64 / 1e6,
-            )
-        });
+        let (buffered, device, playing) =
+            block_on(self.stream.timing_info()).map_or((0.0, 0.0, false), |t| {
+                (
+                    (t.write_offset - t.read_offset).max(0) as f64 / self.bytes_per_s,
+                    t.sink_usec as f64 / 1e6,
+                    t.playing,
+                )
+            });
+        if local == 0.0 && is_tail_held(buffered, playing) {
+            return 0.0;
+        }
         let queued = local + buffered;
         if queued > 0.0 {
             self.emptied = None;
@@ -401,6 +406,12 @@ impl Sink for Playback {
     }
 }
 
+/// Держит ли сервер хвост звука: буфер опустел посреди ответа (синтез не успел), и остаток
+/// меньше PREBUF_S сервер не играет, пока не добавят ещё. Доигрывает его только drain.
+fn is_tail_held(buffered_s: f64, playing: bool) -> bool {
+    !playing && buffered_s > 0.0 && buffered_s <= PREBUF_S
+}
+
 /// Сколько ещё звучит хвост в устройстве, когда буфер потока уже пуст.
 ///
 /// Задержка устройства, которую сообщает сервер, - постоянная его буфера, а не
@@ -412,6 +423,15 @@ fn device_tail_s(device_latency_s: f64, since_emptied: Duration) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_tail_after_underrun_is_held_by_server() {
+        assert!(is_tail_held(0.02, false));
+        assert!(is_tail_held(PREBUF_S, false));
+        assert!(!is_tail_held(0.02, true)); // играет - доиграет сам
+        assert!(!is_tail_held(0.0, false));
+        assert!(!is_tail_held(0.4, false)); // хватает на prebuf: сервер вот-вот начнёт
+    }
 
     #[test]
     fn device_tail_runs_out_even_with_long_device_latency() {
