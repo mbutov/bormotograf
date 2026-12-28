@@ -138,7 +138,8 @@ class DeviceTest(unittest.TestCase):
         self.assertIsNone(parsed.default_input)
 
 
-@unittest.skipUnless(fakedevices.helper_fakes(), "помощник этой сборки не умеет подменённые устройства")
+@unittest.skipUnless(fakedevices.supported([native.path()] if native.path() else []),
+                     "помощник этой сборки не умеет подменённые устройства")
 class HelperDevicesTest(unittest.TestCase):
     """Перечень, запись и воспроизведение - настоящим помощником на подменённых устройствах (#232)."""
 

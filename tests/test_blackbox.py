@@ -9,6 +9,10 @@ tests/golden/audio/; сценарии с распознаванием и син�
 задана BORMO_BLACKBOX_MODELS=1: bormo с уже скачанными моделями, окружение - как
 у пользователя (BORMO_MODELS, HOME не подменяются).
 
+Звуковые устройства (AudioDevicesTest, спецификация audio-devices, #232) - на
+подменённых устройствах помощника (fakedevices.py) и подменённых моделях
+(BORMO_TEST_MODELS): без железа и без скачивания моделей.
+
 Команды и ключи, переменные из справки и инструменты MCP - то, что обещает
 совместимость с 1.0 (docs/index.md): пропавшее из эталона - несовместимое
 изменение. Добавленное в bormo вписать в эталон:
@@ -23,11 +27,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import fakedevices
 import golden
+import numpy as np
 
 PARALLEL = 4
 TIMEOUT_S = 60
@@ -237,6 +245,296 @@ def letter_mismatch(text, reference):
         for j, expected in enumerate(want, 1):
             previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (letter != expected))
     return row[-1] / max(len(want), 1)
+
+
+HEADSET = ("headset", "Гарнитура")
+HDMI = ("hdmi", "HDMI")
+MONITOR = ("headset.monitor", "Monitor of Гарнитура", {"loopback": True})
+DEVICE_TIMEOUT_S = 60
+SAY_RATE = 16000  # подменённый синтез (BORMO_TEST_MODELS): тишина по 0.05 с на букву, 16 кГц
+SAY_S_PER_LETTER = 0.05
+OPEN_DEVICE_S = 0.5  # спецификация: на открытие устройства
+CLIENT_START_S = 1.0  # запуск процесса bormo на машине CI: в спецификацию не входит
+
+
+@unittest.skipUnless(fakedevices.supported(bormo_command()), "эта сборка bormo не умеет подменённые устройства")
+class AudioDevicesTest(unittest.TestCase):
+    """Звуковые устройства (спецификация audio-devices, #232) на подменённых устройствах помощника."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        for name in ("home", "run", "config"):
+            (self.tmp / name).mkdir()
+        self.env = {**os.environ, "BORMO_MODELS": str(self.tmp / "home"), "XDG_RUNTIME_DIR": str(self.tmp / "run"),
+                    "XDG_CONFIG_HOME": str(self.tmp / "config"), "BORMO_TEST_MODELS": "1",
+                    "BORMO_NO_UPDATE_CHECK": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+        for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_NO_SERVER", "BORMO_ASR"):
+            self.env.pop(name, None)
+        self.addCleanup(self.stop_server)
+
+    def devices(self, outputs=(HEADSET, HDMI), inputs=(MONITOR, HEADSET, ("webcam", "Веб-камера")), **defaults):
+        """Подменённые устройства для следующих команд."""
+        fake = fakedevices.FakeDevices(list(outputs), list(inputs), **defaults)
+        self.addCleanup(fake.cleanup)
+        fake.write()
+        self.env.update(fake.env)
+        return fake
+
+    def run_bormo(self, *args, stdin=None, **env):
+        return subprocess.run([*bormo_command(), *args], input=stdin, capture_output=True, text=True,
+                              encoding="utf-8", env={**self.env, **env}, timeout=DEVICE_TIMEOUT_S, check=False)
+
+    def stop_server(self):
+        subprocess.run([*bormo_command(), "serve", "--stop"], capture_output=True, env=self.env,
+                       timeout=DEVICE_TIMEOUT_S, check=False)
+
+    def ok(self, *args, **env):
+        done = self.run_bormo(*args, **env)
+        self.assertEqual(done.returncode, 0, f"bormo {' '.join(args)}: {done.stderr}")
+        return done.stdout
+
+    def defaults(self, listing):
+        """(выход, вход) по умолчанию из вывода bormo devices; входа нет - None."""
+        line = next(line for line in listing.splitlines() if line.startswith("По умолчанию:"))
+        match = re.match(r"По умолчанию: выход '(.*)', вход (?:'(.*)'|- нет)$", line)
+        self.assertIsNotNone(match, line)
+        return match[1], match[2]
+
+    def remember_config(self, **saved):
+        folder = self.tmp / "config" / "bormotograf"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.json").write_text(json.dumps({"devices": saved}, ensure_ascii=False), encoding="utf-8")
+
+    def test_list(self):
+        """Выходы и входы с id, без мониторов, и выбор по умолчанию."""
+        self.devices()
+        listing = self.ok("devices")
+        for line in ("  Гарнитура  [headset]", "  HDMI  [hdmi]", "  Веб-камера  [webcam]"):
+            self.assertIn(line, listing)
+        self.assertNotIn("Monitor", listing)
+        self.assertEqual(self.defaults(listing), ("Гарнитура", "Гарнитура"))
+
+    def test_mcp_devices(self):
+        """Инструмент MCP devices перечисляет те же устройства с id."""
+        self.devices()
+        messages = [*MCP_LIST[:2], {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                    "params": {"name": "devices", "arguments": {}}}]
+        # stdin открыт до ответа: инструмент работает в своём потоке, а конец stdin - конец сервера
+        proc = subprocess.Popen([*bormo_command(), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=self.env, text=True, encoding="utf-8")
+        timer = threading.Timer(DEVICE_TIMEOUT_S, proc.kill)
+        timer.start()
+        try:
+            proc.stdin.write("".join(json.dumps(m) + "\n" for m in messages))
+            proc.stdin.flush()
+            reply = next(json.loads(line) for line in proc.stdout if re.search(r'"id": ?3\b', line))
+        finally:
+            timer.cancel()
+            proc.stdin.close()
+            proc.wait()
+            proc.stdout.close()
+        text = reply["result"]["content"][0]["text"]
+        for part in ("Гарнитура  [headset]", "HDMI  [hdmi]", "Веб-камера  [webcam]"):
+            self.assertIn(part, text)
+
+    def test_without_microphone(self):
+        """Без входов: devices - "нет" и код 0, chat - ошибка "нет микрофона"."""
+        self.devices(inputs=(MONITOR,))
+        listing = self.ok("devices")
+        self.assertRegex(listing, r"Входы \(--mic\):\n  нет\n")
+        self.assertEqual(self.defaults(listing)[1], None)
+        done = self.run_bormo("chat")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue(done.stderr.strip().splitlines()[-1].startswith("нет микрофона"), done.stderr)
+
+    def test_remembered_by_previous_version(self):
+        """Запомненное версией 0.20.0 (имя устройства в config.json) находится и сейчас."""
+        self.devices()
+        self.remember_config(mic="Веб-камера")
+        self.assertEqual(self.defaults(self.ok("devices"))[1], "Веб-камера")
+
+    def test_part_of_name_and_unknown(self):
+        self.devices(inputs=(("builtin", "Built-in Audio"), ("c310", "Webcam C310 Mono")))
+        self.assertIn("микрофон по умолчанию: Webcam C310 Mono", self.ok("devices", "--mic", "webcam"))
+        done = self.run_bormo("devices", "--mic", "нет-такого")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("нет-такого", done.stderr)
+        self.assertIn("Built-in Audio (builtin)", done.stderr)
+        self.assertIn("Webcam C310 Mono (c310)", done.stderr)
+
+    def test_key_over_variable_and_remembered(self):
+        self.devices(inputs=(HEADSET, ("webcam", "Веб-камера"), ("usb", "USB Audio")))
+        self.remember_config(mic="Гарнитура")
+        self.assertIn("# слушаю: USB Audio", self.first_stderr_lines(["chat", "--mic", "usb"], "# слушаю",
+                                                                      BORMO_MIC="камера"))
+
+    def test_variable_over_remembered(self):
+        self.devices()
+        self.remember_config(mic="Гарнитура")
+        self.assertEqual(self.defaults(self.ok("devices", BORMO_MIC="камера"))[1], "Веб-камера")
+
+    def test_remember_and_forget(self):
+        self.devices()
+        self.assertIn("выход по умолчанию: HDMI", self.ok("devices", "--speaker", "hdmi"))
+        self.assertEqual(self.defaults(self.ok("devices"))[0], "HDMI")
+        self.assertIn("забыты", self.ok("devices", "--reset"))
+        self.assertEqual(self.defaults(self.ok("devices"))[0], "Гарнитура")
+
+    def test_linux_headset_input_by_default(self):
+        """Вход карты выхода по умолчанию (гарнитура), а не системный вход по умолчанию (веб-камера)."""
+        self.devices(outputs=(("alsa_output.usb-headset.analog-stereo", "Гарнитура"),),
+                     inputs=(("alsa_input.usb-webcam.mono", "Веб-камера"),
+                             ("alsa_input.usb-headset.analog-stereo", "Микрофон гарнитуры")),
+                     default_input="alsa_input.usb-webcam.mono")
+        self.assertEqual(self.defaults(self.ok("devices"))[1], "Микрофон гарнитуры")
+
+    def test_system_default_input(self):
+        """Windows и macOS: вход по умолчанию в системе; macOS без него - первый вход."""
+        self.devices(inputs=(("1", "Микрофон"), ("2", "USB Audio")), default_input="2")
+        self.assertEqual(self.defaults(self.ok("devices"))[1], "USB Audio")
+        fake = self.devices(inputs=(("1", "Микрофон"), ("2", "USB Audio")))
+        fake.default_input = None
+        fake.write()
+        self.assertEqual(self.defaults(self.ok("devices"))[1], "Микрофон")
+
+    def test_input_before_monitor(self):
+        name = "Built-in Audio Analog Stereo"
+        self.devices(outputs=(("alsa_output.pci.analog-stereo", name),),
+                     inputs=(("alsa_output.pci.analog-stereo.monitor", f"Monitor of {name}", {"loopback": True}),
+                             ("alsa_input.pci.analog-stereo", name)))
+        self.assertIn(f"микрофон по умолчанию: {name}\n", self.ok("devices", "--mic", "built-in"))
+        self.assertIn(f"микрофон по умолчанию: Monitor of {name}", self.ok("devices", "--mic", "monitor of"))
+
+    def test_say_plays_whole(self):
+        """Ответ звучит целиком: на выход приходит весь звук, команда длится столько же."""
+        fake = self.devices()
+        self.ok("say", "Да.")  # фоновый процесс запущен: дальше - только воспроизведение
+        text = "а" * 100
+        started = time.monotonic()
+        self.ok("say", text)
+        took = time.monotonic() - started
+        expected = len(text) * SAY_S_PER_LETTER
+        played = len(fake.played("headset")) / SAY_RATE - len("Да.") * SAY_S_PER_LETTER
+        self.assertAlmostEqual(played, expected, delta=0.05)
+        self.assertGreaterEqual(took, expected)
+        self.assertLess(took, expected + OPEN_DEVICE_S + CLIENT_START_S)
+
+    def test_say_on_output_by_part_of_name(self):
+        fake = self.devices()
+        self.ok("say", "--speaker", "hdmi", "текст")
+        self.assertGreater(len(fake.played("hdmi")), 0)
+        self.assertEqual(len(fake.played("headset")), 0)
+
+    def test_raw_mic_message(self):
+        self.devices(inputs=(("mic", "Микрофон", {"raw": False}),))
+        lines = self.first_stderr_lines(["chat", "--raw-mic"], "# слушаю")
+        if sys.platform == "win32":
+            log = (self.tmp / "home" / "server.log")
+            deadline = time.monotonic() + 10
+            while "режим RAW" not in (log.read_text(encoding="utf-8") if log.exists() else "") \
+                    and time.monotonic() < deadline:
+                time.sleep(0.2)
+            self.assertIn("микрофон не поддерживает режим RAW, пишу как обычно",
+                          "\n".join(lines) + log.read_text(encoding="utf-8"))
+        else:
+            self.assertIn("# --raw-mic действует только на микрофоне Windows", lines)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"),
+                         "record: нужны ffmpeg и ffprobe")
+    def test_record_silence_and_failed_device(self):
+        """Тишина на выходе - дорожка непрерывна; микрофон отказал - сообщение и тишина до конца."""
+        rate = fakedevices.FILE_RATE
+        tone = (0.3 * np.sin(2 * np.pi * 440 * np.arange(rate) / rate)).astype(np.float32)
+        fake = self.devices(inputs=(MONITOR, (*HEADSET, {"fail_after": 2})))
+        fake.sound("headset.monitor", np.concatenate([tone, np.zeros(3 * rate, np.float32), tone]))
+        fake.sound("headset", np.tile(tone, 6))
+        folder = self.tmp / "config" / "bormotograf"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "record.json").write_text(json.dumps({"mic": "auto", "speaker": "auto", "mix": False,
+                                                        "video": "none"}), encoding="utf-8")
+        target = self.tmp / "запись.mka"
+        proc = subprocess.Popen([*bormo_command(), "record", "-o", str(target)], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, env=self.env, text=True, encoding="utf-8")
+        time.sleep(6)
+        self.ok("record", "--stop")
+        _, err = proc.communicate(timeout=DEVICE_TIMEOUT_S)
+        self.assertRegex(err, r"устройство отказало.*Гарнитура|Гарнитура.*устройство отказало")
+        mic, them = (decode_track(target, i) for i in range(2))
+        self.assertAlmostEqual(len(mic) / rate, len(them) / rate, delta=0.3)
+        self.assertGreater(len(them) / rate, 4.5)
+        self.assertGreater(float(np.abs(mic[:rate]).max()), 0.2)
+        self.assertEqual(float(np.abs(mic[3 * rate:]).max()), 0.0)  # после отказа - тишина
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "звуковой сервер - PulseAudio или PipeWire в Linux")
+    def test_no_sound_server(self):
+        empty = self.tmp / "run"
+        env = {k: v for k, v in self.env.items() if k not in (fakedevices.ENV, "PULSE_SERVER")}
+        done = subprocess.run([*bormo_command(), "devices"], capture_output=True, text=True, encoding="utf-8",
+                              env={**env, "XDG_RUNTIME_DIR": str(empty)}, timeout=DEVICE_TIMEOUT_S, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertTrue(done.stderr.strip().splitlines()[-1].startswith("нет связи со звуковым сервером"),
+                        done.stderr)
+
+    @unittest.skipIf(sys.platform == "win32", "вопросы record --setup - в терминале, псевдотерминал - не Windows")
+    def test_record_setup_offers_same_devices(self):
+        import pty
+
+        self.devices(inputs=(MONITOR, HEADSET, ("webcam", "Веб-камера")))
+        leader, follower = pty.openpty()
+        proc = subprocess.Popen([*bormo_command(), "record", "--setup"], stdin=follower, stdout=follower,
+                                stderr=follower, env=self.env, close_fds=True)
+        os.close(follower)
+        seen = read_until(leader, "номер", DEVICE_TIMEOUT_S)
+        proc.kill()
+        proc.wait()
+        os.close(leader)
+        question = seen[seen.index("Ваш микрофон:"):]
+        for option in ("как в bormo", "Гарнитура", "Веб-камера", "не записывать"):
+            self.assertIn(option, question)
+        self.assertNotIn("Monitor", question)
+
+    def first_stderr_lines(self, args, until, **env):
+        """Строки stderr команды до строки, начинающейся с until (или до выхода); затем остановить."""
+        proc = subprocess.Popen([*bormo_command(), *args], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                stdin=subprocess.DEVNULL, env={**self.env, **env}, text=True, encoding="utf-8")
+        lines = []
+        timer = threading.Timer(DEVICE_TIMEOUT_S, proc.kill)
+        timer.start()
+        try:
+            for line in proc.stderr:
+                lines.append(line.rstrip("\n"))
+                if line.startswith(until):
+                    break
+        finally:
+            timer.cancel()
+            proc.kill()
+            proc.wait()
+            proc.stderr.close()
+        return lines
+
+
+def decode_track(path, index):
+    """Дорожка записи float32 моно 48 кГц (ffmpeg)."""
+    done = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-map", f"0:{index}", "-f", "f32le", "-ac", "1",
+                           "-ar", str(fakedevices.FILE_RATE), "-"], capture_output=True, check=True)
+    return np.frombuffer(done.stdout, dtype="<f4")
+
+
+def read_until(fd, marker, timeout):
+    """Вывод псевдотерминала, пока не встретится marker."""
+    import select
+
+    data, deadline = b"", time.monotonic() + timeout
+    while marker.encode() not in data and time.monotonic() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.5)
+        if ready:
+            try:
+                data += os.read(fd, 4096)
+            except OSError:
+                break
+    return data.decode("utf-8", errors="replace")
 
 
 def probe_codec(path):

@@ -512,7 +512,7 @@ class JournalFeeder:
                         sent += len(data)
                         continue
                     if not self.path.exists() or reader.ended() or reader.error():
-                        self._fallback(conn, t0, sent)
+                        self._fallback(conn, t0, sent, reader.error())
                         return
                     time.sleep(0.02)
         except OSError as e:  # ffmpeg закрыл вход
@@ -521,10 +521,15 @@ class JournalFeeder:
             if self.server:
                 self.server.close()
 
-    def _fallback(self, conn, t0, sent):
-        """Журнала больше нет: своё устройство, разрыв - тишиной."""
+    def _fallback(self, conn, t0, sent, error=None):
+        """Журнала больше нет: своё устройство, разрыв - тишиной.
+
+        error - устройство отказало у процесса захвата: открыть его ещё раз (вдруг сбой был разовый),
+        не откроется - тишина до конца записи.
+        """
         self.switched = True
-        print(f"# звук {self.device.name}: фоновый процесс пропал, пишу сам", file=sys.stderr, flush=True)
+        why = f"устройство отказало у фонового процесса ({error})" if error else "фоновый процесс пропал"
+        print(f"# звук {self.device.name}: {why}, пишу сам", file=sys.stderr, flush=True)
         try:
             with self.device.recorder(samplerate=RATE) as rec:
                 first = rec.record(numframes=RATE // 10)[:, 0]  # разрыв - по первому куску, как у Feeder

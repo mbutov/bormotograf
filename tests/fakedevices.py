@@ -13,21 +13,28 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf.system import native
-
 ENV = "BORMOTOGRAF_FAKE_DEVICES"
 FILE_RATE = 48000
 
 
-def helper_fakes():
-    """Помощник этой сборки умеет подменённые устройства (старый - нет: тесты пропускаются)."""
-    helper = native.path()
-    if helper is None:
+def supported(command):
+    """Команда (помощник или bormo) видит подменённые устройства: старая сборка - нет, тесты пропускаются.
+
+    command - запуск без подкоманды, например [путь к помощнику] или [bormo].
+    """
+    if not command:
         return False
     with tempfile.TemporaryDirectory() as tmp:
         FakeDevices([("probe-out", "Проба")], [], directory=tmp).write()
-        env = {**os.environ, ENV: tmp}
-        result = subprocess.run([str(helper), "devices"], capture_output=True, env=env, timeout=10, check=False)
+        # свой каталог настроек: устройства, запомненные на этой машине, среди подменённых не найдутся
+        env = {**os.environ, ENV: tmp, "XDG_CONFIG_HOME": tmp}
+        for name in ("BORMO_MIC", "BORMO_SPEAKER"):
+            env.pop(name, None)
+        try:
+            result = subprocess.run([*map(str, command), "devices"], capture_output=True, env=env, timeout=60,
+                                    check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
     return result.returncode == 0 and b"probe-out" in result.stdout
 
 

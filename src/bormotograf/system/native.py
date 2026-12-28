@@ -260,7 +260,7 @@ class StreamRecorder:
         data = self.proc.stdout.read(size)
         if len(data) < size:
             code = self.proc.wait()
-            reason = "; ".join(self.errors) or f"код выхода {code}"
+            reason = "; ".join(e.removeprefix("помощник: ") for e in self.errors) or f"код выхода {code}"
             raise SystemExit(f"захват {self.what} прервался: {reason}")
         return np.frombuffer(data, dtype="<f4").astype(np.float32).reshape(-1, 1)  # (кадры, каналы)
 

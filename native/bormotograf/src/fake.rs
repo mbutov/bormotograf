@@ -6,7 +6,8 @@
 //! * `file` - звук входа (float32 little-endian, 48 кГц, моно, путь от
 //!   каталога): `mic` отдаёт его в темпе реального времени, потом тишину;
 //! * `fail_after` - через столько секунд `mic` выходит с ошибкой "устройство
-//!   отказало" (выдернули гарнитуру);
+//!   отказало" (выдернули гарнитуру); отказ запоминается (`failed-<id>` в
+//!   каталоге): следующий `mic` с этого входа отказывает сразу;
 //! * `raw: false` - драйвер без режима RAW: `mic --raw` пишет об этом.
 //!
 //! `play` пишет сыгранное в `КАТАЛОГ/played-<id>.f32` (float32, моно, частота
@@ -122,6 +123,10 @@ pub fn mic(dir: &Path, options: &MicOptions) -> Result<(), String> {
     let closed = watch_stdin();
     let setup = load(dir)?;
     let input = find_input(&setup, options.device.as_deref(), options.loopback)?;
+    let failed = dir.join(format!("failed-{}", file_safe(&input.id)));
+    if failed.exists() {
+        return Err(failure(&input.name));
+    }
     if options.raw && input.raw == Some(false) {
         eprintln!("{RAW_UNSUPPORTED}");
     }
@@ -132,14 +137,36 @@ pub fn mic(dir: &Path, options: &MicOptions) -> Result<(), String> {
     let rate = options.rate.map_or(FILE_RATE, f64::from);
     let mut sound = Vec::new();
     Resampler::new(FILE_RATE, rate).process(&samples, &mut sound);
-    stream_paced(
+    let result = stream_paced(
         &sound,
         rate,
         input.fail_after,
         &input.name,
         &closed,
         &mut std::io::stdout().lock(),
-    )
+    );
+    if result.is_err() {
+        // выдернутая гарнитура не возвращается, пока её не вставят
+        let _ = std::fs::write(&failed, b"");
+    }
+    result
+}
+
+fn failure(name: &str) -> String {
+    format!("устройство отказало: {name}: отключено (подменённое устройство)")
+}
+
+/// id устройства в имени файла: только буквы, цифры и ._-
+fn file_safe(id: &str) -> String {
+    id.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 /// sound, затем нули - в out кусками BLOCK_S по часам, пока не закрыт stdin или out.
@@ -158,9 +185,7 @@ fn stream_paced(
     while !closed.load(Ordering::SeqCst) {
         let at = emitted as f64 / rate;
         if fail_after.is_some_and(|limit| at >= limit) {
-            return Err(format!(
-                "устройство отказало: {name}: отключено (подменённое устройство)"
-            ));
+            return Err(failure(name));
         }
         bytes.clear();
         for i in emitted..emitted + block {
@@ -207,16 +232,7 @@ impl FakeSink {
     pub fn open(dir: &Path, rate: u32, device: Option<&str>) -> Result<Self, String> {
         let setup = load(dir)?;
         let id = find_output(&setup, device)?;
-        let safe: String = id
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || "._-".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let safe = file_safe(&id);
         let path = dir.join(format!("played-{safe}.f32"));
         let file = OpenOptions::new()
             .create(true)
