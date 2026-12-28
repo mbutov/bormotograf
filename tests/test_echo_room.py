@@ -142,6 +142,20 @@ class RoomEchoTest(unittest.TestCase):
                     ref, raw, out = self.run_room(Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3))
                     self.assertIsNone(barge_in(raw, out, ref))
 
+    def test_noise_not_barge_in(self):
+        """Постоянный шум микрофона не обрывает ответ с паузами: подавитель глушит его и
+        отпускает, и отпущенный шум был похож на речь (#252)."""
+        ref = voiced(list(np.arange(0.0, AGENT_S - 0.5, 1.5)), AGENT_S, 120, seed=4)
+        for noise_db in (-40, -45, -50):
+            for coupling in (0.0, 0.15):
+                with self.subTest(noise_db=noise_db, coupling=coupling):
+                    raw = Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3).mic(ref)
+                    self.assertIsNone(barge_in(raw, echo.EchoCanceller().process(raw, ref), ref))
+                    raw = raw + user()
+                    at = barge_in(raw, echo.EchoCanceller().process(raw, ref), ref)
+                    self.assertIsNotNone(at)
+                    self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
+
 
 @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RecordingRoomTest(unittest.TestCase):

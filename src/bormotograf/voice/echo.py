@@ -85,6 +85,9 @@ ECHO_MARGIN_DB = 6.0  # речь пользователя поверх отве�
 RAW_NOISE_MARGIN_DB = 12.0  # без эха речь пользователя громче шума сырого микрофона на столько (как порог нарезчика)
 
 
+RAW_NOISE_ONLY_DB = 3.0  # кадр сырого микрофона не громче его шума на столько - это шум, а не речь
+
+
 RAW_QUIET_ECHO_DB = 3.0  # агент звучит, а сырой микрофон в среднем громче своего шума меньше чем на столько - эха нет
 
 
@@ -259,6 +262,9 @@ class BargeIn:
     глушит самого пользователя (#251). Тогда речь видна в сыром микрофоне:
     связь его с образцом (медиана, как у остатка эха) говорит, что эхо тише
     порога речи (или микрофон при звучащем агенте не громче шума), значит, кадр громче порога, шума и эха - пользователь.
+
+    Постоянный шум подавитель то глушит, то отпускает, и отпущенный выше порога
+    нарезчика: речью считается только кадр громче шума сырого микрофона (#252).
     """
 
     def __init__(self):
@@ -283,12 +289,15 @@ class BargeIn:
             return after_db, None, None
         return after_db, ref_db + float(np.median(self.residual)), ref_db + float(np.median(self.coupling))
 
+    def _raw_noise_db(self):
+        """Шум сырого микрофона: пятая часть кадров ответа тише него."""
+        return sorted(self.raw_levels)[len(self.raw_levels) // 5]
+
     def _heard_without_echo(self, raw, raw_echo_db, threshold):
         """Эха в микрофоне не слышно (наушники), а кадр - громче порога речи, шума и ожидаемого эха."""
         if raw_echo_db is None:
             return False
-        levels = sorted(self.raw_levels)
-        noise_db, middle_db = levels[len(levels) // 5], levels[len(levels) // 2]
+        noise_db, middle_db = self._raw_noise_db(), float(np.median(self.raw_levels))
         # в шуме связь с образцом - это сам шум: эха нет, если агент не поднимает микрофон над шумом
         if raw_echo_db >= threshold and middle_db >= noise_db + RAW_QUIET_ECHO_DB:
             return False
@@ -299,6 +308,8 @@ class BargeIn:
         after_db, echo_db, raw_echo_db = self.learn(raw, after, ref) if ref is not None \
             else (level_db(after), None, None)
         speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
+        if ref is not None:  # подавитель глушит и шум: отпущенный - не речь
+            speech = speech and level_db(raw) > self._raw_noise_db() + RAW_NOISE_ONLY_DB
         speech = speech or self._heard_without_echo(raw, raw_echo_db, threshold)
         self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
                             np.mean(after.astype(np.float64) ** 2), echo_db is not None))
