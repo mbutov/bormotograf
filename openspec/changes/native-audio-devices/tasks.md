@@ -66,15 +66,19 @@
 
 ## 7. Проверка на настоящих устройствах
 
-- [ ] 7.1 Linux: рабочий компьютер (PulseAudio) и ноутбук (PipeWire) -
-  `devices`, `check`, `chat --interrupt`, `live`, `record` 10 минут,
-  `say --ssh`, гарнитура выдернута посреди записи, час записи без разрывов
-- [ ] 7.2 Windows: виртуалка cs-win11 (по договорённости о замке
+- [x] 7.1 Linux: рабочий компьютер и ноутбук (оба PulseAudio),
+  виртуалка с PipeWire - `devices`, `check`, `chat --interrupt`, `live`,
+  `record` 10 минут, `say --ssh`, гарнитура выдернута посреди записи (до
+  #247), час записи без разрывов.
+  Не всё на каждой машине: чего где не было - в design.md
+- [x] 7.2 Windows: виртуалка cs-win11 (по договорённости о замке
   /tmp/cs-win11.lock) и, с разрешения владельца на звук, домашний PC -
   `devices`, `check`, `chat --raw-mic`, `live`, `record`
 - [x] 7.3 macOS: тестовый Mac - `devices`, `check`, `chat --interrupt`,
   `live` (process tap и BlackHole, если стоит), `record`, разрешения у
   "Бормотограф"
+- [ ] 7.4 Linux: гарнитура выдернута посреди `record` и `live` после #247 -
+  строка в stderr и запись дальше, на настоящей карте с разъёмом
 
 ## 8. Документация
 
