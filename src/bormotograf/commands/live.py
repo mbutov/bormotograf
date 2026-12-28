@@ -47,20 +47,20 @@ def _print_events(names, events, labels, out):
 
 def _live_here(mic, speaker, labels, out, mic_flags):
     """Без фонового процесса: выход и микрофон слушает и распознаёт этот процесс."""
-    recognize = stt.Recognizer()
+    recognize = stt.local_recognizer()
     phrases = queue.Queue()
     stop = threading.Event()
     procs.stop_on_term()
-    workers = []
+    sources, workers = [], []
     for label, device, mine in ((labels["out"], audio.loopback(speaker), False),
                                 (labels["mic"], audio.microphone(mic), True)):
         print(f"# {label}: {device.name}", file=sys.stderr, flush=True)
-        source = _Source(label, device, mine, mic, mic_flags)
-        workers.append(threading.Thread(target=source.capture, args=(phrases, stop)))
+        sources.append(_Source(label, device, mine, mic, mic_flags))
+        workers.append(threading.Thread(target=sources[-1].capture, args=(phrases, stop)))
         workers[-1].start()
     try:
         with Transcript(out) as transcript, contextlib.suppress(KeyboardInterrupt):
-            while True:
+            while not stop.is_set():
                 try:
                     started, label, samples = phrases.get(timeout=0.5)
                 except queue.Empty:
@@ -72,6 +72,9 @@ def _live_here(mic, speaker, labels, out, mic_flags):
         stop.set()
         for worker in workers:
             worker.join(timeout=5)
+    for source in sources:
+        if source.error:
+            raise SystemExit(f"{source.device.name}: {source.error}")
 
 
 class _Source:
@@ -81,9 +84,10 @@ class _Source:
         self.label, self.device, self.mine, self.mic = label, device, mine, mic
         self.flags = mic_flags if mine else ()  # ключи микрофона выходу собеседника не нужны
         self.gain = mine and "nogain" not in mic_flags  # тихий микрофон; выход собеседника - как есть
+        self.error = None  # причина отказа устройства
 
     def capture(self, phrases, stop):
-        """Читать устройство до stop."""
+        """Читать устройство до stop; отказ устройства - в error и stop: live без одной стороны не идёт."""
         from ..voice import micvolume
 
         volume = micvolume.SystemVolume(self.mic) if "sysgain" in self.flags else None
@@ -97,6 +101,9 @@ class _Source:
             for frame in audio.frames(self.device, stop, raw="raw" in self.flags):
                 seg.push(frame)
             seg.flush()
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - отказ устройства live скажет сам, поток его глотает
+            self.error = audio.failure(e)
+            stop.set()
         finally:
             if volume:
                 volume.close()

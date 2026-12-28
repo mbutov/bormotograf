@@ -208,6 +208,15 @@ def frames(device, stop, rate=RATE, block=FRAME, raw=False):
             yield np.ascontiguousarray(data[:, 0] if data.ndim == 2 else data, dtype=np.float32)
 
 
+def failure(error):
+    """Причина отказа захвата для сообщения пользователю.
+
+    Захват в своём потоке ловит её сам: SystemExit помощника (устройство отказало) поток Python
+    глотает молча (#248).
+    """
+    return str(error) if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
+
+
 def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
     """Кадры с микрофона другой машины по ssh (Linux, PulseAudio/PipeWire там): пишет помощник
     bormotograf на той машине (remote.py, #224).

@@ -147,6 +147,8 @@ def _chat_here(mic, host, out, mic_flags, speech):
     finally:
         listener.stop.set()
         worker.join(timeout=5)
+    if listener.error:
+        raise SystemExit(listener.error)
 
 
 class _Listener:
@@ -159,6 +161,7 @@ class _Listener:
         self.ready = threading.Event()
         self.stop = threading.Event()
         self.seg = self.volume = None  # нарезчик и регулятор громкости входа (--mic-gain system)
+        self.error = None  # причина отказа источника
 
     def _source(self):
         if self.host:
@@ -189,6 +192,8 @@ class _Listener:
             for frame in source:
                 self.seg.push(frame)
             self.seg.flush()
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - отказ устройства chat скажет сам, поток его глотает
+            self.error = audio.failure(e)
         finally:  # и при ошибке устройства: иначе chat молча ждал бы фраз, которых не будет
             if self.volume:
                 self.volume.close()

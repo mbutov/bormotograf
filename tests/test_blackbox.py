@@ -470,6 +470,15 @@ class AudioDevicesTest(unittest.TestCase):
         self.assertGreater(float(np.abs(mic[:rate]).max()), 0.2)
         self.assertEqual(float(np.abs(mic[3 * rate:]).max()), 0.0)  # после отказа - тишина
 
+    def test_failed_device_without_server(self):
+        """Отказ микрофона без фонового процесса: check, chat и live выходят с причиной, а не молчат (#248)."""
+        self.devices(inputs=(MONITOR, (*HEADSET, {"fail_after": 0.5})))
+        for args in (("check",), ("chat",), ("live",)):
+            with self.subTest(command=args[0]):
+                done = self.run_bormo(*args, BORMO_NO_SERVER="1")
+                self.assertNotEqual(done.returncode, 0, done.stderr)
+                self.assertIn("устройство отказало", done.stderr.strip().splitlines()[-1], done.stderr)
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "звуковой сервер - PulseAudio или PipeWire в Linux")
     def test_no_sound_server(self):
         empty = self.tmp / "run"

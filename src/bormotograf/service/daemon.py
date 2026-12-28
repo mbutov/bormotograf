@@ -449,12 +449,11 @@ class _Engines:
         self.asr_lock = threading.Lock()  # одна модель на запросы и на фразы подписок
 
     def synth_for(self, engine, voice=None):
-        from ..core import testing
         from ..voice import tts
 
         key = tts.voice_key(engine, voice)  # без скорости: она - в вызове
         if key not in self.synths:
-            self.synths[key] = testing.Synth() if os.environ.get(testing.MODELS) else tts.engine(*key)
+            self.synths[key] = tts.engine(*key)
         return self.synths[key]
 
     def synthesize(self, text, engine, voice, speed):
@@ -462,13 +461,11 @@ class _Engines:
         return synth(text, speed), synth.rate
 
     def recognizer(self, name):
-        from ..core import testing
         from ..voice import stt
 
         name = name or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
         if name not in self.recognizers:
-            self.recognizers[name] = (testing.Recognizer(name) if os.environ.get(testing.MODELS)
-                                      else stt.Recognizer(model=name))
+            self.recognizers[name] = stt.local_recognizer(name)
         return self.recognizers[name]
 
     def recognize_phrase(self, samples, asr):

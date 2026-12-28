@@ -153,11 +153,18 @@ class Recognizer:
         return "" if is_noise(text, windows, log_prob) else text
 
 
+def local_recognizer(model=None):
+    """Модель распознавания в этом процессе; с BORMO_TEST_MODELS - подмена без модели (core/testing.py)."""
+    from ..core import testing
+
+    return testing.Recognizer(model) if testing.models_faked() else Recognizer(model=model)
+
+
 def recognizer(asr=None):
     """Распознаватель фраз для chat и check: в фоновом процессе, без него - своя модель asr."""
     from ..client import server
 
-    return server.RemoteRecognizer(lambda: Recognizer(model=asr), asr)
+    return server.RemoteRecognizer(lambda: local_recognizer(asr), asr)
 
 
 def split(audio):

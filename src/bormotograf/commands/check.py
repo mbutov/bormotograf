@@ -86,8 +86,8 @@ class Recorder:
         try:
             for frame in audio.frames(self.device, self.stop):
                 self.frames.append((time.time(), frame))
-        except Exception as e:  # noqa: BLE001 - устройство: сказать в итоге, а не упасть молча
-            self.error = f"{type(e).__name__}: {e}"
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - устройство: сказать в итоге, а не упасть молча
+            self.error = audio.failure(e)
 
     def between(self, start, end):
         chunk = [f for t, f in list(self.frames) if start < t <= end]

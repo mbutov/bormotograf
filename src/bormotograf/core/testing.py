@@ -8,9 +8,10 @@ BORMO_TEST_AUDIO=КАТАЛОГ - устройства из файлов:
   в КАТАЛОГ/played.txt.
 
 BORMO_TEST_MODELS=1 - распознавание отвечает "фраза <длина в секундах>",
-синтез отдаёт тишину по 0.05 с на букву.
+синтез отдаёт тишину по 0.05 с на букву; и в фоновом процессе, и в командах
+без него (BORMO_NO_SERVER, tests/test_blackbox.py).
 
-В обычной работе эти переменные не заданы и модуль не загружается.
+В обычной работе эти переменные не заданы и подмены не действуют.
 """
 
 import os
@@ -21,6 +22,11 @@ import numpy as np
 
 AUDIO = "BORMO_TEST_AUDIO"
 MODELS = "BORMO_TEST_MODELS"
+
+
+def models_faked():
+    """Подменять ли модели (BORMO_TEST_MODELS): и в фоновом процессе, и без него."""
+    return bool(os.environ.get(MODELS))
 
 
 def audio_dir():
