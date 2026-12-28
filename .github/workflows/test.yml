@@ -1,10 +1,17 @@
 # Тесты пакета: вызываются из ci.yml (каждый push) и release.yml (перед
 # выпуском), чтобы метка на коммите с красными тестами не ушла на PyPI.
+# macOS - только при выпуске и по ручному запуску ci: раннеров macOS у GitHub мало,
+# задание часами ждёт очереди и отменяется без единого шага.
 
 name: test
 
 on:
   workflow_call:
+    inputs:
+      macos:
+        description: "Тесты и в macOS"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ fromJSON(inputs.macos && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

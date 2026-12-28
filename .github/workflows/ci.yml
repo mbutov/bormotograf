@@ -1,4 +1,5 @@
 # Проверка пакета и сборки сайта документации (docs/, Zensical).
+# Тесты в macOS - только ручным запуском (галочка macos) и при выпуске (release.yml).
 # Публикует сайт site.yml: корень - последний выпуск, /dev/ - main (#128).
 
 name: ci
@@ -8,6 +9,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Тесты и в macOS"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -15,6 +21,8 @@ permissions:
 jobs:
   test:
     uses: ./.github/workflows/test.yml
+    with:
+      macos: ${{ github.event_name == 'workflow_dispatch' && inputs.macos }}
 
   # сайт собирается и на пул-реквестах: --strict ловит битые ссылки и якоря
   site:
