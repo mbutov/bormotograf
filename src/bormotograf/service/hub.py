@@ -392,7 +392,7 @@ class Source:
             barge.reset()
             return
         if t - started < echo.BARGE_GRACE_S:  # первая секунда: перебивать нельзя, но остаток эха - запомнить
-            barge.learn(after, ref)
+            barge.learn(raw, after, ref)
             barge.reset()
             return
         if barge.push(raw, after, seg.threshold(), ref):

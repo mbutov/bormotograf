@@ -82,6 +82,12 @@ ECHO_MIN_FIT = 30  # меньше кадров - остаток эха ещё н
 ECHO_MARGIN_DB = 6.0  # речь пользователя поверх ответа - громче ожидаемого остатка эха на столько
 
 
+RAW_NOISE_MARGIN_DB = 12.0  # без эха речь пользователя громче шума сырого микрофона на столько (как порог нарезчика)
+
+
+RAW_QUIET_ECHO_DB = 3.0  # агент звучит, а сырой микрофон в среднем громче своего шума меньше чем на столько - эха нет
+
+
 SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
 
 
@@ -248,29 +254,52 @@ class BargeIn:
     секунды). Где подавитель не сходится (Mac mini, гарнитура на столе слышит
     динамики громко, #92), эхо срезано на 0-5 дБ, выше порога нарезчика, и без
     этой проверки ответ обрывался собственным голосом.
+
+    Эха нет (наушники) - подавитель этого ещё не знает и первые 6-7 с ответа
+    глушит самого пользователя (#251). Тогда речь видна в сыром микрофоне:
+    связь его с образцом (медиана, как у остатка эха) говорит, что эхо тише
+    порога речи (или микрофон при звучащем агенте не громче шума), значит, кадр громче порога, шума и эха - пользователь.
     """
 
     def __init__(self):
         self.frames = collections.deque(maxlen=BARGE_FRAMES)
         self.refs = collections.deque(maxlen=ECHO_WINDOW)  # мощность образца последних кадров
         self.residual = collections.deque(maxlen=ECHO_FIT)  # после подавителя минус образец, дБ
+        self.coupling = collections.deque(maxlen=ECHO_FIT)  # сырой микрофон минус образец, дБ
+        self.raw_levels = collections.deque(maxlen=ECHO_FIT)  # сырой микрофон, дБ: его шум
 
-    def learn(self, after, ref):
-        """Кадр после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
-        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None)."""
+    def learn(self, raw, after, ref):
+        """Кадр до и после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
+        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None,
+        ожидаемое эхо в сыром микрофоне или None)."""
         self.refs.append(np.mean(ref.astype(np.float64) ** 2))
         ref_db = 10 * np.log10(max(self.refs) + 1e-12)
-        after_db = level_db(after)
+        after_db, raw_db = level_db(after), level_db(raw)
+        self.raw_levels.append(raw_db)
         if ref_db > QUIET_DB:  # агент звучит: в микрофоне его эхо (и, может быть, пользователь)
             self.residual.append(after_db - ref_db)
+            self.coupling.append(raw_db - ref_db)
         if len(self.residual) < ECHO_MIN_FIT or ref_db <= QUIET_DB:
-            return after_db, None
-        return after_db, ref_db + float(np.median(self.residual))
+            return after_db, None, None
+        return after_db, ref_db + float(np.median(self.residual)), ref_db + float(np.median(self.coupling))
+
+    def _heard_without_echo(self, raw, raw_echo_db, threshold):
+        """Эха в микрофоне не слышно (наушники), а кадр - громче порога речи, шума и ожидаемого эха."""
+        if raw_echo_db is None:
+            return False
+        levels = sorted(self.raw_levels)
+        noise_db, middle_db = levels[len(levels) // 5], levels[len(levels) // 2]
+        # в шуме связь с образцом - это сам шум: эха нет, если агент не поднимает микрофон над шумом
+        if raw_echo_db >= threshold and middle_db >= noise_db + RAW_QUIET_ECHO_DB:
+            return False
+        return level_db(raw) > max(threshold, noise_db + RAW_NOISE_MARGIN_DB, raw_echo_db + ECHO_MARGIN_DB)
 
     def push(self, raw, after, threshold, ref=None):
         """Кадр до и после подавителя (и образец голоса агента к нему); True - пользователь говорит."""
-        after_db, echo_db = self.learn(after, ref) if ref is not None else (level_db(after), None)
+        after_db, echo_db, raw_echo_db = self.learn(raw, after, ref) if ref is not None \
+            else (level_db(after), None, None)
         speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
+        speech = speech or self._heard_without_echo(raw, raw_echo_db, threshold)
         self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
                             np.mean(after.astype(np.float64) ** 2), echo_db is not None))
         if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:

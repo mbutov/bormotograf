@@ -121,6 +121,27 @@ class RoomEchoTest(unittest.TestCase):
         ref, raw, out = self.run_room(ROOMS["комната с отзвуком"], user(level=0.05))
         self.assertIsNotNone(barge_in(raw, out, ref))
 
+    def test_headphones_barge_in(self):
+        """Наушники, эха нет: подавитель ещё не узнал путь эха и глушит пользователя, но
+        перебить можно с начала ответа, а не через 6-7 с (#251)."""
+        for noise_db in (-45, -70, -120):
+            room = Room(coupling=0.0, noise_db=noise_db)
+            for user_at in np.arange(1.5, 6.6, 0.5):
+                with self.subTest(noise_db=noise_db, user_at=user_at):
+                    near = voiced([user_at, user_at + 0.6], AGENT_S, 210, seed=5)
+                    ref, raw, out = self.run_room(room, near)
+                    at = barge_in(raw, out, ref)
+                    self.assertIsNotNone(at)
+                    self.assertTrue(user_at < at < user_at + 1.0, at)
+
+    def test_headphones_agent_alone_not_barge_in(self):
+        """Наушники, пользователь молчит: шум микрофона - не перебивание."""
+        for coupling in (0.0, 0.001, 0.01, 0.03):
+            for noise_db in (-45, -70, -120):
+                with self.subTest(coupling=coupling, noise_db=noise_db):
+                    ref, raw, out = self.run_room(Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3))
+                    self.assertIsNone(barge_in(raw, out, ref))
+
 
 @unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RecordingRoomTest(unittest.TestCase):
