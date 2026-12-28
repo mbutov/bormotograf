@@ -375,6 +375,12 @@ class HubTest(unittest.TestCase):
             self.got.wait_for(lambda: len(self.events) >= count, seconds)
             return list(self.events)
 
+    def test_mic_opened_before_output(self):
+        # macOS: микрофон блютуз-наушников молчит, если process tap их выхода открыт раньше (#244)
+        FakeCapture.signals = {"mic": bursts([], 0.5), "out": bursts([], 0.5)}
+        self.hub.subscribe([("out", None, None), ("mic", None, None)], self.send)
+        self.assertEqual([capture.kind for capture in FakeCapture.opened], ["mic", "out"])
+
     def test_mic_phrases_delivered_and_device_closed(self):
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
         sid, names, _ = self.hub.subscribe([("mic", None, None)], self.send)

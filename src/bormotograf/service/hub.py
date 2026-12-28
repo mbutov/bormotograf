@@ -171,6 +171,15 @@ def silent_mic_note(name):
     return f"внимание: микрофон {name} отдаёт ровную тишину - похоже, он выключен в системе или к нему нет доступа"
 
 
+def mic_first(specs):
+    """Источники в порядке открытия: микрофоны раньше выхода.
+
+    В macOS микрофон блютуз-наушников не отдаёт звука, если process tap на их
+    выходе уже открыт; открытый раньше микрофон tap не мешает (#244).
+    """
+    return sorted(specs, key=lambda spec: spec[0] != "mic")
+
+
 class Source:
     """Один источник: процесс захвата, чтение его журнала, нарезка на фразы."""
 
@@ -613,7 +622,7 @@ class Hub:
         names, paths = {}, {}
         opening = []  # источник, устройство которого открывает эта подписка
         try:
-            for kind, spec, host in specs:
+            for kind, spec, host in mic_first(specs):
                 key = (kind, spec, host, tuple(sorted(mic_flags)) if kind == "mic" else ())
                 source, fresh, missed, note = self._register(sid, key, send, asr, raw, speech, since, interrupt)
                 self._open(source, fresh, opening)
