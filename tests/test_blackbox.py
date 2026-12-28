@@ -481,6 +481,7 @@ class AudioDevicesTest(unittest.TestCase):
                         done.stderr)
 
     @unittest.skipIf(sys.platform == "win32", "вопросы record --setup - в терминале, псевдотерминал - не Windows")
+    @unittest.skipUnless(sys.platform == "darwin" or shutil.which("ffmpeg"), "record в Linux без ffmpeg не начнётся")
     def test_record_setup_offers_same_devices(self):
         import pty
 
@@ -493,6 +494,7 @@ class AudioDevicesTest(unittest.TestCase):
         proc.kill()
         proc.wait()
         os.close(leader)
+        self.assertIn("Ваш микрофон:", seen)
         question = seen[seen.index("Ваш микрофон:"):]
         for option in ("как в bormo", "Гарнитура", "Веб-камера", "не записывать"):
             self.assertIn(option, question)
