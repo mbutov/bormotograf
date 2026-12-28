@@ -45,6 +45,9 @@ const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 /// SubFormat float32 (KSDATAFORMAT_SUBTYPE_IEEE_FLOAT).
 const IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 const EXTENSIBLE_EXTRA: u16 = 22;
+/// Маска каналов моно (KSAUDIO_SPEAKER_MONO = SPEAKER_FRONT_CENTER): маска стерео при одном канале
+/// Windows читает как "только левый", и вход терял правый канал (#249).
+const SPEAKER_MONO: u32 = 0x4;
 /// Устройство пропало (выдернули гарнитуру).
 const DEVICE_INVALIDATED: u32 = 0x8889_0004;
 /// Буфер захвата и воспроизведения в единицах по 100 нс.
@@ -176,7 +179,7 @@ fn find(flow: EDataFlow, id: Option<&str>) -> Result<IMMDevice, String> {
     Err(format!("нет устройства {id}"))
 }
 
-/// Формат потока: float32, моно, rate - на основе формата микшера, как у soundcard.
+/// Формат потока: float32, моно, rate - на основе формата микшера, как у soundcard, но с маской моно.
 fn stream_format(client: &IAudioClient, rate: u32) -> Result<WAVEFORMATEXTENSIBLE, String> {
     // SAFETY: GetMixFormat отдаёт формат, выделенный CoTaskMemAlloc; читаем его до освобождения,
     // как WAVEFORMATEXTENSIBLE - только если это он (тег и размер дополнения).
@@ -200,6 +203,7 @@ fn stream_format(client: &IAudioClient, rate: u32) -> Result<WAVEFORMATEXTENSIBL
         format.Format.nBlockAlign = 4;
         format.Format.wBitsPerSample = 32;
         format.Samples.wValidBitsPerSample = 32;
+        format.dwChannelMask = SPEAKER_MONO;
         format.SubFormat = IEEE_FLOAT;
         Ok(format)
     }
