@@ -8,7 +8,7 @@
   компьютер) и PipeWire (ноутбук был недоступен - pipewire-pulse в
   контейнере, ноутбук - в 7.1) имена и id совпадают с `soundcard`,
   итог - в design.md, раздел Context
-- [ ] 1.2 Помощник с крейтом `pulseaudio` собирается во всех пяти целях
+- [x] 1.2 Помощник с крейтом `pulseaudio` собирается во всех пяти целях
   release.yml; проверка - зелёный native.yml на ветке
 
 ## 2. Подменённые устройства
@@ -16,7 +16,7 @@
 - [x] 2.1 `BORMOTOGRAF_FAKE_DEVICES` в помощнике: `devices` из devices.json,
   `mic` из файла в темпе реального времени с `fail_after`, `play` в
   played-<id>.f32 до места обрыва; проверка - тесты Rust
-- [ ] 2.2 Сценарии спецификации в tests/test_blackbox.py на подменённых
+- [x] 2.2 Сценарии спецификации в tests/test_blackbox.py на подменённых
   устройствах, без моделей там, где можно (`BORMO_TEST_MODELS`), пропуск,
   если помощник подмену не умеет; проверка - после задачи 6.1 проходят во
   всех трёх ОС CI
@@ -60,7 +60,7 @@
 - [x] 6.2 record.py: `--setup` и звук без фонового процесса - через
   audio.py, без `soundcard`; проверка - test_record и сценарии record в
   test_blackbox
-- [ ] 6.3 `soundcard` убран из pyproject.toml, uv.lock, report.py; проверка -
+- [x] 6.3 `soundcard` убран из pyproject.toml, uv.lock, report.py; проверка -
   все тесты проходят без `soundcard` в окружении, сценарии 2.2 - на
   помощнике во всех трёх ОС CI
 
