@@ -13,7 +13,7 @@
 
 ## 2. Подменённые устройства
 
-- [ ] 2.1 `BORMOTOGRAF_FAKE_DEVICES` в помощнике: `devices` из devices.json,
+- [x] 2.1 `BORMOTOGRAF_FAKE_DEVICES` в помощнике: `devices` из devices.json,
   `mic` из файла в темпе реального времени с `fail_after`, `play` в
   played-<id>.f32 до места обрыва; проверка - тесты Rust
 - [ ] 2.2 Сценарии спецификации в tests/test_blackbox.py на подменённых
