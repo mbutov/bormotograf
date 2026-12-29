@@ -454,6 +454,9 @@ class AudioDevicesTest(unittest.TestCase):
         target = self.tmp / "запись.mka"
         proc = subprocess.Popen([*bormo_command(), "record", "-o", str(target)], stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=self.env, text=True, encoding="utf-8")
+        deadline = time.monotonic() + DEVICE_TIMEOUT_S
+        while not target.exists() and proc.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.1)  # запуск на медленной машине - несколько секунд, запись - после него
         time.sleep(6)
         self.ok("record", "--stop")
         _, err = proc.communicate(timeout=DEVICE_TIMEOUT_S)
