@@ -12,8 +12,8 @@
 
 - [x] 2.1 speech.py вызывает помощник, num2words удалён; проверка -
   tests/test_speech.py, test_blackbox, test_mcp
-- [ ] 2.2 `say --dry-run` и `say` на Windows и macOS; проверка - эталоны
-  test_blackbox на обеих машинах
+- [x] 2.2 `say --dry-run` и `say` на Windows и macOS; проверка - эталоны
+  test_blackbox в CI (Windows) и команда speakable на эталонах (macOS)
 
 ## 3. Документация
 

@@ -1,6 +1,6 @@
 """Синтез русской речи.
 
-По умолчанию - голоса Piper через sherpa-onnx (без torch). Silero
+По умолчанию - голоса Piper, их синтезирует помощник (piper.py). Silero
 (`--engine silero`, голоса xenia, baya, kseniya, aidar, eugene) звучит лучше,
 но требует torch (ставится при первом использовании) и под лицензией
 CC BY-NC-SA 4.0 - только некоммерческое использование.
@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import models
+from . import piper
 from .speech import speakable
 from .stt import threads
 
@@ -44,7 +45,10 @@ def _pieces(text, limit):
 
 
 def chunks(text, limit=600):
-    """Текст по предложениям кусками до limit символов: синтез длинного куска - долгий и памятью."""
+    """Текст для Silero кусками до limit символов по предложениям: длинный кусок - долгий и памятью.
+
+    У Piper то же делает помощник (voice/chunks.rs).
+    """
     parts, current = [], ""
     for sentence in _pieces(text, limit):
         if current and len(current) + 1 + len(sentence) > limit:  # +1 - пробел между ними
@@ -54,33 +58,6 @@ def chunks(text, limit=600):
     if current:
         parts.append(current)
     return parts
-
-
-class Piper:
-    def __init__(self, voice=models.DEFAULT_VOICE):
-        import sherpa_onnx
-
-        files = models.voice(voice)
-        inference = files.inference  # настройки, с которыми голос обучен (Piper 1.5 - свои)
-        config = sherpa_onnx.OfflineTtsConfig(
-            model=sherpa_onnx.OfflineTtsModelConfig(
-                vits=sherpa_onnx.OfflineTtsVitsModelConfig(
-                    model=str(files.model), tokens=str(files.tokens), data_dir=str(files.data_dir),
-                    noise_scale=inference.get("noise_scale", 0.667), noise_scale_w=inference.get("noise_w", 0.8),
-                    length_scale=inference.get("length_scale", 1.0),
-                ),
-                num_threads=threads(),
-            ),
-            max_num_sentences=1,
-        )
-        self._tts = sherpa_onnx.OfflineTts(config)
-        self.rate = self._tts.sample_rate
-
-    def __call__(self, text, speed=1.0):
-        """Скорость - в вызове: одна модель на голос при любых --speed."""
-        text = engine_text("piper", text)
-        parts = [np.array(self._tts.generate(p, sid=0, speed=speed).samples, dtype=np.float32) for p in chunks(text)]
-        return _join(parts, self.rate)
 
 
 def silero_model():
@@ -155,7 +132,7 @@ def engine(name="piper", voice=None):
     if testing.models_faked():
         return testing.Synth()
     name, voice = voice_key(name, voice)
-    return Silero(voice) if name == "silero" else Piper(voice)
+    return Silero(voice) if name == "silero" else piper.Piper(piper.command(voice, threads()))
 
 
 # say -o: wav пишет модуль wave, остальное - помощник (audiofile.encode, #232);

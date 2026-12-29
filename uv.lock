@@ -97,8 +97,8 @@ requires-dist = [
     { name = "livekit", specifier = ">=1.0" },
     { name = "numpy" },
     { name = "ruaccent", marker = "extra == 'silero'", specifier = ">=2.0.0,<3" },
-    { name = "sherpa-onnx", specifier = ">=1.13.8,<2" },
-    { name = "sherpa-onnx-core", specifier = ">=1.13.8,<2" },
+    { name = "sherpa-onnx", specifier = "==1.13.8" },
+    { name = "sherpa-onnx-core", specifier = "==1.13.8" },
     { name = "torch", marker = "extra == 'silero'" },
     { name = "truststore", specifier = ">=0.10" },
 ]

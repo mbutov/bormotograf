@@ -1,7 +1,6 @@
 """Выбор движка и голоса для say."""
 
 import unittest
-from unittest import mock
 
 from bormotograf.core import models
 from bormotograf.voice import tts
@@ -41,14 +40,6 @@ class ModelKeyTest(unittest.TestCase):
         self.assertEqual(tts.voice_key("silero", None), ("silero", "xenia"))
         self.assertEqual(tts.voice_key("silero", "baya"), ("silero", "baya"))
 
-    def test_piper_speed_per_call(self):
-        piper = tts.Piper.__new__(tts.Piper)  # без загрузки голоса
-        piper._tts, piper.rate = mock.Mock(), 22050
-        piper._tts.generate.return_value.samples = [0.0] * 10
-        piper("раз", 1.3)
-        piper("два")
-        self.assertEqual([c.kwargs["speed"] for c in piper._tts.generate.call_args_list], [1.3, 1.0])
-
 
 class ChunksTest(unittest.TestCase):
     def test_sentences_joined_up_to_limit(self):
@@ -79,7 +70,6 @@ class ChunksTest(unittest.TestCase):
                 parts = tts.chunks(text, limit=limit)
                 self.assertTrue(all(len(p) <= limit for p in parts), (text, limit, parts))
                 self.assertEqual(" ".join(parts), " ".join(text.split()))
-
 
 
 if __name__ == "__main__":

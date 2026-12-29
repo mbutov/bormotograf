@@ -67,6 +67,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("запись stdout: {e}"))
 }
 
+/// Текст для голоса Piper: словами и без знаков ударения.
+pub fn for_piper(text: &str) -> String {
+    for_engine(text, Engine::Piper)
+}
+
 fn for_engine(text: &str, engine: Engine) -> String {
     let text = speakable(text);
     match engine {

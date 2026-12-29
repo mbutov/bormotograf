@@ -140,7 +140,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
   windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
   rubato, serde, futures, mio, fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
-  libopus и ogg - BSD.
+  libopus и ogg - BSD, libloading - ISC.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
@@ -1929,7 +1929,10 @@ uv sync
 * [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
   распознавание, нарезка потока на фразы, отсев шума.
 * [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
-  синтез Piper и Silero.
+  выбор голоса и движка, синтез Silero, запись в файл.
+* [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
+  голоса Piper: их синтезирует помощник (`bormotograf synth`,
+  [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice)).
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу; правила чтения - в помощнике
   (`bormotograf speakable`,
@@ -2021,8 +2024,13 @@ uv sync
   динамика, расхождение часов, шум), на нём `test_echo_room.py` проверяет
   подавитель эха и перебивание.
 
-sherpa-onnx закреплён ниже версии 2.0: в версии 2.0 нет espeak,
-и голоса Piper в ней не синтезируют.
+sherpa-onnx закреплён точной версией: помощник загружает её библиотеку при
+запуске, а структуры её C API описаны в `voice/sherpa.rs` для этой версии.
+Новая версия - сверить там структуры с `c-api.h` и поменять `VERSION`.
+Выше 2.0 не поднимать: в версии 2.0 нет espeak, и голоса Piper в ней не
+синтезируют.
+Библиотека загружается, а не встроена, из-за espeak-ng в ней: он под GPL, и в
+пакетах bormo его кода нет.
 Проверено в Linux, Windows 11 и macOS 15 (Apple Silicon).
 О проблемах пишите в issues проекта.
 
@@ -2063,7 +2071,7 @@ openspec init --scope global --tools claude
   `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
 * `service` - фоновый процесс изнутри: `daemon`, `hub`, `capture`;
 * `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
-  `micvolume`, `audiofile`, `stt`, `speech`;
+  `micvolume`, `audiofile`, `stt`, `speech`, `piper`;
 * `client` - клиент фонового процесса и сторож: `server`, `supervisor`;
 * `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
   `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`;

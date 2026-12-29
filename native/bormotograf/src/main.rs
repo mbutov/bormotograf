@@ -31,6 +31,8 @@
 //!   машины, формат - в listen.rs (#224)
 //! * `bormotograf speakable --engine piper|silero` - текст из stdin словами, как его
 //!   прочитает голос: числа, даты, сокращения, латиница - в text/mod.rs (#233)
+//! * `bormotograf synth --library ФАЙЛ --model ФАЙЛ ...` - синтез голосом Piper: запросы -
+//!   в stdin, звук - в stdout, библиотека sherpa-onnx - отдельный файл, в voice/mod.rs (#233)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
@@ -50,6 +52,7 @@ mod pulse;
 
 mod files;
 mod text;
+mod voice;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -107,7 +110,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -321,6 +324,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("mic") => capture(&parse_mic(&args[1..])?),
         Some("play") => play_here(&parse_play(&args[1..])?),
         Some("speakable") => text::run(&args[1..]),
+        Some("synth") => voice::run(&args[1..]),
         Some("listen") => {
             let (rate, output) = parse_listen(&args[1..])?;
             listen_here(rate, output)

@@ -25,6 +25,7 @@
 * bytemuck 1.25.2 - Zlib OR Apache-2.0 OR MIT
 * byteorder 1.5.1 - Unlicense OR MIT
 * cc 1.16.0 - MIT OR Apache-2.0
+* cfg-if 1.0.5 - MIT OR Apache-2.0
 * cmake 0.1.58 - MIT OR Apache-2.0
 * dispatch2 0.3.1 - Zlib OR Apache-2.0 OR MIT (текста в крейте нет)
 * enum-primitive-derive 0.3.0 - MIT
@@ -46,6 +47,7 @@
 * itoa 1.0.19 - MIT OR Apache-2.0
 * lazy_static 1.5.1 - MIT OR Apache-2.0
 * libc 0.2.191 - MIT OR Apache-2.0
+* libloading 0.9.1 - ISC
 * log 0.4.35 - MIT OR Apache-2.0
 * memchr 2.8.4 - Unlicense OR MIT
 * mio 1.2.6 - MIT
@@ -643,7 +645,7 @@ This crate is dual-licensed under either of:
 You may choose either license, at your option.
 ```
 
-### autocfg 1.5.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), cc 1.16.0 (LICENSE-APACHE), cmake 0.1.58 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), find-msvc-tools 0.1.18 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), num-complex 0.4.6 (LICENSE-APACHE), num-integer 0.1.47 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), pkg-config 0.3.34 (LICENSE-APACHE), primal-check 0.3.4 (LICENSE-APACHE), regex-automata 0.4.19 (LICENSE-APACHE), regex-lite 0.1.9 (LICENSE-APACHE), regex-syntax 0.8.12 (LICENSE-APACHE), rtrb 0.3.6 (LICENSE-APACHE), smallvec 1.16.7 (LICENSE-APACHE), version_check 0.9.5 (LICENSE-APACHE), wasi 0.11.1+wasi-snapshot-preview1 (LICENSE-APACHE)
+### autocfg 1.5.2 (LICENSE-APACHE), bitflags 2.13.2 (LICENSE-APACHE), cc 1.16.0 (LICENSE-APACHE), cfg-if 1.0.5 (LICENSE-APACHE), cmake 0.1.58 (LICENSE-APACHE), equivalent 1.0.3 (LICENSE-APACHE), find-msvc-tools 0.1.18 (LICENSE-APACHE), hashbrown 0.17.2 (LICENSE-APACHE), indexmap 2.15.0 (LICENSE-APACHE), lazy_static 1.5.1 (LICENSE-APACHE), log 0.4.35 (LICENSE-APACHE), num-complex 0.4.6 (LICENSE-APACHE), num-integer 0.1.47 (LICENSE-APACHE), num-traits 0.2.19 (LICENSE-APACHE), pkg-config 0.3.34 (LICENSE-APACHE), primal-check 0.3.4 (LICENSE-APACHE), regex-automata 0.4.19 (LICENSE-APACHE), regex-lite 0.1.9 (LICENSE-APACHE), regex-syntax 0.8.12 (LICENSE-APACHE), rtrb 0.3.6 (LICENSE-APACHE), smallvec 1.16.7 (LICENSE-APACHE), version_check 0.9.5 (LICENSE-APACHE), wasi 0.11.1+wasi-snapshot-preview1 (LICENSE-APACHE)
 
 ```text
 Apache License
@@ -1241,7 +1243,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 ```
 
-### cc 1.16.0 (LICENSE-MIT), cmake 0.1.58 (LICENSE-MIT), find-msvc-tools 0.1.18 (LICENSE-MIT), pkg-config 0.3.34 (LICENSE-MIT)
+### cc 1.16.0 (LICENSE-MIT), cfg-if 1.0.5 (LICENSE-MIT), cmake 0.1.58 (LICENSE-MIT), find-msvc-tools 0.1.18 (LICENSE-MIT), pkg-config 0.3.34 (LICENSE-MIT)
 
 ```text
 Copyright (c) 2014 Alex Crichton
@@ -1730,6 +1732,23 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+### libloading 0.9.1 (LICENSE)
+
+```text
+Copyright © 2015, Simonas Kazlauskas
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+fee is hereby granted, provided that the above copyright notice and this permission notice appear
+in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+THIS SOFTWARE.
 ```
 
 ### mio 1.2.6 (LICENSE)
