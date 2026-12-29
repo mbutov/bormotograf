@@ -1,11 +1,9 @@
 """Подмены для проверки связки целиком (tests/test_chain.py): настоящие сторож, рабочий
 процесс, процессы захвата и клиенты, но без звуковых устройств и больших моделей.
 
-BORMO_TEST_AUDIO=КАТАЛОГ - устройства из файлов:
-* захват источника mic или out читает КАТАЛОГ/<источник>.f32 (float32, 48 кГц, моно)
-  в темпе реального времени, потом отдаёт тишину;
-* воспроизведение (say) не звучит, а длится столько же и дописывает текст
-  в КАТАЛОГ/played.txt.
+BORMO_TEST_AUDIO=КАТАЛОГ - воспроизведение (say) не звучит, а длится столько же и
+дописывает текст в КАТАЛОГ/played.txt. Микрофон и выход подменяет помощник:
+BORMOTOGRAF_FAKE_DEVICES (native/bormotograf/src/fake.rs).
 
 BORMO_TEST_MODELS=1 - распознавание отвечает "фраза <длина в секундах>",
 синтез отдаёт тишину по 0.05 с на букву; и в фоновом процессе, и в командах
@@ -32,27 +30,6 @@ def models_faked():
 def audio_dir():
     value = os.environ.get(AUDIO)
     return Path(value) if value else None
-
-
-def open_device(kind, rate, block):
-    """Имя и функция stop -> кадры: файл источника в темпе реального времени, дальше тишина."""
-    path = audio_dir() / f"{kind}.f32"
-    signal = np.fromfile(path, dtype=np.float32) if path.exists() else np.zeros(0, np.float32)
-
-    def frames(stop):
-        started = time.monotonic()
-        i = 0
-        while not stop.is_set():
-            chunk = signal[i:i + block]
-            if len(chunk) < block:
-                chunk = np.concatenate([chunk, np.zeros(block - len(chunk), np.float32)])
-            yield chunk
-            i += block
-            delay = started + i / rate - time.monotonic()
-            if delay > 0:
-                time.sleep(delay)
-
-    return f"test {kind}", frames
 
 
 def play(samples, rate, text, stop):

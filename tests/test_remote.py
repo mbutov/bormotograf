@@ -3,9 +3,13 @@
 import contextlib
 import hashlib
 import io
+import os
 import sys
+import tempfile
 import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -177,3 +181,21 @@ class RechunkTest(unittest.TestCase):
         self.assertEqual(len(out), 2)
         self.assertEqual(out[1][1], 5.0)
         self.assertEqual(out[0][1], 5.0 - 480 / 16000)
+
+
+@unittest.skipIf(sys.platform == "win32", "машина для --ssh - Linux")
+class DeliverTogetherTest(unittest.TestCase):
+    def test_two_copies_at_once(self):
+        """Два процесса bormo копируют помощник на одну машину разом: оба доезжают целыми."""
+        binary = os.urandom(1 << 20) * 8
+        shell = ["sh", "-c", 'eval "$2"', "ssh"]  # вместо ssh - эта же машина: $1 - host, $2 - команда
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"HOME": tmp, "XDG_CACHE_HOME": f"{tmp}/cache", "XDG_DATA_HOME": f"{tmp}/data"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(remote, "SSH", shell), \
+                    mock.patch.object(remote, "_remote_platform", return_value=("Linux", "x86_64")), \
+                    mock.patch.object(remote, "_binary_for", return_value=binary):
+                with ThreadPoolExecutor(4) as pool:
+                    paths = set(pool.map(remote._deliver, ["laptop"] * 4))
+                self.assertEqual(len(paths), 1)
+                self.assertEqual(Path(paths.pop()).read_bytes(), binary)
+            self.assertEqual(len(list(Path(tmp, "cache/bormotograf/helper").iterdir())), 1)

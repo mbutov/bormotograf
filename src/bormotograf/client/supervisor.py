@@ -6,7 +6,7 @@
 * запускает рабочий процесс, раз в PING_S проверяет, что тот отвечает, и
   перезапускает его при падении или зависании (не больше MAX_RESTARTS за
   RESTART_WINDOW_S, иначе сдаётся);
-* держит процессы захвата звука (capture.py): они переживают падение
+* держит процессы захвата звука (`bormotograf capture`, hub.py): они переживают падение
   рабочего, журнал продолжает писаться, и новый рабочий дочитывает его со
   своей позиции - фразы не теряются;
 * когда рабочий завершился сам (простой, `bormo serve --stop`), закрывает
@@ -40,10 +40,8 @@ WORKER_ID = "BORMO_WORKER_ID"  # метка запуска рабочего: о�
 
 
 class Supervisor:
-    def __init__(self, worker_cmd, info_path, env=None, capture_cmd=None):
-        """capture_cmd(kind, spec, host, path, flags) -> команда процесса захвата (подменяется в тестах)."""
+    def __init__(self, worker_cmd, info_path, env=None):
         self.worker_cmd, self.info_path = worker_cmd, info_path
-        self.capture_cmd = capture_cmd or _capture_cmd
         self.env = dict(env or os.environ)
         self.key = secrets.token_hex(16)
         self.sock = socket.create_server(("127.0.0.1", 0))
@@ -60,15 +58,15 @@ class Supervisor:
 
     # --- захваты ------------------------------------------------------------
 
-    def capture(self, kind, spec, host, path, flags=()):
-        """flags - флаги микрофона: raw - процессу захвата, все - рабочему, который подхватит захват."""
+    def capture(self, command, desc):
+        """Запустить захват: command - его команда (hub.capture_command), desc - источник, каким его
+        подхватит новый рабочий: kind, spec, host, path журнала, flags микрофона."""
+        path = desc["path"]
         with self.lock:
             if path in self.captures:
                 return
-            proc = subprocess.Popen(self.capture_cmd(kind, spec, host, path, list(flags)), stdin=subprocess.PIPE,
-                                    stdout=subprocess.DEVNULL, **NO_WINDOW)
-            self.captures[path] = ({"kind": kind, "spec": spec, "host": host, "path": path,
-                                    "flags": list(flags)}, proc)
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **NO_WINDOW)
+            self.captures[path] = (desc, proc)
 
     def release(self, path):
         with self.lock:
@@ -128,7 +126,8 @@ class Supervisor:
             if msg.get("key") != self.key:
                 answer = {"ok": False, "error": "wrong key"}
             elif msg.get("cmd") == "capture":
-                self.capture(msg["kind"], msg.get("spec"), msg.get("host"), msg["path"], msg.get("flags") or ())
+                self.capture(msg["command"], {"kind": msg["kind"], "spec": msg.get("spec"), "host": msg.get("host"),
+                                              "path": msg["path"], "flags": msg.get("flags") or []})
                 answer = {"ok": True}
             elif msg.get("cmd") == "release":
                 self.release(msg["path"])
@@ -226,17 +225,6 @@ class Supervisor:
                 self.worker.stdin.close()
             self.unmute_all()
             self.release_all()
-
-
-def _capture_cmd(kind, spec, host, path, flags=()):
-    cmd = programs.python("bormotograf.service.capture", kind, path)
-    if spec:
-        cmd += ["--spec", spec]
-    if host:
-        cmd += ["--ssh", host]
-    if "raw" in flags:
-        cmd += ["--raw"]
-    return cmd
 
 
 def kill_tree(proc):

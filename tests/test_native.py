@@ -10,6 +10,7 @@ from unittest import mock
 
 import numpy as np
 
+from bormotograf.core import models  # noqa: F401 - до подмены sys.platform: urllib в macOS импортирует своё
 from bormotograf.system import audio, native
 
 HELPER = """#!{python}

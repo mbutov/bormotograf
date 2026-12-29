@@ -151,13 +151,23 @@ class _Session:
             pipe.close()
 
 
+def listen_command(host, output=False):
+    """Команда ssh: микрофон машины host или, с output, звук её выхода - блоками `listen`."""
+    return [*SSH, host, f"{RUNTIME_DIR} {shlex.quote(helper(host))} listen --rate {LISTEN_RATE}"
+            + (" --output" if output else "")]
+
+
+def source_args(host, output, rate):
+    """Звук машины host для захвата фонового процесса (native.capture_command)."""
+    return ["remote", "--rate", str(rate), "--source-rate", str(LISTEN_RATE), "--host", host, "--",
+            *listen_command(host, output)]
+
+
 def frames(host, stop, output=False, rate=LISTEN_RATE, block=None):
     """(кадр float32 в rate по block сэмплов, время конца кадра по часам этой машины) с микрофона
     машины host или, с output, с её выхода; связь оборвалась - SystemExit с причиной."""
     block = block or int(rate * 0.02)
-    command = [*SSH, host, f"{RUNTIME_DIR} {shlex.quote(helper(host))} listen --rate {LISTEN_RATE}"
-               + (" --output" if output else "")]
-    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(listen_command(host, output), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     errors = _collect_errors(proc, host)
     clock, rechunk = _Clock(), _Rechunker(LISTEN_RATE, rate, block)
     try:
@@ -299,6 +309,7 @@ def helper(host):
 
 
 def _deliver(host):
+    """Временный файл - свой у каждого процесса: два bormo копируют разом и чужой не трогают."""
     system, machine = _remote_platform(host)
     binary = _binary_for(system, machine)
     digest = hashlib.sha256(binary).hexdigest()
@@ -307,8 +318,8 @@ def _deliver(host):
     if present:
         return present
     print(f"# копирую помощник bormotograf на {host}", file=sys.stderr, flush=True)
-    return _ssh(host, f'd="{HELPER_DIR}"; f="{target}"; mkdir -p "$d" && cat > "$f.tmp" && chmod +x "$f.tmp" '
-                      f'&& mv "$f.tmp" "$f" && find "$d" -name "bormotograf-*" ! -name "${{f##*/}}" -delete '
+    return _ssh(host, f'd="{HELPER_DIR}"; f="{target}"; t="$f.$$.tmp"; mkdir -p "$d" && cat > "$t" && chmod +x "$t" '
+                      f'&& mv "$t" "$f" && find "$d" -name "bormotograf-*" ! -name "${{f##*/}}*" -delete '
                       f'&& echo "$f"', data=binary).strip()
 
 

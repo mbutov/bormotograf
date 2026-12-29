@@ -14,7 +14,7 @@ use objc2_core_audio::{
 use objc2_core_audio_types::{AudioBuffer, AudioBufferList, AudioTimeStamp};
 
 use super::property::check;
-use crate::stream::{Resampler, pump};
+use crate::stream::{Outlet, Resampler, pump};
 
 const RING_S: usize = 4; // буфер на столько секунд: основной поток может задуматься, IOProc - нет
 
@@ -121,7 +121,7 @@ impl Drop for Running {
     }
 }
 
-/// Вход device (частота rate) - в stdout моно с частотой out_rate, пока не закрыт stdin (closed).
+/// Вход device (частота rate) - в out моно с частотой out_rate, пока не закрыт stdin (closed).
 /// only_last - только последний входной буфер (tap составного устройства), иначе смесь всех.
 pub fn capture(
     device: AudioObjectID,
@@ -129,6 +129,7 @@ pub fn capture(
     out_rate: f64,
     closed: &AtomicBool,
     only_last: bool,
+    out: &mut dyn Outlet,
 ) -> Result<(), String> {
     let (producer, consumer) = rtrb::RingBuffer::new(rate as usize * RING_S);
     let state = Box::into_raw(Box::new(Capture {
@@ -166,7 +167,8 @@ pub fn capture(
             Resampler::new(rate, out_rate),
             out_rate,
             closed,
-            &mut || Ok(()),
+            &mut |_| Ok(()),
+            out,
         )
     })();
     drop(running); // сначала остановить IOProc, потом освобождать его состояние
@@ -175,7 +177,7 @@ pub fn capture(
     let state = unsafe { Box::from_raw(state) };
     let dropped = state.dropped.load(Ordering::Relaxed);
     if dropped > 0 {
-        eprintln!("# помощник: потеряно {dropped} отсчётов - stdout не успевал");
+        eprintln!("# помощник: потеряно {dropped} отсчётов - вывод не успевал");
     }
     result
 }

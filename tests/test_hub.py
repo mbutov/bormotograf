@@ -13,9 +13,11 @@ from unittest import mock
 
 import numpy as np
 
+from bormotograf.core import models
 from bormotograf.service import hub
 from bormotograf.system import journal
 from bormotograf.voice import echo, stt
+from tests import journalwriter
 from tests.room import Room
 
 
@@ -74,10 +76,10 @@ class FakeCapture:
 
     def _run(self):
         if FakeCapture.fail:
-            journal.fail(self.path, FakeCapture.fail)
+            journalwriter.fail(self.path, FakeCapture.fail)
             return
         rate = FakeCapture.rate
-        writer = journal.Writer(self.path, f"fake {self.kind}", rate)
+        writer = journalwriter.Writer(self.path, f"fake {self.kind}", rate)
         self.t0 = t0 = FakeCapture.world
         signal = FakeCapture.signals[self.kind]
         if rate != stt.RATE:  # как настоящий захват: 48 кГц
@@ -113,7 +115,7 @@ class JournalTest(unittest.TestCase):
     def test_notes_only_new(self):
         """Читатель получает сообщения, записанные при нём, каждое один раз."""
         with tempfile.TemporaryDirectory() as tmp:
-            writer = journal.Writer(tmp, "fake")
+            writer = journalwriter.Writer(tmp, "fake")
             writer.note("старое")
             reader = journal.Reader(tmp)
             self.assertEqual(reader.notes(), [])
@@ -129,12 +131,12 @@ class JournalTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state.json"
-            journal.write_json(path, {"position": 0})
+            models.write_json(path, {"position": 0})
             stop, broken = threading.Event(), []
 
             def writer():
                 for i in range(1, 400):
-                    journal.write_json(path, {"position": i * 1000})
+                    models.write_json(path, {"position": i * 1000})
                 stop.set()
 
             thread = threading.Thread(target=writer)
@@ -157,13 +159,13 @@ class JournalTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state.json"
-            journal.write_json(path, {"position": 0})
+            models.write_json(path, {"position": 0})
             errors, done = [], threading.Event()
 
             def writer(base):
                 try:
                     for i in range(300):
-                        journal.write_json(path, {"position": base + i})
+                        models.write_json(path, {"position": base + i})
                 except OSError as error:  # при общем временном файле - FileNotFoundError у одного из потоков
                     errors.append(error)
 
@@ -206,7 +208,7 @@ class JournalTest(unittest.TestCase):
 
     def test_write_read_and_time(self):
         with tempfile.TemporaryDirectory() as tmp:
-            w = journal.Writer(Path(tmp) / "mic", "тест")
+            w = journalwriter.Writer(Path(tmp) / "mic", "тест")
             t0 = time.time()
             signal = np.linspace(-0.5, 0.5, stt.RATE * 2).astype(np.float32)
             for i in range(0, len(signal), stt.FRAME):
@@ -229,7 +231,7 @@ class JournalTest(unittest.TestCase):
     def test_time_after_device_stall(self):
         """Windows: устройство отдаёт первый кадр и замолкает почти на секунду - время дальше ровное."""
         with tempfile.TemporaryDirectory() as tmp:
-            w = journal.Writer(Path(tmp) / "mic", "тест")
+            w = journalwriter.Writer(Path(tmp) / "mic", "тест")
             t0, stall = time.time(), 0.9
             frame = np.zeros(stt.FRAME, dtype=np.float32)
             for k in range(15 * stt.RATE // stt.FRAME):
@@ -249,7 +251,7 @@ class JournalTest(unittest.TestCase):
         Время спрашивается по ходу записи, как у рабочего процесса: есть только уже записанные отметки.
         """
         with tempfile.TemporaryDirectory() as tmp:
-            w = journal.Writer(Path(tmp) / "mic", "тест")
+            w = journalwriter.Writer(Path(tmp) / "mic", "тест")
             r = journal.Reader(Path(tmp) / "mic")
             t0 = time.time()
             frame = np.zeros(stt.FRAME, dtype=np.float32)
@@ -268,7 +270,7 @@ class JournalTest(unittest.TestCase):
         Время спрашивается по ходу записи: в первые секунды отметок пачки больше, чем ровных.
         """
         with tempfile.TemporaryDirectory() as tmp:
-            w = journal.Writer(Path(tmp) / "mic", "тест")
+            w = journalwriter.Writer(Path(tmp) / "mic", "тест")
             r = journal.Reader(Path(tmp) / "mic")
             t0, stall = time.time(), 0.6
             frame = np.zeros(stt.FRAME, dtype=np.float32)
@@ -293,7 +295,7 @@ class JournalTest(unittest.TestCase):
 
     def test_audio_window_before_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
-            w = journal.Writer(Path(tmp) / "out", "тест")
+            w = journalwriter.Writer(Path(tmp) / "out", "тест")
             t0 = time.time()
             for k in range(20):  # часы как у захвата: кадр пишется, когда он записан
                 with mock.patch.object(journal.time, "time", return_value=t0 + (k + 1) * stt.FRAME / stt.RATE):
@@ -312,7 +314,7 @@ class OldWindowTest(unittest.TestCase):
         """Окно в уже удалённом сегменте журнала - тишина, а не звук более позднего времени."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(journal, "SEGMENT_S", 1), \
                 mock.patch.object(journal, "KEEP_SEGMENTS", 2):
-            w = journal.Writer(Path(tmp) / "mic", "тест")
+            w = journalwriter.Writer(Path(tmp) / "mic", "тест")
             for second in range(5):  # в каждой секунде свой уровень: 0.1, 0.2, ...
                 for _ in range(stt.RATE // stt.FRAME + 1):
                     w.write(np.full(stt.FRAME, (second + 1) / 10, dtype=np.float32))
@@ -790,7 +792,7 @@ class HubTest(unittest.TestCase):
     def test_state_saved_at_most_twice_a_second(self):
         """state.json - не на каждом круге чтения (около 33 раз в секунду), а не чаще двух раз (#76)."""
         writes = []
-        real = journal.write_json
+        real = models.write_json
 
         def counting(path, data, private=False):
             if Path(path).name == "state.json":
@@ -798,7 +800,7 @@ class HubTest(unittest.TestCase):
             real(path, data, private)
 
         FakeCapture.signals = {"mic": bursts([], 3.0)}
-        with mock.patch.object(journal, "write_json", counting):
+        with mock.patch.object(models, "write_json", counting):
             self.hub.subscribe([("mic", None, None)], self.send)
             time.sleep(3)
         self.assertGreaterEqual(len(writes), 2)

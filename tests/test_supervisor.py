@@ -12,8 +12,8 @@ from unittest import mock
 
 from bormotograf.client import supervisor
 from bormotograf.service import hub
-from bormotograf.system import journal
 from bormotograf.voice import stt
+from tests import journalwriter
 from tests.test_hub import bursts
 
 # рабочий: первый запуск падает (код 1), второй - заказывает захват и выходит сам (код 0)
@@ -23,7 +23,8 @@ from pathlib import Path
 from bormotograf.client import supervisor
 runs = Path(sys.argv[1]); n = int(runs.read_text()) + 1 if runs.exists() else 1; runs.write_text(str(n))
 if n == 1:
-    supervisor.call({"cmd": "capture", "kind": "mic", "spec": None, "host": None, "path": sys.argv[2]})
+    supervisor.call({"cmd": "capture", "kind": "mic", "spec": None, "host": None, "path": sys.argv[2],
+                     "command": [sys.executable, "-c", "import sys; sys.stdin.read()"]})
     sys.exit(1)
 listing = supervisor.call({"cmd": "captures"})
 Path(sys.argv[3]).write_text(str([c["alive"] for c in listing]))
@@ -49,7 +50,6 @@ time.sleep(3)  # дольше START_S в тесте: прежняя ошибка
 runs = Path(sys.argv[2]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
 """
 LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + sys.argv[1:]))"
-DUMMY_CAPTURE = [sys.executable, "-c", "import sys; sys.stdin.read()"]  # живёт, пока открыт stdin
 
 
 # рабочий говорит сторожу, что выходит сам, и ещё 1.5 с "доигрывает ответ", не отвечая на ping
@@ -118,8 +118,7 @@ class SupervisorTest(unittest.TestCase):
             tmp = Path(tmp)
             (tmp / "journal").mkdir()
             cmd = [sys.executable, "-c", WORKER, str(tmp / "runs"), str(tmp / "journal"), str(tmp / "seen")]
-            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
-                                        capture_cmd=lambda *a: DUMMY_CAPTURE)
+            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
             with mock.patch.object(supervisor, "PING_S", 0.2):
                 code = sup.run()
             self.assertEqual(code, 0)  # второй рабочий вышел сам
@@ -189,7 +188,7 @@ class AdoptTest(unittest.TestCase):
     def test_backlog_recognized_and_replayed_after_restart(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mic-adopted"
-            writer = journal.Writer(path, "микрофон")
+            writer = journalwriter.Writer(path, "микрофон")
             signal = bursts([0.4, 1.9], 3.2)
             for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
                 writer.write(signal[i:i + stt.FRAME])  # упавший рабочий не успел это прочитать
@@ -220,7 +219,7 @@ class AdoptTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mic-adopted"
-            writer = journal.Writer(path, "микрофон")
+            writer = journalwriter.Writer(path, "микрофон")
             signal = bursts([0.4, 1.9], 3.2)
             for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
                 writer.write(signal[i:i + stt.FRAME])

@@ -25,7 +25,7 @@ use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
 use crate::listen::Source;
 use crate::play::Sink;
-use crate::stream::{Resampler, pump, watch_stdin};
+use crate::stream::{Outlet, Resampler, pump, watch_stdin};
 
 const NO_SERVER: &str = "нет связи со звуковым сервером (PulseAudio или PipeWire): он не \
     запущен или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER)";
@@ -37,7 +37,7 @@ const PREBUF_S: f64 = 0.05;
 const LOCAL_BUFFER_S: f64 = 0.1;
 /// Захват отдаёт звук кусками по столько: задержка микрофона небольшая.
 const FRAGMENT_S: f64 = 0.02;
-/// Запись микрофона: столько секунд звука ждут в очереди, пока их не заберёт stdout.
+/// Запись микрофона: столько секунд звука ждут в очереди, пока их не заберут.
 const CAPTURE_QUEUE_S: usize = 10;
 /// Как часто проверять, что сервер и поток живы (иначе молчание выглядит как тишина).
 const HEARTBEAT: Duration = Duration::from_millis(500);
@@ -147,19 +147,19 @@ fn record_params(
     }
 }
 
-/// `mic`: источник (микрофон или монитор выхода) в stdout, float32 моно с частотой --rate.
-pub fn mic(options: &MicOptions) -> Result<(), String> {
+/// Источник (микрофон или монитор выхода) - в out, моно с частотой --rate.
+pub fn mic(options: &MicOptions, out: &mut dyn Outlet) -> Result<(), String> {
     let closed = watch_stdin();
     let rate = options.rate.unwrap_or(48000);
     let (producer, consumer) = rtrb::RingBuffer::<f32>::new(rate as usize * CAPTURE_QUEUE_S);
     let mut capture = MicCapture::open(options, rate, producer)?;
     let mut checked = Instant::now();
-    let mut alive = || {
+    let mut alive = |out: &mut dyn Outlet| {
         if checked.elapsed() < HEARTBEAT {
             return Ok(());
         }
         checked = Instant::now();
-        capture.check()
+        capture.check(out)
     };
     let rate = f64::from(rate);
     pump(
@@ -168,6 +168,7 @@ pub fn mic(options: &MicOptions) -> Result<(), String> {
         rate,
         &closed,
         &mut alive,
+        out,
     )
 }
 
@@ -176,7 +177,7 @@ struct MicCapture {
     client: Client,
     rate: u32,
     producer: Arc<Mutex<rtrb::Producer<f32>>>,
-    /// None - прежний выход пропал, а новый ещё не открылся: в stdout пока тишина.
+    /// None - прежний выход пропал, а новый ещё не открылся: пока тишина.
     stream: Option<RecordStream>,
     /// Имя источника; None - вход по умолчанию.
     source: Option<String>,
@@ -225,7 +226,7 @@ impl MicCapture {
                         return;
                     };
                     for sample in data.as_chunks::<4>().0 {
-                        // очередь полна - stdout не читают: лишнее выбросить, а не держать сервер
+                        // очередь полна - звук не забирают: лишнее выбросить, а не держать сервер
                         let _ = producer.push(f32::from_le_bytes(*sample));
                     }
                 }),
@@ -239,9 +240,9 @@ impl MicCapture {
     }
 
     /// Раз в HEARTBEAT; ошибка - устройство отказало, конец работы.
-    fn check(&mut self) -> Result<(), String> {
+    fn check(&mut self, out: &mut dyn Outlet) -> Result<(), String> {
         if self.follow_default {
-            self.follow();
+            self.follow(out);
         }
         let result = match &self.stream {
             Some(stream) => block_on(stream.timing_info())
@@ -252,7 +253,7 @@ impl MicCapture {
         match result {
             Ok(()) => {
                 self.lost = None;
-                self.watch_plug();
+                self.watch_plug(out);
                 Ok(())
             }
             // выход пропал: новый по умолчанию сервер назовёт через мгновение
@@ -267,7 +268,7 @@ impl MicCapture {
     }
 
     /// Сменился выход по умолчанию - писать звук нового.
-    fn follow(&mut self) {
+    fn follow(&mut self, out: &mut dyn Outlet) {
         let Some((monitor, description)) = self.default_monitor() else {
             return;
         };
@@ -278,7 +279,7 @@ impl MicCapture {
         if let Ok(stream) = self.record(Some(&monitor)) {
             self.stream = Some(stream);
             self.source = Some(monitor);
-            notice(&format!("выход сменился, пишу звук нового: {description}"));
+            out.notice(&format!("выход сменился, пишу звук нового: {description}"));
         }
     }
 
@@ -293,13 +294,13 @@ impl MicCapture {
     }
 
     /// Штекер микрофона вынули или вставили: источник тот же, а звука в нём нет.
-    fn watch_plug(&mut self) {
+    fn watch_plug(&mut self, out: &mut dyn Outlet) {
         let Some(unplugged) = self.unplugged() else {
             return;
         };
         if unplugged != self.is_unplugged {
             self.is_unplugged = unplugged;
-            notice(if unplugged {
+            out.notice(if unplugged {
                 "микрофон отключён, пишется тишина: вставьте его обратно"
             } else {
                 "микрофон снова подключён"
@@ -317,11 +318,6 @@ impl MicCapture {
         let port = info.ports.get(info.active_port)?;
         Some(port.available == protocol::port_info::PortAvailable::No)
     }
-}
-
-/// Сообщение пользователю: bormo покажет его в терминале команды (native.py, NOTICE).
-fn notice(text: &str) {
-    eprintln!("# внимание: {text}");
 }
 
 /// Запись для `listen`: байты s16le из потока сервера.

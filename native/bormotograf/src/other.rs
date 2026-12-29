@@ -2,6 +2,7 @@
 //! WASAPI), экран - ffmpeg; разрешения выдаёт только macOS. В Windows у exe
 //! есть иконка и сведения о версии (build.rs).
 
+use crate::stream::Outlet;
 use crate::{ScreenOptions, TapOptions};
 
 /// Разрешения "ответственному" приложению выдаёт только macOS: здесь `host` не нужен.
@@ -13,7 +14,7 @@ pub fn tap_supported() -> bool {
     false
 }
 
-pub fn tap(_options: &TapOptions) -> Result<(), String> {
+pub fn tap(_options: &TapOptions, _out: &mut dyn Outlet) -> Result<(), String> {
     Err("process tap есть только в macOS 14.2+, здесь звук выхода пишет mic".into())
 }
 

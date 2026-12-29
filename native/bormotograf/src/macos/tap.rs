@@ -3,7 +3,7 @@
 //! Цепочка: описание tap (моно, все процессы, кроме исключённых) -> tap ->
 //! скрытое составное устройство (часы - выход по умолчанию, вход - tap) ->
 //! IOProc. IOProc идёт в потоке реального времени: он только кладёт отсчёты
-//! в кольцевой буфер, в stdout их пишет основной поток (stream::pump).
+//! в кольцевой буфер, забирает их оттуда основной поток (stream::pump).
 //!
 //! AudioHardwareCreateProcessTap и AudioHardwareDestroyProcessTap появились в
 //! macOS 14.2: прямая ссылка на них не дала бы помощнику запуститься в более
@@ -33,7 +33,7 @@ use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSUUID};
 use super::ioproc::capture;
 use super::property::{check, get};
 use crate::TapOptions;
-use crate::stream::watch_stdin;
+use crate::stream::{Outlet, watch_stdin};
 
 type CreateTap = unsafe extern "C-unwind" fn(Option<&CATapDescription>, *mut AudioObjectID) -> i32;
 type DestroyTap = unsafe extern "C-unwind" fn(AudioObjectID) -> i32;
@@ -131,7 +131,7 @@ fn process_objects(pids: &[i32]) -> Vec<Retained<NSNumber>> {
         .collect()
 }
 
-pub fn run(options: &TapOptions) -> Result<(), String> {
+pub fn run(options: &TapOptions, out: &mut dyn Outlet) -> Result<(), String> {
     // следить за stdin с самого начала: запрос разрешения macOS задерживает создание tap
     let closed = watch_stdin();
     let (create, destroy) = functions()
@@ -216,5 +216,5 @@ pub fn run(options: &TapOptions) -> Result<(), String> {
         }
     );
     // IOProc останавливается раньше, чем разбирается составное устройство (drop tap - после)
-    capture(tap.device, rate, out_rate, &closed, true)
+    capture(tap.device, rate, out_rate, &closed, true, out)
 }

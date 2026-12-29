@@ -24,7 +24,7 @@ class IsBormoTest(unittest.TestCase):
              "/opt/homebrew/bin/python3.13 /Users/u/.local/bin/bormo live -o x.txt"),
             ("python.exe", '"C:\\Users\\u\\venv\\Scripts\\python.exe" "C:\\Users\\u\\venv\\Scripts\\bormo.exe" chat'),
             ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" record'),
-            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.service.capture stream"),
+            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.client.supervisor --idle 30"),
             ("bormotograf.exe", '"C:\\venv\\Lib\\site-packages\\bormotograf_native\\bormotograf.exe" mic --aec'),
             ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf serve"),  # uvx bormotograf
         ]:
@@ -62,7 +62,7 @@ class IsBormoTest(unittest.TestCase):
 
     def test_python_options_before_script(self):
         for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
-                     "python3 -I -W ignore -m bormotograf.service.capture stream",
+                     "python3 -I -W ignore -m bormotograf.client.supervisor --idle 30",
                      "python3 -mbormotograf.supervisor"]:
             self.assertTrue(procs.is_bormo("python3", line), line)
 

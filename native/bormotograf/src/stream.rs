@@ -1,11 +1,11 @@
-//! Общее для захвата: звук в stdout, конец работы по закрытию stdin, смена частоты.
+//! Общее для захвата: куда идёт звук, конец работы по закрытию stdin, смена частоты.
 
 use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Источник молчит дольше - в stdout идут нули: поток непрерывный, как у микрофона
+/// Источник молчит дольше - в вывод идут нули: поток непрерывный, как у микрофона
 /// (process tap в macOS не вызывает IOProc, пока ни одна программа не играет).
 const GAP_S: f64 = 0.1;
 
@@ -86,18 +86,62 @@ fn silence_due(emitted: u64, elapsed_s: f64, rate: f64, quiet_s: f64) -> u64 {
     }
 }
 
-fn write(stdout: &mut impl Write, samples: &[f32], bytes: &mut Vec<u8>) -> bool {
-    bytes.clear();
-    for sample in samples {
-        bytes.extend_from_slice(&sample.to_le_bytes());
-    }
-    stdout
-        .write_all(bytes)
-        .and_then(|()| stdout.flush())
-        .is_ok()
+/// Время Unix, с.
+pub fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
 }
 
-/// Пишет звук из consumer в stdout с частотой rate, пока stdin открыт и stdout принимает.
+/// Куда захват отдаёт звук и сообщения: stdout или журнал (journal.rs).
+pub trait Outlet {
+    /// Принять отсчёты (моно); false - принимать больше некому или некуда, конец работы.
+    fn write(&mut self, samples: &[f32]) -> bool;
+
+    /// Сообщение пользователю: сменился выход, вынут микрофон (native.py, NOTICE).
+    fn notice(&mut self, text: &str) {
+        eprintln!("# внимание: {text}");
+    }
+}
+
+/// Звук в поток байтов: float32 little-endian.
+pub struct Raw<W: Write> {
+    out: W,
+    bytes: Vec<u8>,
+}
+
+impl<W: Write> Raw<W> {
+    pub fn new(out: W) -> Self {
+        Self {
+            out,
+            bytes: Vec::new(),
+        }
+    }
+}
+
+impl<W: Write> Outlet for Raw<W> {
+    /// Читатель закрыл трубу - конец работы, а не ошибка.
+    fn write(&mut self, samples: &[f32]) -> bool {
+        self.bytes.clear();
+        for sample in samples {
+            self.bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        self.out
+            .write_all(&self.bytes)
+            .and_then(|()| self.out.flush())
+            .is_ok()
+    }
+}
+
+/// Звук в stdout.
+pub fn stdout() -> Raw<std::io::StdoutLock<'static>> {
+    Raw::new(std::io::stdout().lock())
+}
+
+/// Проверка источника в каждом цикле `pump`: жив ли; ошибка - устройство отказало.
+pub type Alive<'a> = dyn FnMut(&mut dyn Outlet) -> Result<(), String> + 'a;
+
+/// Пишет звук из consumer в out с частотой rate, пока stdin открыт и out принимает.
 /// В тишине - нули по часам: отсчётов в потоке столько, сколько прошло времени.
 /// alive - жив ли источник (зовётся в каждом цикле); ошибка - устройство отказало, конец работы.
 pub fn pump(
@@ -105,17 +149,16 @@ pub fn pump(
     mut resampler: Resampler,
     rate: f64,
     closed: &AtomicBool,
-    alive: &mut dyn FnMut() -> Result<(), String>,
+    alive: &mut Alive,
+    out: &mut dyn Outlet,
 ) -> Result<(), String> {
     let start = Instant::now();
     let mut heard = start; // когда источник последний раз дал отсчёты
     let mut emitted = 0u64;
-    let mut stdout = std::io::stdout().lock();
     let mut input = Vec::new();
     let mut output = Vec::new();
-    let mut bytes = Vec::new();
     while !closed.load(Ordering::SeqCst) {
-        alive()?;
+        alive(out)?;
         let ready = consumer.slots();
         if ready == 0 {
             let missing = silence_due(
@@ -127,7 +170,7 @@ pub fn pump(
             if missing > 0 {
                 output.clear();
                 output.resize(missing as usize, 0.0);
-                if !write(&mut stdout, &output, &mut bytes) {
+                if !out.write(&output) {
                     break;
                 }
                 emitted += missing;
@@ -144,8 +187,8 @@ pub fn pump(
         chunk.commit_all();
         output.clear();
         resampler.process(&input, &mut output);
-        if !write(&mut stdout, &output, &mut bytes) {
-            break; // читатель закрыл трубу - конец работы, не ошибка
+        if !out.write(&output) {
+            break;
         }
         emitted += output.len() as u64;
     }

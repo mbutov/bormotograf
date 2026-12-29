@@ -33,7 +33,7 @@ use windows::core::{GUID, PWSTR};
 use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
 use crate::play::Sink;
-use crate::stream::{Resampler, pump, watch_stdin};
+use crate::stream::{Outlet, Resampler, pump, watch_stdin};
 
 /// Имя конечной точки (propkey.h).
 const FRIENDLY_NAME: PROPERTYKEY = PROPERTYKEY {
@@ -55,7 +55,7 @@ const CAPTURE_BUFFER_HNS: i64 = 1_000_000;
 const RENDER_BUFFER_HNS: i64 = 2_000_000;
 /// Забирать звук так часто.
 const POLL: Duration = Duration::from_millis(10);
-/// Запись: столько секунд звука ждут в очереди, пока их не заберёт stdout.
+/// Запись: столько секунд звука ждут в очереди, пока их не заберут.
 const CAPTURE_QUEUE_S: usize = 10;
 /// Воспроизведение: устройство не берёт звук дольше - ошибка.
 const STALL: Duration = Duration::from_secs(5);
@@ -252,9 +252,10 @@ fn set_raw(client: &IAudioClient) -> bool {
     unsafe { client2.SetClientProperties(&properties) }.is_ok()
 }
 
-/// Захват входа (или звука выхода с --loopback) в stdout, float32 моно с частотой --rate.
-pub fn mic(options: &MicOptions) -> Result<(), String> {
+/// Захват входа (или звука выхода с --loopback) - в out, моно с частотой --rate.
+pub fn mic(options: &MicOptions, out: &mut dyn Outlet) -> Result<(), String> {
     if options.aec {
+        // подавитель пишет в stdout сам: им пользуется только команда `mic`
         return super::aec::run(options);
     }
     let closed = watch_stdin();
@@ -279,7 +280,7 @@ pub fn mic(options: &MicOptions) -> Result<(), String> {
         .recv()
         .map_err(|_| "захват не начался".to_string())??;
     eprintln!("# помощник: {name}, {rate} Гц");
-    let mut alive = || match failure.lock().map(|mut failed| failed.take()) {
+    let mut alive = |_: &mut dyn Outlet| match failure.lock().map(|mut failed| failed.take()) {
         Ok(Some(message)) => Err(message),
         _ => Ok(()),
     };
@@ -290,6 +291,7 @@ pub fn mic(options: &MicOptions) -> Result<(), String> {
         rate,
         &closed,
         &mut alive,
+        out,
     );
     stop.store(true, Ordering::SeqCst);
     let _ = thread.join();
@@ -356,7 +358,7 @@ fn read_packets(
             let silent = flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0;
             let samples = std::slice::from_raw_parts(data as *const f32, frames as usize);
             for &sample in samples {
-                // очередь полна - stdout не читают: лишнее выбросить
+                // очередь полна - звук не забирают: лишнее выбросить
                 let _ = producer.push(if silent { 0.0 } else { sample });
             }
             reader.ReleaseBuffer(frames)?;

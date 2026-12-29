@@ -1964,9 +1964,8 @@ uv sync
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
   записи выбрасывает подсказки агента.
-* [capture.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/capture.py),
-  [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
-  процесс захвата звука и журнал, в который он пишет.
+* [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
+  журнал звука: чтение того, что пишет процесс захвата.
 * [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/mute.py),
   [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/sysmute.py) -
   `say --mute-mic`: микрофон выключен на время фразы;
@@ -2071,7 +2070,7 @@ openspec init --scope global --tools claude
   `clihelp`;
 * `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
   `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
-* `service` - фоновый процесс изнутри: `daemon`, `hub`, `capture`;
+* `service` - фоновый процесс изнутри: `daemon`, `hub`;
 * `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
   `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
 * `client` - клиент фонового процесса и сторож: `server`, `supervisor`;

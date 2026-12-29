@@ -26,7 +26,7 @@ use serde::Deserialize;
 use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
 use crate::play::Sink;
-use crate::stream::{Resampler, watch_stdin};
+use crate::stream::{Outlet, Resampler, watch_stdin};
 
 const ENV: &str = "BORMOTOGRAF_FAKE_DEVICES";
 /// Частота файлов звука входов.
@@ -118,8 +118,8 @@ fn read_samples(path: &Path) -> Result<Vec<f32>, String> {
         .collect())
 }
 
-/// Звук входа в stdout в темпе реального времени: файл, потом тишина; отказ - через fail_after.
-pub fn mic(dir: &Path, options: &MicOptions) -> Result<(), String> {
+/// Звук входа - в output в темпе реального времени: файл, потом тишина; отказ - через fail_after.
+pub fn mic(dir: &Path, options: &MicOptions, output: &mut dyn Outlet) -> Result<(), String> {
     let closed = watch_stdin();
     let setup = load(dir)?;
     let input = find_input(&setup, options.device.as_deref(), options.loopback)?;
@@ -137,14 +137,7 @@ pub fn mic(dir: &Path, options: &MicOptions) -> Result<(), String> {
     let rate = options.rate.map_or(FILE_RATE, f64::from);
     let mut sound = Vec::new();
     Resampler::new(FILE_RATE, rate).process(&samples, &mut sound);
-    let result = stream_paced(
-        &sound,
-        rate,
-        input.fail_after,
-        &input.name,
-        &closed,
-        &mut std::io::stdout().lock(),
-    );
+    let result = stream_paced(&sound, rate, input.fail_after, &input.name, &closed, output);
     if result.is_err() {
         // выдернутая гарнитура не возвращается, пока её не вставят
         let _ = std::fs::write(&failed, b"");
@@ -176,24 +169,21 @@ fn stream_paced(
     fail_after: Option<f64>,
     name: &str,
     closed: &AtomicBool,
-    out: &mut impl Write,
+    out: &mut dyn Outlet,
 ) -> Result<(), String> {
     let block = ((rate * BLOCK_S) as usize).max(1);
     let start = Instant::now();
     let mut emitted = 0usize;
-    let mut bytes = Vec::with_capacity(block * 4);
+    let mut samples = Vec::with_capacity(block);
     while !closed.load(Ordering::SeqCst) {
         let at = emitted as f64 / rate;
         if fail_after.is_some_and(|limit| at >= limit) {
             return Err(failure(name));
         }
-        bytes.clear();
-        for i in emitted..emitted + block {
-            let sample = sound.get(i).copied().unwrap_or(0.0);
-            bytes.extend_from_slice(&sample.to_le_bytes());
-        }
-        if out.write_all(&bytes).and_then(|()| out.flush()).is_err() {
-            return Ok(()); // читатель закрыл трубу - конец работы
+        samples.clear();
+        samples.extend((emitted..emitted + block).map(|i| sound.get(i).copied().unwrap_or(0.0)));
+        if !out.write(&samples) {
+            return Ok(());
         }
         emitted += block;
         let due = Duration::from_secs_f64(emitted as f64 / rate);
@@ -296,6 +286,7 @@ impl Sink for FakeSink {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stream::Raw;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
@@ -343,7 +334,7 @@ mod tests {
             Some(0.1),
             "Гарнитура",
             &AtomicBool::new(false),
-            &mut out,
+            &mut Raw::new(&mut out),
         );
         let message = result.unwrap_err();
         assert!(

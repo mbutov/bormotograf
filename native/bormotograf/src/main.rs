@@ -21,6 +21,8 @@
 //!   монитор выхода - обычный вход); `--raw` - Windows: микрофон без обработки
 //!   драйвера; `--aec` - Windows: с системным подавителем эха, образец - всё,
 //!   что играет на выходе --speaker
+//! * `bormotograf capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ...` - то же, но в
+//!   журнал фонового процесса bormo, формат - в journal.rs, источники - в capture.rs (#235)
 //! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
@@ -46,8 +48,11 @@
 //! `BORMOTOGRAF_FAKE_DEVICES=КАТАЛОГ` - подменённые устройства для тестов
 //! (fake.rs): `devices`, `mic` и `play` работают с файлами, а не со звуком.
 
+mod capture;
 mod devices;
 mod fake;
+mod journal;
+mod remote;
 mod stream;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen - только в Linux
@@ -81,6 +86,7 @@ use win as system;
 use std::process::ExitCode;
 
 /// Параметры захвата звука выхода.
+#[derive(Debug)]
 pub struct TapOptions {
     /// Частота звука в stdout; None - как у устройства.
     pub rate: Option<u32>,
@@ -89,7 +95,7 @@ pub struct TapOptions {
 }
 
 /// Параметры захвата входа.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct MicOptions {
     /// Устройство - id из `devices`; None - вход по умолчанию.
     pub device: Option<String>,
@@ -116,7 +122,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -291,10 +297,11 @@ fn list_devices() -> Result<(), String> {
     devices::print(&found)
 }
 
-fn capture(options: &MicOptions) -> Result<(), String> {
+/// Вход этой машины (или подменённый) - в out: stdout или журнал.
+fn capture_mic(options: &MicOptions, out: &mut dyn stream::Outlet) -> Result<(), String> {
     match fake::dir() {
-        Some(dir) if !options.aec => fake::mic(&dir, options),
-        _ => system::mic(options),
+        Some(dir) if !options.aec => fake::mic(&dir, options, out),
+        _ => system::mic(options, out),
     }
 }
 
@@ -325,9 +332,10 @@ fn run(args: &[String]) -> Result<(), String> {
             None => Err(USAGE.into()),
         },
         Some("devices") => list_devices(),
-        Some("tap") => system::tap(&parse_tap(&args[1..])?),
+        Some("tap") => system::tap(&parse_tap(&args[1..])?, &mut stream::stdout()),
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
-        Some("mic") => capture(&parse_mic(&args[1..])?),
+        Some("mic") => capture_mic(&parse_mic(&args[1..])?, &mut stream::stdout()),
+        Some("capture") => capture::run(&args[1..]),
         Some("play") => play_here(&parse_play(&args[1..])?),
         Some("speakable") => text::run(&args[1..]),
         Some("synth") => voice::synth::run(&args[1..]),

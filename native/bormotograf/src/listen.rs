@@ -9,7 +9,8 @@
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::stream::now;
 
 /// Блок звука, с.
 pub const BLOCK_S: f64 = 0.02;
@@ -20,13 +21,6 @@ pub trait Source {
     fn read(&mut self, buf: &mut [u8]) -> Result<(), String>;
     /// Насколько только что прочитанный звук старше "сейчас", с.
     fn latency_s(&mut self) -> f64;
-}
-
-/// Время Unix, с.
-fn now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64())
 }
 
 /// Блоки из source - в out, пока не выставлен closed или out не закрылся.

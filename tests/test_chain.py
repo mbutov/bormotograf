@@ -1,11 +1,12 @@
 """Связка целиком: настоящие сторож, рабочий процесс, процессы захвата и клиенты chat и say.
 
-Устройства и модели подменены (bormotograf.core.testing): микрофон - файл со вспышками
-речи, распознавание - "фраза N", воспроизведение - без звука. Главные ошибки
+Устройства и модели подменены (fakedevices.py, bormotograf.core.testing): микрофон - файл
+со вспышками речи, распознавание - "фраза N", воспроизведение - без звука. Главные ошибки
 ревью (#2, #3, #4, #6) сидели на стыках процессов, которые модульные тесты обходят.
 """
 
 import itertools
+import json
 import os
 import queue
 import re
@@ -22,11 +23,14 @@ from pathlib import Path
 import numpy as np
 
 from bormotograf.core import models
+from bormotograf.system import native, procs
+from tests import fakedevices
 from tests.test_hub import bursts
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")
 
 
+@unittest.skipUnless(native.path() and fakedevices.supported([native.path()]), "нет помощника bormotograf")
 class ChainTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="bormo-chain-"))
@@ -37,11 +41,13 @@ class ChainTest(unittest.TestCase):
         shutil.copy(models.vad(), home / models.VAD)  # детектор речи настоящий, без новой загрузки
         # микрофон: вспышка "речи" каждые 2 с, 60 с, в частоте захвата 48 кГц
         signal_16k = bursts(list(np.arange(1.0, 59.0, 2.0)), 60.0)
-        np.repeat(signal_16k, 3).astype(np.float32).tofile(sound / "mic.f32")
+        self.devices = fakedevices.FakeDevices([("out", "Динамики")], [("mic", "Гарнитура")], directory=sound)
+        self.devices.sound("mic", np.repeat(signal_16k, 3))
         self.sound = sound
         self.env = {**os.environ, "BORMO_MODELS": str(home), "XDG_RUNTIME_DIR": str(runtime),
                     "TMPDIR": str(self.tmp), "TEMP": str(self.tmp), "TMP": str(self.tmp),
-                    "BORMO_TEST_AUDIO": str(sound), "BORMO_TEST_MODELS": "1", "BORMO_NO_UPDATE_CHECK": "1",
+                    "BORMO_TEST_AUDIO": str(sound), **self.devices.env, "XDG_CONFIG_HOME": str(home),
+                    "BORMO_TEST_MODELS": "1", "BORMO_NO_UPDATE_CHECK": "1",
                     "PYTHONPATH": os.pathsep.join(sys.path)}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_NO_SERVER"):
             self.env.pop(name, None)
@@ -78,16 +84,54 @@ class ChainTest(unittest.TestCase):
         return lines
 
     def worker_pid(self):
-        import json
-
         return json.loads((self.home / "server.json").read_text(encoding="utf-8"))["pid"]
 
-    def test_chat_say_restart_stop(self):
+    def chat(self, stderr=subprocess.DEVNULL):
         chat = subprocess.Popen([sys.executable, "-m", "bormotograf.cli", "chat"], env=self.env, text=True,
-                                encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                encoding="utf-8", stdout=subprocess.PIPE, stderr=stderr)
         self.addCleanup(chat.stdout.close)
         self.addCleanup(chat.kill)
-        got = self.lines(chat)
+        return chat, self.lines(chat)
+
+    def captures(self):
+        """Процессы захвата этого теста: журналы - в его каталоге."""
+        return [pid for pid, _, _, line in procs.processes() if " capture " in line and str(self.tmp) in line]
+
+    def journals(self):
+        return list(self.tmp.rglob("info.json"))
+
+    def wait_until(self, check, timeout, message):
+        deadline = time.time() + timeout
+        while not check():
+            self.assertLess(time.time(), deadline, message)
+            time.sleep(0.2)
+
+    def test_microphone_not_left_without_owner(self):
+        """Сторож снят - захват закрывает микрофон сам; chat остановлен - звука разговора нет."""
+        chat, got = self.chat()
+        self.assertTrue(self.collect(got, lambda lines: len(lines) >= 1, 90), "chat не получил фраз")
+        self.assertEqual(len(self.captures()), 1)
+        self.assertEqual(len(self.journals()), 1)
+        chat.kill()
+        self.wait_until(lambda: not self.journals() and not self.captures(), 15, "после chat захват или журнал остался")
+
+        self.chat()
+        self.wait_until(self.captures, 60, "захват не начался")
+        supervisor = json.loads((self.home / "supervisor.json").read_text(encoding="utf-8"))["pid"]
+        os.kill(supervisor, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
+        old = self.captures()
+        self.wait_until(lambda: not set(old) & set(self.captures()), 5, "микрофон остался открытым без сторожа")
+
+    def test_failed_microphone_is_told(self):
+        self.devices.inputs[0]["fail_after"] = 2
+        self.devices.write()
+        chat = subprocess.run([sys.executable, "-m", "bormotograf.cli", "chat"], env=self.env, timeout=90,
+                              capture_output=True, text=True, encoding="utf-8", check=False)
+        self.assertNotEqual(chat.returncode, 0)
+        self.assertIn("устройство отказало: Гарнитура", chat.stderr)
+
+    def test_chat_say_restart_stop(self):
+        chat, got = self.chat()
         first = self.collect(got, lambda lines: len(lines) >= 2, 90)
         self.assertGreaterEqual(len(first), 2, "chat не получил фраз с подменного микрофона")
         self.assertTrue(all(LINE.match(x)[2].startswith("фраза ") for x in first), first)

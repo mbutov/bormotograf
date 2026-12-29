@@ -16,7 +16,7 @@ use std::ptr::NonNull;
 use super::ioproc::capture;
 use super::property::get;
 use crate::MicOptions;
-use crate::stream::watch_stdin;
+use crate::stream::{Outlet, watch_stdin};
 
 /// Есть ли у устройства входные потоки (иначе это выход, а не микрофон).
 fn has_input(device: AudioObjectID) -> bool {
@@ -40,7 +40,7 @@ fn has_input(device: AudioObjectID) -> bool {
     status == 0 && size > 0
 }
 
-pub fn run(options: &MicOptions) -> Result<(), String> {
+pub fn run(options: &MicOptions, out: &mut dyn Outlet) -> Result<(), String> {
     let closed = watch_stdin();
     if options.aec || options.speaker.is_some() {
         return Err("подавителя эха у микрофона в macOS нет: VoiceProcessingIO не вычитает эхо раздельных устройств".into());
@@ -74,5 +74,5 @@ pub fn run(options: &MicOptions) -> Result<(), String> {
     };
     let out_rate = options.rate.map_or(rate, f64::from);
     eprintln!("# помощник: микрофон {device}, {rate} Гц -> {out_rate} Гц");
-    capture(device, rate, out_rate, &closed, false)
+    capture(device, rate, out_rate, &closed, false, out)
 }

@@ -62,6 +62,14 @@ def path():
     return EXECUTABLE if EXECUTABLE.is_file() else None
 
 
+def required():
+    """Путь к помощнику; нет его - SystemExit."""
+    helper = path()
+    if helper is None:
+        raise SystemExit(NO_HELPER)
+    return helper
+
+
 @functools.cache
 def supports(feature):
     """Есть помощник, и он умеет feature в этой системе (`bormotograf supports FEATURE`)."""
@@ -238,7 +246,6 @@ class StreamRecorder:
     (кадры, 1)."""
 
     what = "звука"
-    on_notice = None  # куда ещё отдать сообщение для пользователя (NOTICE): процесс захвата - в журнал
 
     def __init__(self, cmd):
         self.cmd = cmd
@@ -257,8 +264,6 @@ class StreamRecorder:
             if line:
                 if not line.startswith("#"):
                     self.errors[:] = [*self.errors[-4:], line]
-                if line.startswith(NOTICE) and StreamRecorder.on_notice:
-                    StreamRecorder.on_notice(line.removeprefix("# "))
                 print(line if line.startswith("#") else f"# {line}", file=sys.stderr, flush=True)
 
     def record(self, numframes):
@@ -293,28 +298,40 @@ class TapRecorder(StreamRecorder):
     what = "звука выхода"
 
     def __init__(self, rate):
-        super().__init__(hosted([str(path()), "tap", "--rate", str(rate)]))
+        super().__init__(hosted([str(path()), *source_args(TapDevice(), rate)]))
+
+
+def source_args(device, rate, raw=False):
+    """Источник и его параметры для помощника: `mic` или, для process tap, `tap`.
+
+    Звук выхода (isloopback) - `--loopback`; raw - микрофон Windows без обработки драйвера.
+    """
+    if isinstance(device, TapDevice):
+        return ["tap", "--rate", str(rate)]
+    args = ["mic", "--device", str(device.id), "--rate", str(rate)]
+    if device.isloopback:
+        args.append("--loopback")
+        if device.follow_default:
+            args.append("--follow-default")
+    elif raw:
+        args.append("--raw")
+    return args
 
 
 def mic_recorder(device, rate, raw=False):
     """Запись входа помощником (`bormotograf mic`): float32 моно с частотой rate.
 
-    Звук выхода (isloopback) - `--loopback`; raw - микрофон Windows без обработки драйвера.
     В macOS - от имени приложения: разрешение на микрофон спросят у "Бормотографа" (#111).
     """
-    helper = path()
-    if helper is None:
-        raise SystemExit(NO_HELPER)
-    cmd = [str(helper), "mic", "--device", str(device.id), "--rate", str(rate)]
-    if device.isloopback:
-        cmd.append("--loopback")
-        if device.follow_default:
-            cmd.append("--follow-default")
-    elif raw:
-        cmd.append("--raw")
-    recorder = StreamRecorder(hosted(cmd))
+    recorder = StreamRecorder(hosted([str(required()), *source_args(device, rate, raw)]))
     recorder.what = f"звука {device.name}"
     return recorder
+
+
+def capture_command(journal, name, source):
+    """Команда помощника: источник source (source_args или remote.source_args) - в журнал звука (#235)."""
+    command = [str(required()), "capture", "--journal", str(journal), "--name", name, *source]
+    return command if source[0] == "remote" else hosted(command)  # разрешения нужны только своим устройствам
 
 
 def helper_error(stderr, code):

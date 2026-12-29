@@ -6,8 +6,8 @@
 * `mic` - микрофон (`--mic`, или микрофон другой машины по `--ssh`);
 * `out` - то, что играет на выходе (`--speaker`), то есть собеседник.
 
-Устройство открывает отдельный процесс захвата (capture.py) и пишет кадры в
-журнал (journal.py); здесь журнал читается, режется на фразы, фразы
+Устройство открывает отдельный процесс захвата (помощник, `bormotograf capture`) и
+пишет звук в журнал (journal.py); здесь журнал читается, режется на фразы, фразы
 распознаются по одной и рассылаются подписчикам источника. Процесс захвата
 запускается при первом подписчике и останавливается после последнего:
 микрофон не слушается, пока его никто не просил. Позиция чтения записывается
@@ -63,7 +63,7 @@ import uuid
 
 import numpy as np
 
-from ..core import programs
+from ..core import models
 from ..system import journal
 from ..voice import echo, stt
 
@@ -92,19 +92,28 @@ def voice_ok(voice_print, emb):
     return emb is not None and float(voice_print @ emb) >= VOICE_THRESHOLD
 
 
+def capture_command(kind, spec, host, path, flags=()):
+    """Команда процесса захвата: помощник пишет источник в журнал path; нет устройства - SystemExit.
+
+    raw среди flags - микрофон Windows без обработки драйвера (в других системах ничего не меняет).
+    """
+    from ..system import audio, native, remote
+
+    rate, output = journal.CAPTURE_RATE, kind == "out"
+    if host:
+        return native.capture_command(path, f"{host}: выход" if output else host,
+                                      remote.source_args(host, output, rate))
+    device = audio.loopback(spec) if output else audio.microphone(spec)
+    return native.capture_command(path, device.name, native.source_args(device, rate, "raw" in flags))
+
+
 class Capture:
     """Процесс захвата: закрытый stdin - сигнал закончить."""
 
     def __init__(self, kind, spec, host, path, flags=()):
-        cmd = programs.python("bormotograf.service.capture", kind, str(path))
-        if spec:
-            cmd += ["--spec", spec]
-        if host:
-            cmd += ["--ssh", host]
-        if "raw" in flags:
-            cmd += ["--raw"]
-        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, **flags)
+        window = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
+        self.proc = subprocess.Popen(capture_command(kind, spec, host, path, flags), stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL, **window)
 
     def alive(self):
         return self.proc.poll() is None
@@ -127,7 +136,8 @@ class SupervisedCapture:
         self.sv, self.path = supervisor, str(path)
         if not adopt:
             supervisor.call({"cmd": "capture", "kind": kind, "spec": spec, "host": host, "path": self.path,
-                             "flags": list(flags)})
+                             "flags": list(flags),
+                             "command": capture_command(kind, spec, host, self.path, flags)})
 
     def alive(self):
         try:
@@ -197,7 +207,7 @@ class Source:
             self.reader.clock_offset = 0
             self.capture = SupervisedCapture(*key[:3], self.path, self.flags, adopt=True)
         else:
-            self.capture = hub.start_capture(*key[:3], self.path, self.flags)
+            self.capture = None  # запустит wait_ready: не под блокировкой hub, в которой создан источник
         self.recent = collections.deque(maxlen=RECENT)
         self.inflight = {}  # фраза отрезана, но ещё не отдана: номер -> её первый сэмпл журнала
         self.inflight_lock = threading.Lock()
@@ -231,21 +241,31 @@ class Source:
         бывает медленнее (импорт с диска, антивирус), а CoreAudio и WASAPI изредка зависают на
         открытии устройства. Второй процесс стартует с прогретого диска.
         """
+        self._start_capture()
         if self._wait_started(START_TIMEOUT_S):
             return self.name
         print(f"# {self.kind}: устройство не открылось за {START_TIMEOUT_S} с, запускаю захват заново",
               file=sys.stderr, flush=True)
         self.capture.close()
-        from ..core import models
-
         models.remove_tree(self.path)
         self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}"
         self.reader = journal.Reader(self.path, 0, stt.RATE)
         self.safe = 0
-        self.capture = self.hub.start_capture(*self.key[:3], self.path, self.flags)
+        self._start_capture()
         if self._wait_started(2 * START_TIMEOUT_S):
             return self.name
         raise SystemExit(f"устройство {self.kind} не открылось за {START_TIMEOUT_S} + {2 * START_TIMEOUT_S} с")
+
+    def _start_capture(self):
+        """Выбрать устройство и запустить захват: перечень устройств и помощник по ssh - это секунды."""
+        self.capture = self.hub.start_capture(*self.key[:3], self.path, self.flags)
+        if self.stop.is_set():  # hub закрыли, пока устройство выбиралось: close захвата ещё не видел
+            self.capture.close()
+            raise SystemExit("фоновый процесс остановлен")
+
+    def close_capture(self):
+        if self.capture:
+            self.capture.close()
 
     def _wait_started(self, timeout):
         """True - захват начался (self.name известно), False - не успел; ошибка устройства - SystemExit."""
@@ -529,7 +549,7 @@ class Source:
             if position == saved_position or (earliest == saved_earliest and now - saved_at < STATE_SAVE_S):
                 return
             try:
-                journal.write_json(self.path / "state.json", {"position": position})
+                models.write_json(self.path / "state.json", {"position": position})
                 self.saved = (position, earliest, now)
             except OSError:
                 pass
@@ -542,12 +562,10 @@ class Source:
 
     def close(self):
         self.stop.set()
-        self.capture.close()
+        self.close_capture()
         if self.thread.is_alive():
             self.thread.join(2)
         self.release_volume()
-        from ..core import models
-
         models.remove_tree(self.path)  # звук разговора не храним
 
 
@@ -826,10 +844,8 @@ class Hub:
         for send, _ in targets:
             if send:
                 send({"error": error})
-        source.capture.close()
+        source.close_capture()
         source.release_volume()
-        from ..core import models
-
         models.remove_tree(source.path)
 
     def source_note(self, source, note):
@@ -991,26 +1007,3 @@ class Hub:
             if texts[asr]:
                 send({"t": started, "who": source.kind, "text": texts[asr]})
         debug(f"{source.kind}: фраза {serial} отдана {len(targets)} подписчикам: {texts}")
-
-
-def open_device(kind, spec=None, host=None, raw=False):
-    """Настоящие устройства (в процессе захвата): имя и функция stop -> кадры.
-
-    raw - микрофон Windows без обработки драйвера (в других системах ничего не меняет).
-    """
-    import os
-
-    rate, block = journal.CAPTURE_RATE, journal.CAPTURE_RATE * stt.FRAME // stt.RATE
-    if os.environ.get("BORMO_TEST_AUDIO"):  # проверка связки целиком: устройства из файлов
-        from ..core import testing
-
-        return testing.open_device(kind, rate, block)
-    from ..system import audio
-
-    if host:
-        name = host if kind == "mic" else f"{host}: выход"
-        from ..system import remote
-
-        return name, lambda stop: remote.frames(host, stop, output=kind == "out", rate=rate, block=block)
-    device = audio.microphone(spec) if kind == "mic" else audio.loopback(spec)
-    return device.name, lambda stop: audio.frames(device, stop, rate=rate, block=block, raw=raw and kind == "mic")
