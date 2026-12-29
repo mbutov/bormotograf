@@ -197,6 +197,13 @@ class McpTest(unittest.TestCase):
         self.assertFalse(error, text)
         self.assertEqual(ast.literal_eval(text), ["--open", "--title=-v сломался"])
 
+    def test_user_error_is_answered(self):
+        """SystemExit модулей bormo (нет помощника, модели) - ответ с ошибкой, а не молчание (#260)."""
+        self.server.handlers["say"] = mock.Mock(side_effect=SystemExit("нет помощника bormotograf"))
+        text, is_error = self.tool("say", text="привет")
+        self.assertTrue(is_error)
+        self.assertIn("нет помощника", text)
+
     def test_say_text_via_stdin(self):
         """Текст - через stdin, а не аргументом: начало с "-" не примут за ключ (#163)."""
         text, error = self.tool("say", text="-v это не ключ", voice="denis")

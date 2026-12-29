@@ -663,6 +663,8 @@ class Server:
             text, error = str(e), True
             if "ошибка bormo записана" in text:  # команда упала: предложить сообщить (#166)
                 text += f"\n{REPORT_HINT}"
+        except SystemExit as e:  # так модули bormo сообщают об ошибке пользователя: нет помощника, модели (#260)
+            text, error = str(e), True
         except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
             from .commands.report import record_error
 
