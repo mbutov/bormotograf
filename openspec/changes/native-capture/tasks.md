@@ -11,5 +11,5 @@
   удалён; проверка - tests/test_hub.py, tests/test_supervisor.py,
   tests/test_chain.py
 - [x] 1.5 Память и задержка до и после - в design.md
-- [ ] 1.6 Проверка на настоящих устройствах в Linux, macOS и Windows
+- [x] 1.6 Проверка на настоящих устройствах в Linux, macOS и Windows
 - [x] 1.7 docs/index.md, docs/changes.md; проверка - сборка сайта
