@@ -170,7 +170,8 @@ jobs:
   # есть строка mcp-name: io.github.mbutov/bormotograf (README.md).
   mcp:
     needs: pypi
-    if: ${{ !cancelled() && !failure() }}
+    # pypi пропущен (машину macOS не выделили) - не сбой, но и выпуска нет: дальше не идти (#256)
+    if: ${{ !cancelled() && !failure() && needs.pypi.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -201,7 +202,7 @@ jobs:
 
   github:
     needs: [build, pypi]
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && needs.pypi.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -231,7 +232,7 @@ jobs:
   # Отменённый запуск - не сбой: его сменил более новый, он соберёт и этот выпуск.
   site:
     needs: github
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
