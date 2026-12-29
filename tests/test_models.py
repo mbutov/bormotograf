@@ -4,7 +4,9 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -223,6 +225,56 @@ class WriteJsonTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"key": "секрет"})
             self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
+
+
+def closed_rights(path):
+    """Права закрыты для других - сами права: в Windows - без группы "Пользователи", иначе - без группы и прочих."""
+    if sys.platform != "win32":
+        return "" if path.stat().st_mode & 0o077 else oct(path.stat().st_mode)
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = Path(tmp) / "acl"
+        subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True, check=True)
+        sddl = saved.read_text(encoding="utf-16-le")
+    return "" if ";;;BU)" in sddl else sddl
+
+
+class ModelRightsTest(unittest.TestCase):
+    """Готовый каталог модели - с обычными правами: скачанное администратором читает и пользователь (#253)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        if sys.platform == "win32":  # каталог теста закрыт сам, домашний - как у пользователя
+            subprocess.run(["icacls", str(self.home), "/inheritance:r", "/grant", "*S-1-5-32-545:(OI)(CI)F"],
+                           capture_output=True, check=True)
+
+    def test_archive(self):
+        source = self.root / "model-x"
+        source.mkdir()
+        (source / "a.onnx").write_bytes(b"a")
+        (self.root / "rel").mkdir()
+        with tarfile.open(self.root / "rel" / "model-x.tar.bz2", "w:bz2") as tar:
+            tar.add(source, "model-x")
+        with mock.patch.object(models, "home", return_value=self.home), \
+                mock.patch.object(models, "RELEASES", self.root.as_uri()):
+            path = models._archive("rel", "model-x")
+        self.assertEqual(closed_rights(path / "a.onnx"), "")
+        self.assertEqual([p.name for p in self.home.iterdir()], ["model-x"])
+
+    def test_piper(self):
+        source, target = self.root / "src", self.home / "piper" / "ru_RU-x-medium"
+        source.mkdir()
+        (source / "ru_RU-x-medium.onnx").write_bytes(b"model")
+        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050}, "phoneme_id_map": {}}
+        (source / "ru_RU-x-medium.onnx.json").write_text(json.dumps(config), encoding="utf-8")
+        (source / "MODEL_CARD").write_text("License: CC0", encoding="utf-8")
+        with mock.patch.dict(models.PIPER_SHA256, {"x": hashlib.sha256(b"model").hexdigest()}):
+            models._convert_piper(source, "x", target)
+        self.assertEqual(closed_rights(target), "")
+        self.assertEqual(closed_rights(target / "model.onnx"), "")
 
 
 class PiperConvertTest(unittest.TestCase):

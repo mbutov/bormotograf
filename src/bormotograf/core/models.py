@@ -15,6 +15,7 @@
 Модели скачиваются при первом использовании или командой `bormo setup`.
 """
 
+import contextlib
 import json
 import os
 import shutil
@@ -233,18 +234,34 @@ def download(url, target, sha256=None):
                       f"bormo его не возьмёт")
 
 
+@contextlib.contextmanager
+def _staging(parent, name):
+    """Каталог в parent, где готовится модель перед переименованием на место; в конце удаляется.
+
+    Не tempfile: в Windows его каталог закрыт для всех, кроме администраторов и владельца, и файлы сохраняют
+    эти права после переименования - скачанное администратором не прочёл бы обычный пользователь (#253).
+    """
+    path = Path(parent) / f".{name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(parents=True)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def _archive(release, name):
     """Каталог модели из архива релиза sherpa-onnx, скачивает при отсутствии."""
     path = home() / name
     if path.is_dir():
         return path
-    with tempfile.TemporaryDirectory(dir=home()) as tmp:
-        archive = Path(tmp) / f"{name}.tar.bz2"
+    with _staging(home(), name) as tmp:
+        archive = tmp / f"{name}.tar.bz2"
         download(f"{RELEASES}/{release}/{name}.tar.bz2", archive, SHA256.get(archive.name))
         with tarfile.open(archive) as tar:
             _extract(tar, tmp)
         try:
-            (Path(tmp) / name).rename(path)
+            (tmp / name).rename(path)
         except OSError:  # другой процесс скачал ту же модель раньше
             if not path.is_dir():
                 raise
@@ -553,9 +570,7 @@ def _convert_piper(source, name, target):
     # Piper 1.5 добавил дифтонги ("aɪ") одним символом, sherpa-onnx берёт только по одному знаку;
     # в русских записях они почти не встречаются (у dmitri - один раз)
     tokens = "".join(f"{symbol} {ids[0]}\n" for symbol, ids in config["phoneme_id_map"].items() if len(symbol) == 1)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(dir=target.parent, prefix=f".{target.name}."))
-    try:
+    with _staging(target.parent, target.name) as tmp:
         (tmp / "model.onnx").write_bytes(data + onnx_metadata(meta))
         (tmp / "tokens.txt").write_text(tokens, encoding="utf-8")
         shutil.copyfile(source / f"{onnx.name}.json", tmp / "config.json")
@@ -565,9 +580,6 @@ def _convert_piper(source, name, target):
         except OSError:  # другой процесс подготовил голос раньше
             if not (target / "model.onnx").is_file():
                 raise
-    finally:
-        if tmp.exists():
-            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _varint(value):
