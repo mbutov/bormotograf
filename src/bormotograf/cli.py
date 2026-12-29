@@ -334,7 +334,7 @@ def _main():
 
     if args.command == "update":
         sys.exit(_update(parser, args))
-    update.notify(installed_version())
+    update.notify(installed_version(), args.command)
     code = COMMANDS[args.command](parser, args)
     if code is not None:
         sys.exit(code)

@@ -44,6 +44,17 @@ class UpdateTest(unittest.TestCase):
                 update.notify("0.2.0")
             self.assertEqual("bormo update" in err.getvalue(), shown, latest)
 
+    def test_notify_silent_in_followed_output(self):
+        """chat и live, которые читает агент, о новой версии не пишут, остальные команды и терминал - да (#268)."""
+        for command, terminal, shown in (("chat", False, False), ("live", False, False), ("chat", True, True),
+                                         ("live", True, True), ("say", False, True), ("devices", False, True)):
+            err = io.StringIO()
+            err.isatty = lambda terminal=terminal: terminal
+            with mock.patch.object(update, "cached", return_value=(update.time.time(), "0.3.0")), \
+                    mock.patch.object(update, "check_period", return_value=86400), redirect_stderr(err):
+                update.notify("0.2.0", command)
+            self.assertEqual("bormo update" in err.getvalue(), shown, (command, terminal))
+
     def test_period_units(self):
         p = update.period_seconds
         self.assertEqual((p("12h"), p("3d"), p("2w"), p("1m"), p("0"), p("1.5D")),

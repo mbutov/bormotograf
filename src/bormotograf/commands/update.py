@@ -37,6 +37,7 @@ UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400}  # m - меся
 PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
 TIMEOUT_S = 10  # проверка в фоне, команду не держит
 FETCH_TIMEOUT_S = 30
+FOLLOWED = ("chat", "live")  # вывод читает агент: в нём только фразы (#268)
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -117,9 +118,10 @@ def set_check_period(text):
     return 0
 
 
-def notify(current):
+def notify(current, command=None):
     """Напомнить о новой версии из кэша; устаревший кэш обновить в фоне.
 
+    Команде command из FOLLOWED с выводом не в терминал - не напоминать.
     Возвращает поток проверки или None (для тестов).
     """
     period_s = check_period()
@@ -132,6 +134,8 @@ def notify(current):
         thread.start()
     if (not isinstance(new, str) or not parse_version(new) or not parse_version(current)
             or parse_version(new) <= parse_version(current)):
+        return thread
+    if command in FOLLOWED and not sys.stderr.isatty():
         return thread
     print(f"# доступна bormotograf {new} (установлена {current}), что нового - {CHANGES}\n"
           f"# обновить: bormo update, не проверять: bormo update --check-period 0", file=sys.stderr, flush=True)
