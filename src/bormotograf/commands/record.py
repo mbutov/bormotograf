@@ -629,7 +629,10 @@ def command(settings, target, feeders=None, screens_in=None):
         cmd += ["-filter_complex", ";".join(filters)]
     cmd += maps + titles
     if videos:
-        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", str(settings["crf"]), "-pix_fmt", "yuv420p"]
+        # zerolatency: иначе x264 отстаёт на десятки кадров, ffmpeg придерживает звук до видео и при остановке
+        # теряет накопленное - до 2,4 с конца разговора (#254)
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency", "-crf", str(settings["crf"]),
+                "-pix_fmt", "yuv420p"]
     if sounds:
         cmd += ["-c:a", "libopus", "-b:a", "48k"]
     return cmd + [str(target)], videos, sounds

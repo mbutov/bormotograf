@@ -145,6 +145,11 @@ class MacCommandTest(unittest.TestCase):
         self.assertNotIn("pulse", cmd)
         self.assertIn("amix=inputs=2:normalize=0", " ".join(cmd))
 
+    def test_encoder_keeps_no_frames(self):
+        """Кодировщик видео без очереди кадров: иначе при остановке терялся конец звука (#254)."""
+        cmd, _, _ = self.run_command({"video": "desktop"})
+        self.assertEqual(cmd[cmd.index("-tune") + 1], "zerolatency")
+
     def test_desktop_is_main_screen(self):
         """Весь рабочий стол avfoundation не склеивает: сохранённый "desktop" - основной экран."""
         cmd, videos, _ = self.run_command({"video": "desktop"})
