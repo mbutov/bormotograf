@@ -37,7 +37,6 @@ import os
 import re
 import shutil
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -46,8 +45,8 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from ..core import models
-from ..system import audio, native, wayland
+from ..core import models, programs
+from ..system import audio, ffinput, native, wayland
 from ..voice import playback
 from ..voice.audiofile import MIC_TRACK, MIX_TRACK, THEM_TRACK
 
@@ -213,7 +212,7 @@ def can_capture_screen():
         return wayland.problem()
     if not os.environ.get("DISPLAY"):
         return "нет графического сеанса (DISPLAY)"
-    if not shutil.which("xrandr"):
+    if not programs.which("xrandr"):
         return "нет xrandr: поставьте пакет xorg-xrandr (Arch) или x11-xserver-utils (Debian, Ubuntu)"
     return None
 
@@ -381,7 +380,7 @@ def audio_inputs(settings):
 def input_queue():
     """-thread_queue_size у входов: в ffmpeg 9.1 эту опцию у входов убрали."""
     try:
-        text = subprocess.run(["ffmpeg", "-hide_banner", "-h", "full"], capture_output=True, text=True, check=False).stdout
+        text = subprocess.run([programs.path("ffmpeg"), "-hide_banner", "-h", "full"], capture_output=True, text=True, check=False).stdout
     except OSError:
         return []
     return ["-thread_queue_size", "1024"] if "queued packets from the demuxer" in text else []
@@ -402,10 +401,10 @@ def _device_failed(feeder, conn, error):
 
 
 class Feeder:
-    """Windows и macOS: звук устройства (помощник bormotograf) в ffmpeg по локальному TCP (или в sink -
-    avrecord).
+    """Windows и macOS: звук устройства (помощник bormotograf) в ffmpeg (ffinput) или в sink -
+    avrecord.
 
-    ffmpeg подключается к порту как к входу f32le. Отсчёт звука в ffmpeg
+    ffmpeg подключается к нему как к входу f32le. Отсчёт звука в ffmpeg
     начинается с первого байта, а устройство открывается позже начала видео,
     поэтому сначала уходит тишина длиной в эту задержку: звук не отстаёт от
     экрана. Тишину на выходе помощник сам заполняет нулями, дорожка
@@ -417,19 +416,18 @@ class Feeder:
 
     def __init__(self, device, sink=None):
         self.device, self.sink = device, sink
-        self.server = None if sink else socket.create_server(("127.0.0.1", 0))
-        self.port = self.server.getsockname()[1] if self.server else None
+        self.server = None if sink else ffinput.Listener()
         self.stop = threading.Event()
         self.error = None
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
 
     def url(self):
-        return f"tcp://127.0.0.1:{self.port}"
+        return self.server.url
 
     def run(self):
         try:
-            conn = self.sink or self.server.accept()[0]
+            conn = self.sink or self.server.accept()
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
             with conn:
@@ -457,10 +455,12 @@ class Feeder:
     def close(self):
         self.stop.set()
         self.thread.join(timeout=2)
+        if self.server:  # ffmpeg так и не подключился: поток ещё ждёт его
+            self.server.close()
 
 
 class JournalFeeder:
-    """Звук из журнала фонового процесса в ffmpeg по локальному TCP.
+    """Звук из журнала фонового процесса в ffmpeg (ffinput).
 
     Читает журнал с того сэмпла, что звучал в момент подключения ffmpeg
     (общие часы журналов): микрофон и собеседник не расходятся. Пропал журнал
@@ -470,8 +470,7 @@ class JournalFeeder:
 
     def __init__(self, path, device, sink=None):
         self.path, self.device, self.sink = path, device, sink
-        self.server = None if sink else socket.create_server(("127.0.0.1", 0))
-        self.port = self.server.getsockname()[1] if self.server else None
+        self.server = None if sink else ffinput.Listener()
         self.stop = threading.Event()
         self.error = None
         self.switched = False
@@ -479,13 +478,13 @@ class JournalFeeder:
         self.thread.start()
 
     def url(self):
-        return f"tcp://127.0.0.1:{self.port}"
+        return self.server.url
 
     def run(self):
         from ..system import journal
 
         try:
-            conn = self.sink or self.server.accept()[0]
+            conn = self.sink or self.server.accept()
             with Feeder.lock:
                 Feeder.started = Feeder.started or time.monotonic()
                 JournalFeeder.wall = getattr(JournalFeeder, "wall", None) or time.time()
@@ -549,6 +548,8 @@ class JournalFeeder:
     def close(self):
         self.stop.set()
         self.thread.join(timeout=2)
+        if self.server:  # ffmpeg так и не подключился: поток ещё ждёт его
+            self.server.close()
 
 
 def hold_sources(settings):
@@ -589,7 +590,7 @@ def command(settings, target, feeders=None, screens_in=None):
     videos = [s[:5] for s in screens_in] if screens_in else video_inputs(settings)
     sounds = audio_inputs(settings)
     queue = input_queue()
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n"]
+    cmd = [programs.path("ffmpeg"), "-hide_banner", "-loglevel", "error", "-stats", "-n"]
     filters = []
     for i, (name, w, h, x, y) in enumerate(videos):
         size = f"{w // 2 * 2}x{h // 2 * 2}"  # x264 с yuv420p требует чётных размеров: теряется не больше пикселя
@@ -753,7 +754,7 @@ def wait(proc, feeders):
 
 
 def need_ffmpeg():
-    if shutil.which("ffmpeg"):
+    if programs.which("ffmpeg"):
         return
     if WINDOWS:
         raise SystemExit("нет ffmpeg: winget install Gyan.FFmpeg, затем новое окно терминала")
@@ -954,7 +955,7 @@ class _Session:
             self.feeders = [JournalFeeder(journals[label], device, sink)
                             for (label, device, _), sink in zip(self.sounds, sinks)]
             threading.Thread(target=self._keep, daemon=True).start()
-        elif WINDOWS or MACOS:  # ffmpeg звук выхода сам не пишет - звук даёт bormo по TCP
+        elif WINDOWS or MACOS:  # ffmpeg звук выхода сам не пишет - звук даёт bormo (ffinput)
             self.feeders = [Feeder(device, sink) for (_, device, _), sink in zip(self.sounds, sinks)]
         if not self.use_av:
             self._prepare_ffmpeg()

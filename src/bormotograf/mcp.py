@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .commands.report import BUG_FIELDS, IDEA_FIELDS
+from .core import programs
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LISTEN_IDLE_S = 300
@@ -553,7 +554,7 @@ class Stream:
 
 class Server:
     def __init__(self, command=None, write=None, cwd=None):
-        self.command = command or [sys.executable, "-m", "bormotograf.cli"]
+        self.command = command or programs.python("bormotograf.cli")
         self.write = write or self._stdout
         self.cwd = cwd
         self.lock = threading.Lock()

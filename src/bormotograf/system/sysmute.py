@@ -14,6 +14,8 @@ unmute ID` (её запускает сторож или следующий за�
 import ctypes
 import sys
 
+from ..core import programs
+
 
 def supported():
     return sys.platform in ("win32", "darwin")
@@ -28,7 +30,7 @@ def set_muted(device_id, muted):
 
 
 def unmute_command(device_id):
-    return [sys.executable, "-m", "bormotograf.system.sysmute", "unmute", str(device_id)]
+    return programs.python("bormotograf.system.sysmute", "unmute", str(device_id))
 
 
 def get_volume(device_id):
@@ -40,7 +42,7 @@ def set_volume(device_id, value):
 
 
 def volume_command(device_id, value):
-    return [sys.executable, "-m", "bormotograf.system.sysmute", "volume", str(device_id), f"{value:.4f}"]
+    return programs.python("bormotograf.system.sysmute", "volume", str(device_id), f"{value:.4f}")
 
 
 def _backend():

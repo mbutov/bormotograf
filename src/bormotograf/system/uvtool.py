@@ -7,17 +7,18 @@
 
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from ..core import programs
 
 PYTORCH_CPU = "https://download.pytorch.org/whl/cpu"
 
 
 def find_uv():
     """Путь к uv: из PATH или из обычных мест установки (~/.local/bin, ~/.cargo/bin); нет - None."""
-    found = shutil.which("uv")
+    found = programs.which("uv")
     if found:
         return found
     name = "uv.exe" if sys.platform == "win32" else "uv"

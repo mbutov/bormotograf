@@ -27,6 +27,8 @@ import sys
 import threading
 import time
 
+from ..core import programs
+
 # Windows: дочерние процессы без своих окон консоли
 NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 PING_S = 2.0
@@ -227,7 +229,7 @@ class Supervisor:
 
 
 def _capture_cmd(kind, spec, host, path, flags=()):
-    cmd = [sys.executable, "-m", "bormotograf.service.capture", kind, path]
+    cmd = programs.python("bormotograf.service.capture", kind, path)
     if spec:
         cmd += ["--spec", spec]
     if host:
@@ -240,7 +242,8 @@ def _capture_cmd(kind, spec, host, path, flags=()):
 def kill_tree(proc):
     """Убить процесс с потомками: в Windows python.exe окружения - запускатель настоящего."""
     if sys.platform == "win32":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, **NO_WINDOW)
+        subprocess.run([str(programs.system32("taskkill.exe")), "/T", "/F", "/PID", str(proc.pid)], capture_output=True,
+                       check=False, **NO_WINDOW)
     else:
         proc.kill()
 
@@ -335,7 +338,7 @@ def main():
         print(f"# сторож: удалила журналы звука прошлых запусков: {len(stale)}", file=sys.stderr, flush=True)
 
     idle = sys.argv[1:]  # --idle N - рабочему процессу
-    cmd = [sys.executable, "-m", "bormotograf.cli", "serve", "--foreground", *idle]
+    cmd = programs.python("bormotograf.cli", "serve", "--foreground", *idle)
     sup = Supervisor(cmd, models.home() / "server.json")
     own = models.home() / "supervisor.json"
     models.write_json(own, {"pid": os.getpid(), "port": sup.port, "key": sup.key}, private=True)

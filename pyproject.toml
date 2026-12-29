@@ -146,7 +146,7 @@ layers = [
     "mute",
     "audio",
     "remote",
-    "native : journal : sysmute : wayland : procs : ssh : uvtool",
+    "native : journal : sysmute : wayland : procs : ssh : uvtool : ffinput",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

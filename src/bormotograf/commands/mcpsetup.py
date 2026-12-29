@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from ..core import models
+from ..core import models, programs
 from . import agentscan
 
 NAME = "bormo"
@@ -39,7 +39,7 @@ def program():
     argv0 = Path(sys.argv[0]) if sys.argv and sys.argv[0] else None
     if argv0 is not None and argv0.stem == NAME:
         return str(argv0.absolute())
-    return shutil.which(NAME) or NAME
+    return programs.which(NAME) or NAME
 
 
 def _appdata():
@@ -121,7 +121,7 @@ def _text_has(path, pattern):
 # Агенты: название -> (как показать, есть ли он здесь, зарегистрирован ли bormo, способ)
 
 def _present_cli(command):
-    return lambda: shutil.which(command) is not None
+    return lambda: programs.which(command) is not None
 
 
 def _registered_claude_code():
@@ -161,11 +161,11 @@ AGENTS = {
     "claude-code": ("Claude Code", _present_cli("claude"), _registered_claude_code),
     "codex": ("Codex", _present_cli("codex"), _registered_codex),
     "gemini": ("Gemini CLI", _present_cli("gemini"), _registered_gemini),
-    "opencode": ("OpenCode", lambda: shutil.which("opencode") is not None
+    "opencode": ("OpenCode", lambda: programs.which("opencode") is not None
                  or (Path.home() / ".config" / "opencode").is_dir(), _registered_opencode),
     "vscode": ("VS Code", _present_cli("code"), _registered_vscode),
     "claude-desktop": ("Claude Desktop", lambda: _claude_desktop_config().parent.is_dir(), _registered_claude_desktop),
-    "cursor": ("Cursor", lambda: (Path.home() / ".cursor").is_dir() or shutil.which("cursor") is not None,
+    "cursor": ("Cursor", lambda: (Path.home() / ".cursor").is_dir() or programs.which("cursor") is not None,
                _registered_cursor),
 }
 
@@ -263,19 +263,19 @@ def _edit_json(path, title, section, entry):
 def _register(name, title, bormo):
     entry = {"command": bormo, "args": ["mcp"]}
     if name == "claude-code":
-        return _run([shutil.which("claude"), "mcp", "add", "--scope", "user", NAME, "--", bormo, "mcp"], title)
+        return _run([programs.which("claude"), "mcp", "add", "--scope", "user", NAME, "--", bormo, "mcp"], title)
     if name == "codex":
-        return _run([shutil.which("codex"), "mcp", "add", NAME, "--", bormo, "mcp"], title)
+        return _run([programs.which("codex"), "mcp", "add", NAME, "--", bormo, "mcp"], title)
     if name == "gemini":
-        return _run([shutil.which("gemini"), "mcp", "add", "--scope", "user", NAME, bormo, "mcp"], title)
+        return _run([programs.which("gemini"), "mcp", "add", "--scope", "user", NAME, bormo, "mcp"], title)
     if name == "opencode":
-        opencode = shutil.which("opencode")
+        opencode = programs.which("opencode")
         if opencode is None:
             snippet = json.dumps({"mcp": {NAME: {"type": "local", "command": [bormo, "mcp"]}}}, ensure_ascii=False)
             return False, f"MCP в {title}: команды opencode нет, добавьте в opencode.json: {snippet}"
         return _run([opencode, "mcp", "add", "--global", NAME, "--", bormo, "mcp"], title)
     if name == "vscode":
-        return _run([shutil.which("code"), "--add-mcp", json.dumps({"name": NAME, **entry}, ensure_ascii=False)],
+        return _run([programs.which("code"), "--add-mcp", json.dumps({"name": NAME, **entry}, ensure_ascii=False)],
                     title)
     if name == "claude-desktop":
         return _edit_json(_claude_desktop_config(), title, "mcpServers", entry)

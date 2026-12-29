@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 
 from .. import PACKAGE_DIR
-from ..core import models
+from ..core import models, programs
 from . import agentscan
 
 MCPB_URL = "https://github.com/mbutov/bormotograf/releases/latest/download/bormotograf.mcpb"
@@ -227,7 +227,7 @@ def _refresh(folder, real, version, source, current):
 def _claude_dir():
     """Каталог настроек Claude Code, если он здесь есть (или claude в PATH), иначе None."""
     folder = Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude"
-    return folder if folder.is_dir() or shutil.which("claude") else None
+    return folder if folder.is_dir() or programs.which("claude") else None
 
 
 def install_dirs():
@@ -291,13 +291,13 @@ def update():
         updated |= refreshed
     plugin = agentscan.claude_plugin()
     if plugin:
-        claude = shutil.which("claude")
+        claude = programs.which("claude")
         marketplace = plugin[0].partition("@")[2] or "bormotograf"
         _run([claude, "plugin", "marketplace", "update", marketplace], "каталог плагинов Claude Code")
         lines.append(_run([claude, "plugin", "update", plugin[0]], "плагин Claude Code"))
         updated = True
     if agentscan.gemini_extension():
-        gemini = shutil.which("gemini")
+        gemini = programs.which("gemini")
         lines.append(_run([gemini, "extensions", "update", agentscan.NAME], "расширение Gemini CLI") if gemini
                      else "расширение Gemini CLI: обновить - gemini extensions update bormo")
         updated = True

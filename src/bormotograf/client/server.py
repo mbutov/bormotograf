@@ -40,7 +40,7 @@ import sys
 import time
 from pathlib import Path
 
-from ..core import models
+from ..core import models, programs
 
 IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
@@ -192,7 +192,7 @@ def asr_key(asr):
 
 def _spawn(idle_min=None):
     trim(log_path())
-    cmd = [sys.executable, "-m", "bormotograf.client.supervisor"]  # сторож запустит рабочий процесс
+    cmd = programs.python("bormotograf.client.supervisor")  # сторож запустит рабочий процесс
     if idle_min:
         cmd += ["--idle", f"{idle_min:g}"]
     if sys.platform == "darwin":  # микрофон и звук выхода - с разрешения Бормотограф.app, а не терминала (#110)

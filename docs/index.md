@@ -2077,8 +2077,8 @@ openspec init --scope global --tools claude
   `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
 * `client` - клиент фонового процесса и сторож: `server`, `supervisor`;
 * `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
-  `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`;
-* `core` - основа: `models`, `config`, `pcm`, `testing`.
+  `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
+* `core` - основа: `models`, `config`, `pcm`, `programs`, `testing`.
 
 Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
 сверху вниз.

@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ..core import programs
+
 NAMES = ("bormo", "bormotograf")
 PYTHON_ARG_OPTIONS = ("-X", "-W")  # параметры Python со значением отдельным словом
 
@@ -103,10 +105,11 @@ def is_mcp(exe, cmdline):
 def processes():
     """[(pid, ppid, программа, командная строка)] процессов этого пользователя."""
     if sys.platform == "win32":
+        powershell = str(programs.system32("WindowsPowerShell", "v1.0", "powershell.exe"))
         # процессы других пользователей без повышения прав приходят без командной строки
         script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | "
                   "Select-Object ProcessId,ParentProcessId,Name,CommandLine | ConvertTo-Json -Compress")
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", script], capture_output=True,
+        out = subprocess.run([powershell, "-NoProfile", "-Command", script], capture_output=True,
                              timeout=60, check=False).stdout.decode("utf-8", errors="replace")
         rows = json.loads(out or "[]")
         if isinstance(rows, dict):

@@ -63,6 +63,7 @@ import uuid
 
 import numpy as np
 
+from ..core import programs
 from ..system import journal
 from ..voice import echo, stt
 
@@ -95,7 +96,7 @@ class Capture:
     """Процесс захвата: закрытый stdin - сигнал закончить."""
 
     def __init__(self, kind, spec, host, path, flags=()):
-        cmd = [sys.executable, "-m", "bormotograf.service.capture", kind, str(path)]
+        cmd = programs.python("bormotograf.service.capture", kind, str(path))
         if spec:
             cmd += ["--spec", spec]
         if host:

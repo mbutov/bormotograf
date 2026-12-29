@@ -8,10 +8,11 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from ..core import programs
 
 NAME = "bormo"
 SKILL_NAME = re.compile(r"^name:\s*\"?([\w-]+)\"?\s*$", re.M)
@@ -38,7 +39,7 @@ def is_ours(path):
 
 def claude_plugin():
     """Плагин bormo в Claude Code: (id, версия) или None; claude нет или он не ответил - None."""
-    claude = shutil.which("claude")
+    claude = programs.which("claude")
     if not claude:
         return None
     try:

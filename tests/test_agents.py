@@ -103,7 +103,7 @@ class AgentsTest(unittest.TestCase):
     def test_install_shared_and_claude(self):
         """--install (#175): копия скилла в общий каталог и в каталог Claude Code, повтор ничего не меняет."""
         (self.home / ".claude").mkdir()
-        with mock.patch.object(agents.shutil, "which", return_value=None):
+        with mock.patch.object(agents.programs, "which", return_value=None):
             lines = agents.install()
             for folder in (".agents", ".claude"):
                 skill = self.home / folder / "skills" / "bormo" / "SKILL.md"
@@ -119,7 +119,7 @@ class AgentsTest(unittest.TestCase):
         self.write(old, "bormo", "0.10.0", "старый")
         foreign = self.home / ".claude" / "skills" / "bormo" / "SKILL.md"
         self.write(foreign, "другой", "0.1.0", "чужой")
-        with mock.patch.object(agents.shutil, "which", return_value=None):
+        with mock.patch.object(agents.programs, "which", return_value=None):
             lines = agents.install()
         self.assertIn("новый", old.read_text(encoding="utf-8"))
         self.assertIn("чужой", foreign.read_text(encoding="utf-8"))
@@ -127,11 +127,11 @@ class AgentsTest(unittest.TestCase):
         self.assertTrue(any("другой скилл" in line for line in lines))
 
     def test_install_without_claude_or_with_plugin(self):
-        with mock.patch.object(agents.shutil, "which", return_value=None):
+        with mock.patch.object(agents.programs, "which", return_value=None):
             agents.install()  # Claude Code нет - только общий каталог
         self.assertFalse((self.home / ".claude").exists())
         (self.home / ".claude").mkdir()
-        with mock.patch.object(agents.shutil, "which", return_value=None), \
+        with mock.patch.object(agents.programs, "which", return_value=None), \
                 mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.13.0")):
             lines = agents.install()
         self.assertFalse((self.home / ".claude" / "skills" / "bormo").exists())  # скилл даёт плагин
@@ -142,7 +142,7 @@ class AgentsTest(unittest.TestCase):
         (self.home / ".agents" / "skills").mkdir(parents=True)
         (self.home / ".claude").mkdir()
         (self.home / ".claude" / "skills").symlink_to(self.home / ".agents" / "skills")
-        with mock.patch.object(agents.shutil, "which", return_value=None):
+        with mock.patch.object(agents.programs, "which", return_value=None):
             lines = agents.install()
         self.assertEqual(sum(line.startswith("скилл поставлен") for line in lines), 1)
 
@@ -171,7 +171,7 @@ class AgentsTest(unittest.TestCase):
         calls = []
         with mock.patch.object(agentscan, "desktop_extension", return_value="0.7.1"), \
                 mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.12.0")), \
-                mock.patch.object(agents.shutil, "which", return_value="/bin/claude"), \
+                mock.patch.object(agents.programs, "which", return_value="/bin/claude"), \
                 mock.patch.object(agents, "_run", side_effect=lambda cmd, label: calls.append(cmd) or f"{label}: ок"):
             lines = agents.update()
         self.assertEqual(calls, [["/bin/claude", "plugin", "marketplace", "update", "bormotograf"],
