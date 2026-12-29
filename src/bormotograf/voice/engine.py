@@ -1,5 +1,7 @@
 """Модели sherpa-onnx в помощнике: синтез, распознавание, отпечатки голоса (#233, #234).
 
+Тем же обменом (Engine) пользуется подавитель эха (echo.py), только без модели.
+
 Помощник (native/bormotograf/src/voice) загружает модель один раз и отвечает на запросы, пока
 открыт его stdin. Модель считает библиотека sherpa-onnx: помощник открывает её файл из пакета
 sherpa-onnx-core, в сам помощник она не входит.
@@ -56,12 +58,12 @@ class Engine:
     """Модель в помощнике: один запрос - один ответ.
 
     Помощник упал на запросе или завис - ошибка с причиной (SystemExit, "what: причина"), следующий
-    запрос запустит его заново. Срок ответа - ANSWER_S и ещё byte_s на байт запроса.
+    запрос запустит его заново. Срок ответа - answer_s и ещё byte_s на байт запроса.
     value - что помощник сказал о модели: частота звука, размер отпечатка.
     """
 
-    def __init__(self, cmd, what, byte_s):
-        self.cmd, self.what, self.byte_s = cmd, what, byte_s
+    def __init__(self, cmd, what, byte_s, answer_s=ANSWER_S):
+        self.cmd, self.what, self.byte_s, self.answer_s = cmd, what, byte_s, answer_s
         self.late = None  # срок, который помощник не выдержал, с
         self.proc = self.errors = None
         self.lock = threading.Lock()
@@ -92,7 +94,7 @@ class Engine:
         with self.lock:
             if self.proc is None:
                 self._start()
-            with self._deadline(ANSWER_S + len(data) * self.byte_s):
+            with self._deadline(self.answer_s + len(data) * self.byte_s):
                 try:
                     self.proc.stdin.write(header.encode() + b"\n")
                     self.proc.stdin.write(data)
@@ -112,7 +114,7 @@ class Engine:
         self.late = None
         self.errors = tempfile.TemporaryFile()
         self.proc = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.errors)
-        with self._deadline(ANSWER_S):
+        with self._deadline(self.answer_s):
             self.value = int(self._answer()[1])
 
     @contextlib.contextmanager

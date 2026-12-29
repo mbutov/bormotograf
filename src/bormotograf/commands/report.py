@@ -222,7 +222,7 @@ def _packages():
     from importlib.metadata import version as installed
 
     found = []
-    for name in ("bormotograf-native", "sherpa-onnx", "av", "livekit", "huggingface-hub", "torch"):
+    for name in ("bormotograf-native", "sherpa-onnx-core", "av", "huggingface-hub", "torch"):
         try:
             found.append(f"{name} {installed(name)}")
         except PackageNotFoundError:

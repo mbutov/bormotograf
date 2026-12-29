@@ -134,13 +134,12 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Остальные библиотеки ограничений не добавляют:
 
-* sherpa-onnx, livekit (подавитель эха WebRTC AEC3), huggingface_hub -
-  Apache 2.0.
+* sherpa-onnx, huggingface_hub - Apache 2.0.
 * PyAV (только в macOS, запись `bormo record`) - BSD.
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
   windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
   rubato, serde, futures, mio, fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
-  libopus и ogg - BSD, libloading - ISC.
+  libopus, ogg и sonora (подавитель эха WebRTC AEC3) - BSD, libloading - ISC.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 

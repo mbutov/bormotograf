@@ -15,7 +15,7 @@
 
 Эхо собеседника: без наушников звук выхода из динамиков попадает в микрофон.
 Если на той же машине слушается и выход, микрофон перед нарезкой на фразы
-проходит через подавитель эха WebRTC AEC3 (пакет livekit): звук выхода берётся
+проходит через подавитель эха WebRTC AEC3 (помощник bormotograf): звук выхода берётся
 из его журнала по общим часам и вычитается. Речь пользователя поверх
 собеседника при этом остаётся, а не выбрасывается вместе с эхом.
 
@@ -289,6 +289,12 @@ class Source:
             self.volume = micvolume.SystemVolume(self.key[1], self.key[2],
                                                  note=lambda text: self.hub.source_note(self, text))
         state = _ReadState(self._segmenter())
+        try:
+            self._read(state)
+        finally:
+            state.drop_canceller()
+
+    def _read(self, state):
         while not self.stop.is_set():
             data = self.reader.read()
             for note in self.reader.notes():
@@ -340,10 +346,28 @@ class Source:
         reference = ("out", out, out.path) if out else ("said", None, None) if said else None
         if reference != state.paired:  # выход начали или перестали слушать, агент заговорил
             state.paired = reference
-            state.canceller = self.hub.echo_canceller() if reference and self.hub.echo_canceller else None
+            state.drop_canceller()
+            state.canceller = self._new_canceller() if reference and self.hub.echo_canceller else None
             self.ref = journal.Reader(out.path, rate=stt.RATE) if state.canceller and out else None
             self.ref_t = self.ref_index = None
         self.aec = reference[0] if state.canceller else None
+
+    def _new_canceller(self):
+        """Подавитель; None - не запустился: слушать дальше без него, как без образца."""
+        try:
+            return self.hub.echo_canceller()
+        except SystemExit as e:
+            print(f"# {self.kind}: {e}, слушаю без подавителя эха", file=sys.stderr, flush=True)
+            return None
+
+    def _cancel(self, state, chunk, ref):
+        """Звук без эха; подавитель отказал - звук как есть, до следующей смены образца."""
+        try:
+            return state.canceller.process(chunk, ref)
+        except SystemExit as e:
+            print(f"# {self.kind}: {e}, слушаю без подавителя эха", file=sys.stderr, flush=True)
+            state.drop_canceller()
+            return chunk
 
     def _process(self, state):
         """Целые кадры накопленного звука: вычесть образец и отдать нарезчику."""
@@ -358,7 +382,7 @@ class Source:
         chunk, ref = state.buf[:whole], None
         if state.canceller:
             ref = self._reference(start, whole)
-            chunk = state.canceller.process(chunk, ref)
+            chunk = self._cancel(state, chunk, ref)
         self._push(state, start, chunk, ref)
         state.buf = state.buf[whole:]
         # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
@@ -540,7 +564,13 @@ class _ReadState:
 
     def wake(self, seg):
         """Снова нужны фразы: нарезка с этого места, подавитель - заново."""
-        self.idle, self.seg, self.canceller, self.paired = False, seg, None, None
+        self.drop_canceller()
+        self.idle, self.seg, self.paired = False, seg, None
+
+    def drop_canceller(self):
+        canceller, self.canceller = self.canceller, None
+        if canceller:
+            canceller.close()
 
 
 class Hub:
@@ -551,7 +581,7 @@ class Hub:
     alive() и close().
     """
 
-    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller="default", adopt=(),
+    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller=echo.EchoCanceller, adopt=(),
                  embed=None, on_interrupt=None):
         """adopt - захваты, которые уже идут у сторожа (после перезапуска рабочего процесса);
         embed(samples) -> нормированный отпечаток голоса фразы (для подписки с voice);
@@ -562,7 +592,7 @@ class Hub:
         self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
         self.speech_subs = {}  # ключ источника -> {id подписки: send}: начало и конец речи
         self.start_capture = start_capture or default_capture()
-        self.echo_canceller = echo.default_canceller() if echo_canceller == "default" else echo_canceller
+        self.echo_canceller = echo_canceller  # None - без подавителя
         self.lock = threading.Lock()
         self.embed_lock = threading.Lock()  # отпечатки считают поток фраз и подписка
         self.sources = {}  # ключ -> Source

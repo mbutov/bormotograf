@@ -65,7 +65,6 @@ def barge_in(raw, after, ref):
     return None
 
 
-@unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RoomEchoTest(unittest.TestCase):
     def run_room(self, room, near=None):
         ref = agent()
@@ -157,7 +156,6 @@ class RoomEchoTest(unittest.TestCase):
                     self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
 
 
-@unittest.skipUnless(echo.default_canceller(), "нет пакета livekit")
 class RecordingRoomTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record: звук собеседников вычитается в любой комнате."""
 

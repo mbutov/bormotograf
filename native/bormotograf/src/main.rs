@@ -38,6 +38,7 @@
 //! * `bormotograf split --library ФАЙЛ --vad ФАЙЛ` - где в записи из stdin речь, в voice/split.rs (#234)
 //! * `bormotograf voiceprint --library ФАЙЛ --model ФАЙЛ` - отпечатки голоса фраз из stdin,
 //!   в voice/voiceprint.rs (#234)
+//! * `bormotograf echo` - микрофон без звука динамиков: оба - в stdin, в voice/echo.rs (#234)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
@@ -115,7 +116,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -333,6 +334,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("recognize") => voice::recognize::run(&args[1..]),
         Some("split") => voice::split::run(&args[1..]),
         Some("voiceprint") => voice::voiceprint::run(&args[1..]),
+        Some("echo") => voice::echo::run(&args[1..]),
         Some("listen") => {
             let (rate, output) = parse_listen(&args[1..])?;
             listen_here(rate, output)

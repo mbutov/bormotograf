@@ -47,10 +47,8 @@ description: "Модели, библиотеки и статьи, на кото�
   распознавания, синтеза и отпечатков голоса на процессоре.
   Модели в формате ONNX bormo скачивает с Hugging Face (`csukuangfj`),
   а если он недоступен - из релизов sherpa-onnx.
-* [LiveKit Python SDK](https://github.com/livekit/python-sdks) - пакет
-  `livekit`, из него взят модуль обработки звука WebRTC
-  ([AudioProcessingModule](https://docs.livekit.io/reference/python/livekit/rtc/apm.html)):
-  подавитель эха в `chat`, `live` и в расшифровке записи.
+* [sonora](https://github.com/dignifiedquire/sonora) - обработка звука WebRTC,
+  перенесённая на Rust: подавитель эха в `chat`, `live` и в расшифровке записи.
 * [WebRTC AEC3](https://webrtc.googlesource.com/src/+/refs/heads/main/modules/audio_processing/aec3/) -
   сам подавитель эха.
   По его
@@ -113,7 +111,7 @@ description: "Модели, библиотеки и статьи, на кото�
   В bormo начало ответа поэтому отсеивается ещё и по тексту.
 * [Chrome neural echo cancellation](https://webrtchacks.com/chrome-neural-echo-cancellation/)
   (webrtcHacks) - эта нейросетевая оценка закрыта и другим пользователям
-  libwebrtc (значит, и пакету livekit) не достаётся, а сам AEC3 развивать не
+  libwebrtc (значит, и крейту sonora) не достаётся, а сам AEC3 развивать не
   будут: предел подавителя в bormo.
 * [Benchmarking Speaker Embedders in the Sub-Second Regime](https://arxiv.org/abs/2611.09516) -
   фраза короче целого речевого отрезка ухудшает отпечатки всех пяти

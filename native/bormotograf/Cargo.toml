@@ -2,7 +2,7 @@
 name = "bormotograf"
 version = "0.22.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.91"
 description = "Нативный помощник bormotograf: то, что требует API операционной системы"
 license = "Apache-2.0"
 repository = "https://github.com/mbutov/bormotograf"
@@ -27,6 +27,8 @@ mp3lame-encoder = "0.3.0"
 fancy-regex = "0.22.0"
 # голоса Piper (#233): sherpa-onnx загружается при запуске, а не входит в помощник
 libloading = "0.9.1"
+# подавитель эха (#234): WebRTC AEC3 на чистом Rust
+sonora = "0.3.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # звук (#224, #232): протокол PulseAudio на Rust, без libpulse - пакет manylinux2014 работает на

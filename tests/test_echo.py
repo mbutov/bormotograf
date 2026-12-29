@@ -37,7 +37,6 @@ class EchoTest(unittest.TestCase):
         self.assertEqual(drop_echo([(0.0, 3.0, "Привет")], [(0.0, 3.0, "Привет")]), [])
 
 
-@unittest.skipUnless(__import__("bormotograf.voice.echo", fromlist=["echo"]).default_canceller(), "нет пакета livekit")
 class CancelEchoTest(unittest.TestCase):
     """Дорожка микрофона записи bormo record очищается от звука собеседников."""
 
@@ -69,6 +68,20 @@ class CancelEchoTest(unittest.TestCase):
         for t in (0.3, 2.0):
             a, b = int((t + 0.05) * stt.RATE), int((t + 0.5) * stt.RATE)
             self.assertGreater(stt.level_db(clean[a:b]), stt.level_db(mic[a:b]) - 4, t)
+
+    def test_long_record(self):
+        """Запись идёт помощнику кусками: длина любая, и на стыках кусков эхо вычитается."""
+        from bormotograf.voice import echo, stt
+
+        n = 2 * echo.AEC_BLOCK + 77
+        out = np.random.default_rng(1).normal(0, 0.1, n).astype(np.float32)
+        delay = int(0.05 * stt.RATE)
+        mic = np.zeros_like(out)
+        mic[delay:] = out[:-delay] * 0.3
+        clean = echo.cancel_echo(mic, out)
+        self.assertEqual(len(clean), n)
+        joint = slice(echo.AEC_BLOCK - 1600, echo.AEC_BLOCK + 1600)
+        self.assertLess(stt.level_db(clean[joint]), stt.level_db(mic[joint]) - 20)
 
     def test_silent_out_unchanged(self):
         from bormotograf.voice.echo import cancel_echo

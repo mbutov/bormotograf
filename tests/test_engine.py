@@ -70,7 +70,7 @@ class PiperTest(unittest.TestCase):
 
     def test_hung_helper_stopped_and_next_phrase_restarts(self):
         """Модель зависла: ошибка у одной фразы, очередь не стоит (#264)."""
-        with (mock.patch.object(engine, "ANSWER_S", 0.3), mock.patch.object(self.voice.engine, "byte_s", 0),
+        with (mock.patch.object(self.voice.engine, "answer_s", 0.3), mock.patch.object(self.voice.engine, "byte_s", 0),
               self.assertRaises(SystemExit) as stop):
             self.voice("зависла")
         self.assertIn("синтез: модель не ответила за", str(stop.exception))
