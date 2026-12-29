@@ -225,7 +225,7 @@ mod tests {
         let file = encode(&tone, 22050).unwrap();
         let trims = super::super::mp4::read(&mut std::io::Cursor::new(file)).unwrap();
         assert_eq!(trims.len(), 1);
-        assert!(trims[0].skip > 0.0);
-        assert!((trims[0].length.unwrap() - 1.0).abs() < 1e-6);
+        assert!(trims[0][0].skip > 0.0);
+        assert!((trims[0][0].length.unwrap() - 1.0).abs() < 1e-6);
     }
 }

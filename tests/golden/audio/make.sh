@@ -33,6 +33,13 @@ cp $O/voice.ogg $O/voice-named.mp3
 head -c $(( $(wc -c < $O/phrase.mp3) / 2 )) $O/phrase.mp3 > $O/cut.mp3
 head -c $(( $(wc -c < $O/voice.ogg) / 2 )) $O/voice.ogg > $O/cut.ogg
 printf 'заметки, а не звук\n' > $O/notes.txt
+# два потока Ogg подряд, у каждого свой номер
+$F -i a.wav -ac 1 -ar 48000 -c:a libopus -b:a 32k -serial_offset 1 first.ogg
+$F -i b.wav -ac 1 -ar 48000 -c:a libopus -b:a 32k -serial_offset 7 second.ogg
+cat first.ogg second.ogg > $O/joined.ogg
+# a, b, a по 4 с; список правок переписать потом: montage.py all.m4a out/montage.m4a 4:3 0:3
+$F -i a.wav -i b.wav -i a.wav -filter_complex "[0:a]apad=whole_dur=4[x];[1:a]aresample=16000,apad=whole_dur=4[y];[x][y][2:a]concat=n=3:v=0:a=1" \
+   -ac 1 -ar 16000 -c:a aac -b:a 24k all.m4a
 # запись звонка bormo record: микрофон - фраза a с 0.5 с, собеседники - фраза b с 3.5 с
 $F -i a.wav -af adelay=500,apad=whole_dur=8 -ar 48000 -c:a libopus -b:a 24k mic.mka
 $F -i b.wav -af adelay=4500,apad=whole_dur=8 -ar 48000 -c:a libopus -b:a 24k them.mka
@@ -53,4 +60,4 @@ L="-af adelay=50000,apad=whole_dur=60"
 $F -i a.wav $L -ac 1 -ar 48000 -c:a libopus -b:a 16k -dtx 1 $O/long.ogg
 $F -i a.wav $L -ar 16000 -c:a aac -b:a 16k $O/long.m4a
 $F -i a.wav $L -ar 16000 -c:a libmp3lame -b:a 16k $O/long.mp3
-rm -f mic.mka them.mka unfinished.mka
+rm -f mic.mka them.mka unfinished.mka first.ogg second.ogg

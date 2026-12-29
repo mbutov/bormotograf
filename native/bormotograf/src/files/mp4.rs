@@ -3,7 +3,8 @@
 //! Кодировщик AAC добавляет в начало тишину (1024 отсчёта у AAC-LC, больше у
 //! HE-AAC), а в конец - добивку до целого кадра; ffmpeg пишет, сколько
 //! отрезать, в `elst`. symphonia его не читает: без него звук и отметки
-//! времени сдвинуты на 50-160 мс.
+//! времени сдвинуты на 50-160 мс. У смонтированной без перекодирования записи
+//! правок несколько: каждая - свой отрезок звука (#258).
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -17,8 +18,8 @@ const SOUND_HANDLER: &[u8; 4] = b"soun";
 /// media_time пустой правки (пауза до начала дорожки).
 const EMPTY_EDIT: i64 = -1;
 
-/// Что отрезать у звуковых дорожек, по порядку; None - файл не MP4.
-pub fn read<R: Read + Seek>(file: &mut R) -> Option<Vec<Trim>> {
+/// Отрезки звуковых дорожек по порядку (пусто - дорожка целиком); None - файл не MP4.
+pub fn read<R: Read + Seek>(file: &mut R) -> Option<Vec<Vec<Trim>>> {
     let moov = find_moov(file)?;
     let movie_scale = children(&moov)
         .find(|(kind, _)| kind == b"mvhd")
@@ -26,7 +27,7 @@ pub fn read<R: Read + Seek>(file: &mut R) -> Option<Vec<Trim>> {
     Some(
         children(&moov)
             .filter(|(kind, _)| kind == b"trak")
-            .filter_map(|(_, trak)| sound_trim(trak, movie_scale))
+            .filter_map(|(_, trak)| sound_edits(trak, movie_scale))
             .collect(),
     )
 }
@@ -68,45 +69,52 @@ fn box_header<R: Read>(file: &mut R) -> std::io::Result<([u8; 4], u64)> {
     Ok((kind, size.saturating_sub(BOX_HEADER)))
 }
 
-/// Правка звуковой дорожки trak; None - дорожка не звуковая.
-fn sound_trim(trak: &[u8], movie_scale: u32) -> Option<Trim> {
+/// Отрезки звуковой дорожки trak; None - дорожка не звуковая.
+fn sound_edits(trak: &[u8], movie_scale: u32) -> Option<Vec<Trim>> {
     let mdia = child(trak, b"mdia")?;
     let handler = child(mdia, b"hdlr")?.get(8..12)?;
     if handler != SOUND_HANDLER {
         return None;
     }
     let media_scale = child(mdia, b"mdhd").and_then(timescale);
-    let edit = child(trak, b"edts")
-        .and_then(|e| child(e, b"elst"))
-        .and_then(first_edit);
-    Some(match (edit, media_scale) {
-        (Some((duration, start)), Some(scale)) if scale > 0 && movie_scale > 0 => Trim {
-            skip: start as f64 / f64::from(scale),
-            length: (duration > 0).then(|| duration as f64 / f64::from(movie_scale)),
-        },
-        _ => Trim::default(),
+    let list = child(trak, b"edts").and_then(|e| child(e, b"elst"));
+    Some(match (list, media_scale) {
+        (Some(list), Some(scale)) if scale > 0 && movie_scale > 0 => edits(list)
+            .map(|(duration, start)| Trim {
+                skip: start as f64 / f64::from(scale),
+                length: (duration > 0).then(|| duration as f64 / f64::from(movie_scale)),
+            })
+            .collect(),
+        _ => Vec::new(),
     })
 }
 
-/// Первая непустая правка: (длительность в единицах фильма, начало в единицах дорожки).
-fn first_edit(elst: &[u8]) -> Option<(u64, i64)> {
-    let version = *elst.first()?;
-    let count = u32::from_be_bytes(elst.get(4..8)?.try_into().ok()?) as usize;
-    let entry_size = if version == 1 { 20 } else { 12 };
-    (0..count).find_map(|i| {
-        let entry = elst.get(8 + i * entry_size..8 + (i + 1) * entry_size)?;
-        let (duration, start) = if version == 1 {
-            (
-                u64::from_be_bytes(entry[..8].try_into().ok()?),
-                i64::from_be_bytes(entry[8..16].try_into().ok()?),
-            )
-        } else {
-            (
-                u64::from(u32::from_be_bytes(entry[..4].try_into().ok()?)),
-                i64::from(i32::from_be_bytes(entry[4..8].try_into().ok()?)),
-            )
-        };
-        (start != EMPTY_EDIT).then_some((duration, start))
+/// Непустые правки: (длительность в единицах фильма, начало в единицах дорожки).
+fn edits(elst: &[u8]) -> impl Iterator<Item = (u64, i64)> {
+    let entry_size = if elst.first() == Some(&1) { 20 } else { 12 };
+    let count = elst
+        .get(4..8)
+        .and_then(|bytes| bytes.try_into().ok())
+        .map_or(0, u32::from_be_bytes) as usize;
+    elst.get(8..)
+        .unwrap_or_default()
+        .chunks_exact(entry_size)
+        .take(count)
+        .filter_map(edit)
+        .filter(|(_, start)| *start != EMPTY_EDIT)
+}
+
+/// Одна правка: 20 байт в версии 1, 12 - в версии 0.
+fn edit(entry: &[u8]) -> Option<(u64, i64)> {
+    Some(match entry.len() {
+        20 => (
+            u64::from_be_bytes(entry[..8].try_into().ok()?),
+            i64::from_be_bytes(entry[8..16].try_into().ok()?),
+        ),
+        _ => (
+            u64::from(u32::from_be_bytes(entry[..4].try_into().ok()?)),
+            i64::from(i32::from_be_bytes(entry[4..8].try_into().ok()?)),
+        ),
     })
 }
 
@@ -186,10 +194,31 @@ mod tests {
             mp4_box(b"moov", &moov),
         ]
         .concat();
-        let trims = read(&mut Cursor::new(file)).unwrap();
-        assert_eq!(trims.len(), 1);
-        assert!((trims[0].skip - 5058.0 / 44100.0).abs() < 1e-9);
-        assert!((trims[0].length.unwrap() - 119_374.0 / 44100.0).abs() < 1e-9);
+        let tracks = read(&mut Cursor::new(file)).unwrap();
+        assert_eq!(tracks.len(), 1);
+        let [trim] = tracks[0][..] else {
+            panic!("правка одна: {:?}", tracks[0]);
+        };
+        assert!((trim.skip - 5058.0 / 44100.0).abs() < 1e-9);
+        assert!((trim.length.unwrap() - 119_374.0 / 44100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn several_edits() {
+        let moov = [
+            mp4_box(b"mvhd", &header_v0(1000)),
+            trak(b"soun", 8000, &[(3000, 800), (500, -1), (4000, 40000)]),
+        ]
+        .concat();
+        let file = [mp4_box(b"ftyp", b"M4A "), mp4_box(b"moov", &moov)].concat();
+        let span = |skip, length| Trim {
+            skip,
+            length: Some(length),
+        };
+        assert_eq!(
+            read(&mut Cursor::new(file)).unwrap(),
+            [[span(0.1, 3.0), span(5.0, 4.0)]]
+        );
     }
 
     #[test]
@@ -200,7 +229,7 @@ mod tests {
         ]
         .concat();
         let file = [mp4_box(b"ftyp", b"M4A "), mp4_box(b"moov", &moov)].concat();
-        assert_eq!(read(&mut Cursor::new(file)).unwrap(), [Trim::default()]);
+        assert_eq!(read(&mut Cursor::new(file)).unwrap(), [vec![]]);
     }
 
     #[test]

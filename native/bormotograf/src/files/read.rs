@@ -40,12 +40,12 @@ pub struct FileInfo {
     pub tracks: Vec<TrackInfo>,
 }
 
-/// Что отрезать от декодированного звука дорожки по заголовку контейнера.
+/// Отрезок декодированного звука дорожки по заголовку контейнера.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Trim {
-    /// Секунд в начале: задержка кодировщика.
+    /// Секунд до него: задержка кодировщика или вырезанное при монтаже.
     pub skip: f64,
-    /// Секунд звука после неё; None - до конца.
+    /// Секунд звука в нём; None - до конца.
     pub length: Option<f64>,
 }
 
@@ -76,7 +76,7 @@ pub fn probe(path: &Path) -> Result<FileInfo, FileError> {
     let duration = match &opened.matroska {
         Some(header) => header.duration,
         None => (0..opened.audio.len())
-            .filter_map(|i| opened.trim(i).length.or_else(|| seconds(&opened.audio[i])))
+            .filter_map(|i| total(&opened.trims(i)).or_else(|| seconds(&opened.audio[i])))
             .reduce(f64::max),
     };
     Ok(FileInfo { duration, tracks })
@@ -84,22 +84,58 @@ pub fn probe(path: &Path) -> Result<FileInfo, FileError> {
 
 /// Звук дорожки `index` (по порядку среди звуковых) - моно с частотой `rate` в `sink`.
 pub fn decode(path: &Path, index: usize, rate: u32, sink: &mut Sink) -> Result<Decoded, FileError> {
+    let mut whole = Decoded {
+        frames: 0,
+        truncated: false,
+    };
+    // файл читается вперёд: отрезок, который раньше предыдущего, - ещё одним проходом
+    for trims in passes(&Opened::new(path)?.trims(index)) {
+        let part = decode_pass(path, index, Mono::new(rate, trims), sink)?;
+        whole.frames += part.frames;
+        whole.truncated |= part.truncated;
+    }
+    Ok(whole)
+}
+
+/// Отрезки, разложенные по проходам: в каждом они идут вперёд и не пересекаются.
+fn passes(trims: &[Trim]) -> Vec<Vec<Trim>> {
+    if trims.is_empty() {
+        return vec![vec![Trim::default()]];
+    }
+    trims
+        .chunk_by(|a, b| a.length.is_some_and(|length| b.skip >= a.skip + length))
+        .map(<[Trim]>::to_vec)
+        .collect()
+}
+
+/// Один проход по файлу: отрезки, которые помнит `mono`.
+fn decode_pass(
+    path: &Path,
+    index: usize,
+    mut mono: Mono,
+    sink: &mut Sink,
+) -> Result<Decoded, FileError> {
     let mut opened = Opened::new(path)?;
-    let track = opened
-        .audio
-        .get(index)
-        .cloned()
-        .ok_or_else(|| FileError::no_audio(path, index))?;
-    let mut decoder =
-        TrackDecoder::new(audio_params(&track)).map_err(|e| FileError::unreadable(path, &e))?;
-    let mut mono = Mono::new(rate, opened.trim(index));
+    let (mut track, mut decoder) = opened.decoder(path, index)?;
     let mut truncated = false;
     loop {
         let packet = match opened.format.next_packet() {
             Ok(Some(packet)) => packet,
             Ok(None) => break,
-            Err(e) if mono.started() => {
-                truncated = !matches!(e, Error::ResetRequired);
+            // склеенный Ogg: дальше - новый поток, у него свои дорожки и заголовки кодека (#259)
+            Err(Error::ResetRequired) => {
+                opened.audio = audio_tracks(opened.format.as_ref());
+                match opened.decoder(path, index) {
+                    Ok(next) => (track, decoder) = next,
+                    Err(_) => {
+                        truncated = true;
+                        break;
+                    }
+                }
+                continue;
+            }
+            Err(_) if mono.started() => {
+                truncated = true;
                 break;
             }
             Err(e) => return Err(FileError::unreadable(path, &e.to_string())),
@@ -119,13 +155,30 @@ pub fn decode(path: &Path, index: usize, rate: u32, sink: &mut Sink) -> Result<D
     Ok(Decoded { frames, truncated })
 }
 
+/// Длительность всех отрезков; None - их нет или последний длится до конца дорожки.
+fn total(trims: &[Trim]) -> Option<f64> {
+    match trims {
+        [] => None,
+        _ => trims.iter().map(|trim| trim.length).sum(),
+    }
+}
+
+fn audio_tracks(format: &dyn FormatReader) -> Vec<Track> {
+    format
+        .tracks()
+        .iter()
+        .filter(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())
+        .cloned()
+        .collect()
+}
+
 /// Открытый файл: symphonia и свой разбор заголовков Matroska и MP4.
 struct Opened {
     format: Box<dyn FormatReader>,
     audio: Vec<Track>,
     matroska: Option<matroska::Header>,
-    /// Правки звуковых дорожек MP4 по порядку; None - не MP4.
-    mp4: Option<Vec<Trim>>,
+    /// Отрезки звуковых дорожек MP4 по порядку; None - не MP4.
+    mp4: Option<Vec<Vec<Trim>>>,
 }
 
 impl Opened {
@@ -143,33 +196,42 @@ impl Opened {
                 MetadataOptions::default(),
             )
             .map_err(|e| FileError::unreadable(path, &e.to_string()))?;
-        let audio = format
-            .tracks()
-            .iter()
-            .filter(|t| t.codec_params.as_ref().and_then(|c| c.audio()).is_some())
-            .cloned()
-            .collect();
         Ok(Self {
+            audio: audio_tracks(format.as_ref()),
             format,
-            audio,
             matroska,
             mp4,
         })
     }
 
-    /// Что отрезать у звуковой дорожки `index`.
+    /// Дорожка `index` по порядку среди звуковых и её декодер.
+    fn decoder(&self, path: &Path, index: usize) -> Result<(Track, TrackDecoder), FileError> {
+        let track = self
+            .audio
+            .get(index)
+            .cloned()
+            .ok_or_else(|| FileError::no_audio(path, index))?;
+        let decoder =
+            TrackDecoder::new(audio_params(&track)).map_err(|e| FileError::unreadable(path, &e))?;
+        Ok((track, decoder))
+    }
+
+    /// Отрезки звуковой дорожки `index`; пусто - вся целиком.
     ///
     /// Opus отрезает задержку (pre-skip из OpusHead) сам, остальным кодекам
     /// её отрезает помощник: в MP4 - по списку правок, в Matroska - по CodecDelay.
-    fn trim(&self, index: usize) -> Trim {
+    fn trims(&self, index: usize) -> Vec<Trim> {
         let Some(track) = self.audio.get(index) else {
-            return Trim::default();
+            return Vec::new();
         };
-        if audio_params(track).codec == CODEC_ID_OPUS {
-            return Trim::default();
-        }
-        if let Some(trims) = &self.mp4 {
-            return trims.get(index).copied().unwrap_or_default();
+        let is_opus = audio_params(track).codec == CODEC_ID_OPUS;
+        if let Some(tracks) = &self.mp4 {
+            let trims = tracks.get(index).cloned().unwrap_or_default();
+            // одна правка у Opus - та же задержка, несколько - монтаж
+            return match is_opus && trims.len() == 1 {
+                true => Vec::new(),
+                false => trims,
+            };
         }
         let delay_ns = self.matroska.as_ref().and_then(|h| {
             h.audio
@@ -177,9 +239,12 @@ impl Opened {
                 .find(|t| t.number == u64::from(track.id))
                 .map(|t| t.codec_delay_ns)
         });
-        Trim {
-            skip: delay_ns.unwrap_or(0) as f64 / NANOS_PER_SECOND,
-            length: None,
+        match delay_ns {
+            Some(delay) if delay > 0 && !is_opus => vec![Trim {
+                skip: delay as f64 / NANOS_PER_SECOND,
+                length: None,
+            }],
+            _ => Vec::new(),
         }
     }
 
@@ -312,28 +377,32 @@ fn codecs() -> CodecRegistry {
     registry
 }
 
-/// Сведение каналов в один, правки контейнера и пересчёт частоты; ресемплер -
-/// по частоте первого блока.
+/// Сведение каналов в один, отрезки контейнера и пересчёт частоты; ресемплер -
+/// по частоте блоков.
 struct Mono {
     rate: u32,
-    trim: Trim,
+    /// Что отдать: отрезки идут вперёд и не пересекаются.
+    trims: Vec<Trim>,
     resampler: Option<Resampler>,
+    /// Частота блоков, под которую создан ресемплер.
+    block_rate: u32,
     mono: Vec<f32>,
-    /// Сколько отсчётов с частотой файла ещё отрезать в начале.
-    skip_left: u64,
-    /// Сколько ещё отдать; None - до конца.
-    left: Option<u64>,
+    /// Сколько отсчётов дорожки уже пришло.
+    position: u64,
+    /// Отдано ресемплерами, которые закончили работу.
+    written: u64,
 }
 
 impl Mono {
-    fn new(rate: u32, trim: Trim) -> Self {
+    fn new(rate: u32, trims: Vec<Trim>) -> Self {
         Self {
             rate,
-            trim,
+            trims,
             resampler: None,
+            block_rate: 0,
             mono: Vec::new(),
-            skip_left: 0,
-            left: None,
+            position: 0,
+            written: 0,
         }
     }
 
@@ -345,36 +414,30 @@ impl Mono {
         if block.channels == 0 || block.rate == 0 || block.samples.is_empty() {
             return Ok(());
         }
-        if self.resampler.is_none() {
-            self.start(block.rate)?;
+        if self.block_rate != block.rate {
+            self.start(block.rate, sink)?;
         }
         let scale = 1.0 / block.channels as f32;
-        let frames = block.samples.chunks_exact(block.channels);
-        let skip = usize::try_from(self.skip_left)
-            .unwrap_or(usize::MAX)
-            .min(frames.len());
-        self.skip_left -= skip as u64;
-        let take = self
-            .left
-            .map_or(usize::MAX, |n| usize::try_from(n).unwrap_or(usize::MAX));
+        let frames = block.samples.len() / block.channels;
         self.mono.clear();
-        self.mono.extend(
-            frames
-                .skip(skip)
-                .take(take)
-                .map(|frame| frame.iter().sum::<f32>() * scale),
-        );
-        if let Some(left) = self.left.as_mut() {
-            *left -= self.mono.len() as u64;
+        for trim in &self.trims {
+            let (from, to) = span(trim, block.rate);
+            let inside = |edge: u64| edge.saturating_sub(self.position).min(frames as u64) as usize;
+            let wanted = inside(from) * block.channels..inside(to) * block.channels;
+            let kept = block.samples[wanted].chunks_exact(block.channels);
+            self.mono
+                .extend(kept.map(|frame| frame.iter().sum::<f32>() * scale));
         }
+        self.position += frames as u64;
         let resampler = self.resampler.as_mut().expect("создан в start");
         resampler.push(&self.mono, sink)
     }
 
-    fn start(&mut self, rate: u32) -> std::io::Result<()> {
+    /// Первый блок или новый поток склеенного файла с другой частотой.
+    fn start(&mut self, rate: u32, sink: &mut Sink) -> std::io::Result<()> {
+        self.written = self.finish(sink)?;
         self.resampler = Some(Resampler::new(rate, self.rate).map_err(std::io::Error::other)?);
-        self.skip_left = frames_at(self.trim.skip, rate);
-        self.left = self.trim.length.map(|seconds| frames_at(seconds, rate));
+        self.block_rate = rate;
         Ok(())
     }
 
@@ -384,11 +447,56 @@ impl Mono {
             return Ok(0);
         };
         resampler.finish(sink)?;
-        Ok(resampler.frames_out())
+        Ok(self.written + resampler.frames_out())
     }
+}
+
+/// Отрезок в отсчётах с частотой `rate`: начало и конец.
+fn span(trim: &Trim, rate: u32) -> (u64, u64) {
+    let from = frames_at(trim.skip, rate);
+    let length = trim.length.map(|seconds| frames_at(seconds, rate));
+    (from, length.map_or(u64::MAX, |length| from + length))
 }
 
 /// Секунды в отсчёты с частотой `rate`.
 fn frames_at(seconds: f64, rate: u32) -> u64 {
     (seconds * f64::from(rate)).round().max(0.0) as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn trim(skip: f64, length: f64) -> Trim {
+        Trim {
+            skip,
+            length: Some(length),
+        }
+    }
+
+    #[test]
+    fn passes_go_forward() {
+        assert_eq!(passes(&[]), [[Trim::default()]]);
+        let montage = [
+            trim(1.0, 2.0),
+            trim(3.0, 1.0),
+            trim(0.0, 1.0),
+            trim(0.5, 1.0),
+        ];
+        assert_eq!(
+            passes(&montage),
+            [
+                montage[..2].to_vec(),
+                montage[2..3].to_vec(),
+                montage[3..].to_vec()
+            ]
+        );
+    }
+
+    #[test]
+    fn total_of_trims() {
+        assert_eq!(total(&[]), None);
+        assert_eq!(total(&[trim(1.0, 2.0), trim(5.0, 1.5)]), Some(3.5));
+        assert_eq!(total(&[trim(1.0, 2.0), Trim::default()]), None);
+    }
 }

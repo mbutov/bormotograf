@@ -196,6 +196,12 @@ class AudioFilesWithModelsTest(AudioFilesTest):
         self.assert_phrase(lines[0], PHRASE_A, "первая дорожка")
         self.assert_phrase(lines[1], PHRASE_B, "вторая дорожка")
 
+    def test_joined_files(self):
+        """Склеенный Ogg и m4a с правками не по порядку: обе фразы, как их играет плеер (#258, #259)."""
+        for name, phrases in (("joined.ogg", (PHRASE_A, PHRASE_B)), ("montage.m4a", (PHRASE_B, PHRASE_A))):
+            with self.subTest(name):
+                self.assert_phrase(" ".join(self.transcribe("--plain", str(AUDIO / name))), " ".join(phrases), name)
+
     def test_mix_track_only(self):
         lines = self.transcribe("--plain", str(AUDIO / "mix-and-other.mka"))
         self.assertEqual(len(lines), 1, lines)
