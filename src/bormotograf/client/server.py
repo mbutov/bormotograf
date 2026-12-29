@@ -87,14 +87,16 @@ def read_info():
 
 
 class Relay:
-    """Строки журнала фонового процесса о загрузке моделей - в stderr клиента.
+    """Строки журнала фонового процесса о загрузке моделей и о запросе macOS, без ответа на который
+    звук не начнётся (audio.MIC_PROMPT, #255), - в stderr клиента.
 
     Только они: ответ на say и так приходит после воспроизведения, и общее
     "процесс ещё работает" появлялось бы на каждой длинной фразе. Журнал
     читается с места, где он кончался при создании Relay.
     """
 
-    DOWNLOAD = re.compile(r"скачиваю |\s+\d+ / \d+ МБ$|# Hugging Face недоступен|# .*в кэш Hugging Face")
+    SHOWN = re.compile(r"скачиваю |\s+\d+ / \d+ МБ$|# Hugging Face недоступен|# .*в кэш Hugging Face"
+                       r"|# macOS ждёт ответа на запрос")
 
     def __init__(self, path=None, stream=None):
         self.path = Path(path or log_path())
@@ -119,7 +121,7 @@ class Relay:
         self.pos += end + 1
         for line in data[:end].decode("utf-8", "replace").split("\n"):
             line = line.split("\r")[-1].rstrip()  # из строки с ходом на месте - последнее состояние
-            if self.DOWNLOAD.match(line):
+            if self.SHOWN.match(line):
                 print(line, file=self.stream, flush=True)
 
 

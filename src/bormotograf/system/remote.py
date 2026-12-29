@@ -45,6 +45,7 @@ FIRST_PIECE_S = (1.0, 2.5)  # первый кусок - короткий: отв
 PIECE_S = (3.0, 6.0)  # следующие: успевают докачаться, пока играет предыдущий
 PAUSE_FRAME_S = 0.02  # резать - по самому тихому кадру такой длины в окне
 STOP_S = 0.5  # перебили: звук на той машине смолкает не позже (буфер устройства и сеть)
+START_WAIT_S = 3.0  # звук за столько не начался - сказать, чего он ждёт (#255)
 QUIT_WAIT_S = 2.0  # после закрытия stdin помощник выходит сам за столько, иначе - kill
 LISTEN_RATE = 16000  # микрофон по сети: 32 КБ/с вместо 96 при частоте журнала, распознаванию хватает
 OFFSET_WINDOW_S = 120  # расхождение часов двух машин - минимум за столько: дрейф часов успевает учесться
@@ -72,17 +73,18 @@ def play(audio, rate, host, stop=None, on_start=None):
     return play_with(command, samples, rate, f"по ssh на {host}", stop or threading.Event(), on_start)
 
 
-def play_with(command, samples, rate, where, stop, on_start=None):
+def play_with(command, samples, rate, where, stop, on_start=None, waiting=None):
     """Сыграть int16-звук помощником `bormotograf play` (command - его запуск, здесь или по ssh):
     куски - в его stdin, отметки "начал" и "доиграл" - из stdout. True - замолчал по stop.
 
     where - где играет, для сообщения об ошибке.
+    waiting - что написать в stderr, если звук не начался за START_WAIT_S.
     """
     proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     session = _Session(proc, on_start)
     threading.Thread(target=session.send, args=(pieces(samples, rate),), daemon=True).start()
     try:
-        return session.wait(stop, where)
+        return session.wait(stop, where, waiting)
     finally:
         session.close()
 
@@ -92,6 +94,7 @@ class _Session:
 
     def __init__(self, proc, on_start):
         self.proc, self.on_start = proc, on_start
+        self.started = threading.Event()
         self.ended = threading.Event()
         self.reader = threading.Thread(target=self._read_marks, daemon=True)
         self.reader.start()
@@ -111,14 +114,20 @@ class _Session:
     def _read_marks(self):
         for line in self.proc.stdout:
             mark = line.strip()
-            if mark == b"start" and self.on_start:
-                self.on_start(time.time())
+            if mark == b"start":
+                self.started.set()
+                if self.on_start:
+                    self.on_start(time.time())
             elif mark == b"end":
                 self.ended.set()
 
-    def wait(self, stop, where):
+    def wait(self, stop, where, waiting=None):
         """Ждать "доиграл", выхода помощника (или ssh) или stop; True - перебили."""
+        remind_at = time.monotonic() + START_WAIT_S
         while not self.ended.is_set() and self.proc.poll() is None:
+            if waiting and not self.started.is_set() and time.monotonic() > remind_at:
+                print(waiting, file=sys.stderr, flush=True)
+                waiting = None
             if stop.wait(0.05):
                 return True
         self.reader.join(1)

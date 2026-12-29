@@ -28,6 +28,8 @@ import numpy as np
 from ..core.pcm import FRAME, RATE
 
 MACOS_DOC = "https://mbutov.github.io/bormotograf/#live-macos"
+# начало строки знает client.server.Relay: из журнала фонового процесса она попадает в терминал
+MIC_PROMPT = "# macOS ждёт ответа на запрос доступа к микрофону"
 DEVICES_TIMEOUT_S = 15
 PLAY_BUFFER_S = 0.2  # перебили: звук на этой машине смолкает не позже (буфер устройства выбрасывается)
 
@@ -257,10 +259,25 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
     helper = native.path()
     if helper is None:
         raise SystemExit(native.NO_HELPER)
-    out = speaker(spec)
+    found = devices()
+    out = speaker(spec, found)
     samples = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
     command = [str(helper), "play", "--rate", str(int(rate)), "--device", out.id]
-    return remote.play_with(command, samples, int(rate), f"выход {out.name}", stop or threading.Event(), on_start)
+    return remote.play_with(command, samples, int(rate), f"выход {out.name}", stop or threading.Event(), on_start,
+                            waiting=_mic_prompt(out, found))
+
+
+
+def _mic_prompt(out, found):
+    """Чего ждёт воспроизведение, если звук не начинается; None - причина неизвестна.
+
+    macOS: на устройстве, у которого есть и вход (USB-гарнитура, BlackHole), система спрашивает доступ
+    к микрофону и у того, кто только играет, и до ответа держит открытие выхода (#255).
+    """
+    if sys.platform != "darwin" or all(d.id != out.id for d in found.microphones):
+        return None
+    return (f"{MIC_PROMPT}: у выхода '{out.name}' есть микрофон. Ответьте в окне запроса на экране, "
+            "без ответа звук не начнётся")
 
 
 def list_devices():

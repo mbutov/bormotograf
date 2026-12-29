@@ -1,6 +1,10 @@
 """Ответ на другой машине (#224): нарезка по паузам, частота для сети, доставка помощника."""
 
+import contextlib
 import hashlib
+import io
+import sys
+import threading
 import unittest
 from unittest import mock
 
@@ -19,6 +23,36 @@ def speech_with_pauses(rate, phrases_s, pause_s=0.3):
         pauses.append((at, at + int(pause_s * rate)))
         at += int(pause_s * rate)
     return np.concatenate(parts), pauses
+
+
+class StartWaitTest(unittest.TestCase):
+    """Звук не начинается - в stderr один раз причина ожидания (#255)."""
+
+    PLAYER = ("import sys, time; time.sleep({before}); print('start', flush=True); "
+              "time.sleep({after}); print('end', flush=True); sys.stdin.read()")
+
+    def play(self, before, after, waiting="# жду", stop_s=None):
+        command = [sys.executable, "-c", self.PLAYER.format(before=before, after=after)]
+        stop = threading.Event()
+        if stop_s:
+            threading.Timer(stop_s, stop.set).start()
+        err = io.StringIO()
+        with mock.patch.object(remote, "START_WAIT_S", 0.7), contextlib.redirect_stderr(err):
+            stopped = remote.play_with(command, np.zeros(160, np.int16), 16000, "выход", stop, waiting=waiting)
+        return stopped, err.getvalue()
+
+    def test_said_once_and_then_played(self):
+        self.assertEqual(self.play(before=1.5, after=0.1), (False, "# жду\n"))
+
+    def test_started_sound_is_not_waiting(self):
+        """Длинный ответ звучит дольше START_WAIT_S - это не ожидание."""
+        self.assertEqual(self.play(before=0, after=1.2), (False, ""))
+
+    def test_unknown_reason_is_silent(self):
+        self.assertEqual(self.play(before=1.0, after=0, waiting=None), (False, ""))
+
+    def test_interrupted_while_waiting(self):
+        self.assertEqual(self.play(before=30, after=0, stop_s=1.0), (True, "# жду\n"))
 
 
 class PiecesTest(unittest.TestCase):

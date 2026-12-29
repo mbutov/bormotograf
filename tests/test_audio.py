@@ -15,6 +15,7 @@ from unittest import mock
 import fakedevices
 import numpy as np
 
+from bormotograf.client.server import Relay
 from bormotograf.system import audio, mute, native
 
 
@@ -112,6 +113,18 @@ class DeviceTest(unittest.TestCase):
             audio.microphone("нет-такого")
         self.assertIn("нет-такого", str(error.exception))
         self.assertIn("USB Audio (alsa_input.usb)", str(error.exception))
+
+    def test_mac_output_with_input_asks_for_microphone(self):
+        """macOS спрашивает доступ к микрофону и у того, кто играет в устройство со входом (#255)."""
+        listed = found(MAC_SPEAKERS, [device(85, "BlackHole 2ch")])
+        speakers, blackhole = listed.outputs
+        with mock.patch.object(sys, "platform", "darwin"):
+            self.assertIsNone(audio._mic_prompt(speakers, listed))
+            text = audio._mic_prompt(blackhole, listed)
+        self.assertIn("BlackHole 2ch", text)
+        self.assertTrue(Relay.SHOWN.match(text))  # из журнала фонового процесса дойдёт до терминала
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertIsNone(audio._mic_prompt(blackhole, listed))
 
     def test_mac_without_microphone(self):
         self.use(found(MAC_SPEAKERS[:1], []))
