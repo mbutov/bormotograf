@@ -120,7 +120,6 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 | Голоса Silero | нет | CC BY-NC-SA 4.0 | нельзя |
 | RUAccent, ударения для Silero | нет | MIT | можно |
 | espeak-ng, словарь произношения голосов Piper | ставит | GPL 3.0 | можно, условия GPL - при распространении |
-| num2words, числа словами | ставит | LGPL 2.1 | можно, условия LGPL - при распространении |
 | LAME, `say -o` в mp3 (в помощнике `bormotograf`) | ставит | LGPL | можно, условия LGPL - при распространении |
 
 * Чего нет в обычной установке, команды докачивают при первом обращении, а
@@ -140,7 +139,7 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 * PyAV (только в macOS, запись `bormo record`) - BSD.
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
   windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
-  rubato, serde, futures, mio - MIT или Apache 2.0, symphonia - MPL 2.0,
+  rubato, serde, futures, mio, fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
   libopus и ogg - BSD.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
@@ -1932,7 +1931,9 @@ uv sync
 * [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
   синтез Piper и Silero.
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
-  подготовка текста к синтезу.
+  подготовка текста к синтезу; правила чтения - в помощнике
+  (`bormotograf speakable`,
+  [text](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/text)).
 * [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
   ударения RUAccent для Silero.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -

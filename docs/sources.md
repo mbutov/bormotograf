@@ -65,7 +65,11 @@ description: "Модели, библиотеки и статьи, на кото�
 * [PyAV](https://github.com/PyAV-Org/PyAV) - чтение аудио- и видеофайлов,
   дорожек записи и их названий.
 * [num2words](https://github.com/savoirfairelinux/num2words) - числа словами с
-  падежом и родом для синтеза.
+  падежом и родом для синтеза, до 0.21.0; с ним сверено чтение чисел в
+  помощнике.
+* [fancy-regex](https://github.com/fancy-regex/fancy-regex) - регулярные
+  выражения с просмотром вперёд и назад, на них правила чтения текста в
+  помощнике.
 * [FFmpeg, устройства](https://ffmpeg.org/ffmpeg-devices.html) - запись звонка:
   экран через `x11grab` (Linux) и `gdigrab` (Windows), звук через `pulse`.
   В macOS экран пишет помощник bormo через ScreenCaptureKit, без FFmpeg.

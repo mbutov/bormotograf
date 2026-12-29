@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import models
-from .speech import speakable, stress_as_plus, without_stress
+from .speech import speakable
 from .stt import threads
 
 SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
@@ -115,11 +115,8 @@ def engine_text(engine, text, accentor=None):
 
     Silero - ещё и с ударениями RUAccent (#240), если передан accentor.
     """
-    text = speakable(text)
-    if engine != "silero":
-        return without_stress(text)
-    text = stress_as_plus(text)
-    return accentor(text) if accentor else text
+    text = speakable(text, engine)
+    return accentor(text) if accentor and engine == "silero" else text
 
 
 def _join(parts, rate):

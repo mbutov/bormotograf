@@ -29,6 +29,8 @@
 //! * `bormotograf listen --rate N [--output]` - Linux: микрофон (с --output -
 //!   звук выхода) для bormo на другой машине: блоки с отметкой времени этой
 //!   машины, формат - в listen.rs (#224)
+//! * `bormotograf speakable --engine piper|silero` - текст из stdin словами, как его
+//!   прочитает голос: числа, даты, сокращения, латиница - в text/mod.rs (#233)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
@@ -47,6 +49,7 @@ mod play;
 mod pulse;
 
 mod files;
+mod text;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -104,7 +107,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | speakable --engine piper|silero | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -317,6 +320,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
         Some("mic") => capture(&parse_mic(&args[1..])?),
         Some("play") => play_here(&parse_play(&args[1..])?),
+        Some("speakable") => text::run(&args[1..]),
         Some("listen") => {
             let (rate, output) = parse_listen(&args[1..])?;
             listen_here(rate, output)
