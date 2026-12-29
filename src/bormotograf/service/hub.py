@@ -123,7 +123,9 @@ class Capture:
             self.proc.stdin.close()
             self.proc.wait(5)
         except (OSError, subprocess.TimeoutExpired):
-            self.proc.kill()
+            from ..system import native
+
+            native.kill_hosted(self.proc)  # в macOS под host - ещё процесс с микрофоном (#137)
 
 
 class SupervisedCapture:

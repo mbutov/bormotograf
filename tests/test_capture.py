@@ -15,6 +15,7 @@ from unittest import mock
 
 import numpy as np
 
+from bormotograf.core import models
 from bormotograf.service import hub
 from bormotograf.system import journal, native, remote
 from tests import fakedevices
@@ -95,7 +96,7 @@ class CaptureTest(unittest.TestCase):
                     got, reader = self.read(RATE)
                     self.assertTrue(started.alive())
                     self.assertEqual(reader.info()["name"], name)
-                    self.assertEqual(reader.info()["pid"], started.proc.pid)
+                    self.assertTrue(models.pid_alive(reader.info()["pid"]))  # в macOS - за посредником host
                     begin = reader.time_of(0)
                 np.testing.assert_allclose(got, sound, atol=2 / 32768)
                 self.assertTrue(before - 0.1 < begin < before + 5, begin - before)

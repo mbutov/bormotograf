@@ -99,6 +99,7 @@ pub trait Outlet {
     fn write(&mut self, samples: &[f32]) -> bool;
 
     /// Сообщение пользователю: сменился выход, вынут микрофон (native.py, NOTICE).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // такие сообщения пока только в Linux
     fn notice(&mut self, text: &str) {
         eprintln!("# внимание: {text}");
     }
