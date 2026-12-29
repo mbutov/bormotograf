@@ -340,7 +340,7 @@ devices` - какие устройства по умолчанию, при не�
 - [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py):
   разметка по говорящим, справочник голосов.
 - [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py):
-  распознавание GigaAM, отсев шума, нарезка на фразы.
+  распознавание GigaAM (в помощнике), нарезка на фразы.
 - [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py):
   синтез Piper и Silero.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py):

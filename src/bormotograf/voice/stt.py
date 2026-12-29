@@ -1,4 +1,4 @@
-"""Распознавание русской речи: GigaAM v4 через sherpa-onnx.
+"""Распознавание русской речи: GigaAM v4 через sherpa-onnx, в помощнике (engine.py).
 
 Recognizer распознаёт одну фразу (float32, 16 кГц, моно) за доли секунды.
 Segmenter режет живой поток на фразы по паузам. Для файлов - split(): нарезка
@@ -11,14 +11,13 @@ Segmenter режет живой поток на фразы по паузам. Д
 уровня. Звук в записи и в журнале не меняется.
 """
 
-import os
-import re
 import time
 
 import numpy as np
 
 from ..core import models
 from ..core.pcm import FRAME, RATE
+from . import engine
 
 SPEECH_FLOOR_DB = -50.0  # нижняя граница порога речи без усиления: ровная тишина и тихий фон - не фразы
 GAIN_TARGET_DB = -26.0  # громкие кадры речи после усиления
@@ -29,128 +28,21 @@ GAIN_UPDATE_FRAMES = 10  # между фразами усиление перес
 PEAK_LIMIT = 0.97  # усиленная фраза не перегружается
 
 
-def threads():
-    return int(os.environ.get("BORMO_THREADS", "4"))
-
-
-def _vad(max_speech=20.0):
-    import sherpa_onnx
-
-    config = sherpa_onnx.VadModelConfig()
-    config.silero_vad.model = str(models.vad())
-    config.silero_vad.threshold = 0.5
-    config.silero_vad.min_silence_duration = 0.1
-    config.silero_vad.min_speech_duration = 0.05
-    config.silero_vad.max_speech_duration = max_speech
-    config.sample_rate = RATE
-    return sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=600), config.silero_vad.window_size
-
-
-# Английские междометия, которые GigaAM (модель ru-en) пишет на кашле, вздохах
-# и коротких "угу" слушателей: на созвонах это до 15% фраз. Фраза только из
-# INTERJECTIONS отбрасывается всегда, из них и частых английских слов (COMMON_EN) -
-# если сказана нечётко, см. is_noise().
-INTERJECTIONS = {"mm", "mhm", "hmm", "mm-hmm", "uh-huh", "uh", "um", "ah", "oh", "ohh", "huh", "hm", "mmm"}
-FILLERS = INTERJECTIONS | {"okay", "ok", "yeah", "yep", "yup", "you"}
-
-
-# Частые английские слова: из них GigaAM складывает выдуманные фразы на
-# коротких неразборчивых русских репликах ("Thank you", "Let me show",
-# "Which is"). Термины (Kafka, review, ready, QA) сюда не входят.
-COMMON_EN = set("""
-a an the and or but if so as at by for from in into of off on onto out over to up with without
-i me my mine we us our you your he him his she her it its they them their this that these those
-is am are was were be been being do does did done have has had will would shall should can could
-may might must not no yes yep yeah oh ok okay well just only also too very really more most much
-many some any all each every both few other another such what which who whom whose when where why
-how here there now then than again ever never always still yet even back away let lets make made
-take took give gave get got go going went come came see saw look show tell told say said know
-knew think thought want need like love please thank thanks sorry hello hi hey bye good great nice
-right sure fine one two three first last new old big little long little day time way man men
-people thing things something nothing everything fee bush deal whole wait hold mean means
-i'm it's don't that's gonna gon wanna gotta
-""".split())
-
-
-def is_filler(text):
-    """Фраза без русских слов и цифр только из междометий и частых английских слов:
-    возможная выдумка модели, решает is_noise()."""
-    if re.search(r"[а-яёА-ЯЁ0-9]", text):
-        return False
-    words = re.findall(r"[a-z]+(?:['-][a-z]+)*", text.lower())
-    return bool(words) and all(w in FILLERS or w in COMMON_EN for w in words)
-
-
-# Чётко сказанная фраза из частых английских слов - настоящая реплика ("Yes.",
-# "Thank you.", "What do you mean?"), а не выдумка модели. Замер на записях
-# рабочих созвонов (3.7 ч, 5800 фраз): из 305 фраз, которые отбрасывал прежний
-# фильтр (все - выдумки на русской речи и шуме), чёткими считаются 3, с порогами
-# мягче (10 окон, -0.5) - 9. Синтезированные английские реплики проходят в 103
-# случаях из 142: фразы из нескольких слов - почти все, отдельные "Yes.", "No.",
-# "Okay." - около половины: у тихих и коротких мало окон речи.
-CLEAR_WINDOWS = 12  # окон Silero по 32 мс с речью: от 0.4 с
-CLEAR_LOG_PROB = -0.45  # средний логарифм вероятности токенов
-
-# Короткая фраза, в которой модель совсем не уверена, - выдумка на шуме или обрывке эха:
-# на шорохе, звоне посуды и последних 0.15 с вопроса агента ("...ать?") GigaAM пишет "Да."
-# с уверенностью от -1.1 до -2.0, и агент принимал его за согласие (#239). Настоящие короткие
-# ответы ("Да.", "Нет.", "Угу.", "Стоп.", 9 голосов, сухо, в комнате и тихо) - выше -1.0 в
-# 214 случаях из 216, два оставшихся и распознаны неверно.
-UNSURE_SHORT_LOG_PROB = -1.0
-
-
-def is_noise(text, windows, log_prob):
-    """Отбросить фразу как выдумку модели: только междометия - всегда, только частые
-    английские слова - если сказаны нечётко (мало окон речи Silero или модель не уверена)."""
-    if not is_filler(text):
-        return False
-    if all(w in INTERJECTIONS for w in re.findall(r"[a-z]+(?:['-][a-z]+)*", text.lower())):
-        return True
-    return windows < CLEAR_WINDOWS or log_prob < CLEAR_LOG_PROB
-
-
 class Recognizer:
-    def __init__(self, num_threads=None, model=None):
-        import sherpa_onnx
+    """Слова фразы (float32, 16 кГц, моно) или "": слов нет или это выдумка модели на шуме.
 
+    Отсев выдумок - в помощнике: native/bormotograf/src/voice/noise.rs.
+    """
+
+    def __init__(self, model=None):
         path = models.gigaam(model)
-        self._recognizer = sherpa_onnx.OfflineRecognizer.from_transducer(
-            encoder=str(path / "encoder.int8.onnx"),
-            decoder=str(path / "decoder.onnx"),
-            joiner=str(path / "joiner.onnx"),
-            tokens=str(path / "tokens.txt"),
-            num_threads=num_threads or threads(),
-            model_type="nemo_transducer",
-        )
-        self._vad, self._window = _vad()
-
-    def _speech_windows(self, audio):
-        self._vad.reset()
-        count = 0
-        for start in range(0, len(audio) - self._window, self._window):
-            self._vad.accept_waveform(audio[start:start + self._window])
-            count += self._vad.is_speech_detected()
-        self._vad.reset()
-        return count
+        self.engine = engine.Engine(
+            engine.command("recognize", encoder=path / "encoder.int8.onnx", decoder=path / "decoder.onnx",
+                           joiner=path / "joiner.onnx", tokens=path / "tokens.txt", vad=models.vad(),
+                           threads=engine.threads()), "распознавание", engine.PHRASE_BYTE_S)
 
     def __call__(self, audio):
-        stream = self._recognizer.create_stream()
-        stream.accept_waveform(RATE, audio)
-        self._recognizer.decode_stream(stream)
-        result = stream.result
-        text = result.text.strip()
-        if not text:
-            return ""
-        windows = self._speech_windows(audio)
-        log_prob = float(np.mean(result.ys_log_probs))
-        # На кашле и стуке клавиш GigaAM "слышит" "Okay." и т.п. Отбрасываем,
-        # только когда и Silero не слышит речи, и модель не уверена: у речи
-        # от 13 окон и уверенность от -0.43, у шума 0 окон и ниже -0.98.
-        if windows < 3 and log_prob < -0.7:
-            return ""
-        if windows < CLEAR_WINDOWS and log_prob < UNSURE_SHORT_LOG_PROB:
-            return ""
-        return "" if is_noise(text, windows, log_prob) else text
+        return self.engine.text(*engine.phrase(audio))
 
 
 def local_recognizer(model=None):
@@ -172,22 +64,11 @@ def split(audio):
 
     По одной, а не списком: звук всех фраз сразу - ещё половина записи в памяти.
     """
-    vad, window = _vad()
-
-    def drain():
-        while not vad.empty():
-            segment = vad.front
-            yield segment.start / RATE, np.array(segment.samples, dtype=np.float32)
-            vad.pop()
-
-    for start in range(0, len(audio), window):
-        chunk = audio[start:start + window]
-        if len(chunk) < window:
-            chunk = np.pad(chunk, (0, window - len(chunk)))
-        vad.accept_waveform(chunk)
-        yield from drain()
-    vad.flush()
-    yield from drain()
+    for line in engine.lines(engine.command("split", vad=models.vad()), audio, "детектор речи"):
+        start, length = map(int, line.split())
+        piece = np.asarray(audio[start:start + length], dtype=np.float32)
+        # последнее окно детектора дополнено тишиной, и речь в нём кончается позже записи
+        yield start / RATE, np.pad(piece, (0, length - len(piece)))
 
 
 def level_db(frame):

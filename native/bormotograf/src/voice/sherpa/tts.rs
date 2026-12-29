@@ -1,16 +1,12 @@
-//! Голоса Piper через библиотеку sherpa-onnx (C API), загруженную при запуске.
-//!
-//! Структуры - из c-api.h версии VERSION: в другой версии они могут быть другими,
-//! поэтому с ней помощник работать отказывается.
+//! Синтез голосом Piper.
 
-use std::ffi::{CStr, CString, c_char, c_float};
+use std::ffi::{c_char, c_float};
 
 use libloading::Library;
 
-use super::Voice;
+use super::{c_string, function, open};
+use crate::voice::synth::Voice;
 
-/// Версия sherpa-onnx, под которую описаны структуры; та же закреплена в pyproject.toml.
-const VERSION: &str = "1.13.8";
 /// Пауза внутри куска между предложениями: доля от паузы модели, как по умолчанию в sherpa-onnx.
 const SILENCE_SCALE: f32 = 0.2;
 
@@ -69,7 +65,6 @@ struct OfflineTts {
     _private: [u8; 0],
 }
 
-type GetVersion = unsafe extern "C" fn() -> *const c_char;
 type Create = unsafe extern "C" fn(*const TtsConfig) -> *const OfflineTts;
 type Destroy = unsafe extern "C" fn(*const OfflineTts);
 type SampleRate = unsafe extern "C" fn(*const OfflineTts) -> i32;
@@ -91,7 +86,6 @@ pub struct Piper {
 impl Piper {
     pub fn load(options: &Options) -> Result<Self, String> {
         let library = open(&options.library)?;
-        check_version(&library)?;
         let create: Create = function(&library, "SherpaOnnxCreateOfflineTts")?;
         let sample_rate: SampleRate = function(&library, "SherpaOnnxOfflineTtsSampleRate")?;
         let generate = function(&library, "SherpaOnnxOfflineTtsGenerate")?;
@@ -144,45 +138,6 @@ impl Drop for Piper {
     }
 }
 
-/// Загрузить библиотеку; onnxruntime она берёт из своего каталога.
-fn open(path: &str) -> Result<Library, String> {
-    let failed = |e: libloading::Error| format!("библиотека sherpa-onnx не загрузилась: {e}");
-    #[cfg(windows)]
-    {
-        use libloading::os::windows::{LOAD_WITH_ALTERED_SEARCH_PATH, Library as WindowsLibrary};
-
-        // в System32 есть своя onnxruntime.dll, старая: искать сначала рядом с библиотекой
-        // SAFETY: инициализация sherpa-onnx и onnxruntime не требует ничего от вызывающего.
-        unsafe { WindowsLibrary::load_with_flags(path, LOAD_WITH_ALTERED_SEARCH_PATH) }
-            .map(Library::from)
-            .map_err(failed)
-    }
-    #[cfg(not(windows))]
-    {
-        // SAFETY: инициализация sherpa-onnx и onnxruntime не требует ничего от вызывающего.
-        unsafe { Library::new(path) }.map_err(failed)
-    }
-}
-
-fn function<T: Copy>(library: &Library, name: &str) -> Result<T, String> {
-    // SAFETY: тип T каждой функции - из c-api.h версии VERSION, версию сверяет check_version.
-    unsafe { library.get::<T>(name.as_bytes()) }
-        .map(|found| *found)
-        .map_err(|e| format!("в библиотеке sherpa-onnx нет {name}: {e}"))
-}
-
-fn check_version(library: &Library) -> Result<(), String> {
-    let version: GetVersion = function(library, "SherpaOnnxGetVersionStr")?;
-    // SAFETY: функция без параметров возвращает постоянную строку с нулём в конце.
-    let found = unsafe { CStr::from_ptr(version()) }.to_string_lossy();
-    match found == VERSION {
-        true => Ok(()),
-        false => Err(format!(
-            "нужна библиотека sherpa-onnx {VERSION}, а не {found}: переустановите bormotograf"
-        )),
-    }
-}
-
 fn create_voice(create: Create, options: &Options) -> Result<*const OfflineTts, String> {
     let (model, tokens) = (c_string(&options.model)?, c_string(&options.tokens)?);
     let (espeak, provider) = (c_string(&options.espeak)?, c_string("cpu")?);
@@ -213,8 +168,4 @@ fn create_voice(create: Create, options: &Options) -> Result<*const OfflineTts, 
         true => Err(format!("голос не загрузился: {}", options.model)),
         false => Ok(tts),
     }
-}
-
-fn c_string(text: &str) -> Result<CString, String> {
-    CString::new(text).map_err(|_| format!("нулевой символ в {text:?}"))
 }

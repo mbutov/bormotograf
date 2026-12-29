@@ -504,8 +504,8 @@ class _Engines:
         from ..voice import speakers
 
         if self.extractor is None:
-            self.extractor = speakers.extractor()
-        return speakers.embed(self.extractor, samples)
+            self.extractor = speakers.Extractor()
+        return self.extractor(samples)
 
 
 class _Player:

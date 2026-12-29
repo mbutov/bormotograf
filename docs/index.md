@@ -182,8 +182,8 @@ bormo devices             # какие устройства звука видн�
 Заранее её ставит `bormo setup --speakers` или установщик:
 `curl -fsSL https://mbutov.github.io/bormotograf/install.sh | sh -s -- --speakers`.
 
-* `--python 3.13` - для самого нового Python у библиотеки распознавания
-  (sherpa-onnx) может ещё не быть готового пакета.
+* `--python 3.13` - для самого нового Python у библиотек bormo может ещё не
+  быть готовых пакетов.
 * Подойдут и `pipx install bormotograf`,
   и `pip install bormotograf` в своё окружение,
   но обновлять тогда придётся ими же.
@@ -1927,12 +1927,15 @@ uv sync
 * [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
   команды и параметры.
 * [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
-  распознавание, нарезка потока на фразы, отсев шума.
+  распознавание, нарезка потока на фразы.
+* [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
+  модели в помощнике: запуск, запросы, сбои.
+  Команды `recognize`, `split`, `voiceprint`, `synth` и отсев шума -
+  в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice).
 * [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
   выбор голоса и движка, синтез Silero, запись в файл.
 * [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
-  голоса Piper: их синтезирует помощник (`bormotograf synth`,
-  [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice)).
+  голоса Piper: их синтезирует помощник (`bormotograf synth`).
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу; правила чтения - в помощнике
   (`bormotograf speakable`,
@@ -2025,7 +2028,7 @@ uv sync
   подавитель эха и перебивание.
 
 sherpa-onnx закреплён точной версией: помощник загружает её библиотеку при
-запуске, а структуры её C API описаны в `voice/sherpa.rs` для этой версии.
+запуске, а структуры её C API описаны в `voice/sherpa` для этой версии.
 Новая версия - сверить там структуры с `c-api.h` и поменять `VERSION`.
 Выше 2.0 не поднимать: в версии 2.0 нет espeak, и голоса Piper в ней не
 синтезируют.
@@ -2071,7 +2074,7 @@ openspec init --scope global --tools claude
   `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
 * `service` - фоновый процесс изнутри: `daemon`, `hub`, `capture`;
 * `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
-  `micvolume`, `audiofile`, `stt`, `speech`, `piper`;
+  `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
 * `client` - клиент фонового процесса и сторож: `server`, `supervisor`;
 * `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
   `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`;

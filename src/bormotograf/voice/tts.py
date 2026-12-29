@@ -14,8 +14,8 @@ import numpy as np
 
 from ..core import models
 from . import piper
+from .engine import threads
 from .speech import speakable
-from .stt import threads
 
 SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
 SILERO_RATE = 48000
@@ -132,7 +132,7 @@ def engine(name="piper", voice=None):
     if testing.models_faked():
         return testing.Synth()
     name, voice = voice_key(name, voice)
-    return Silero(voice) if name == "silero" else piper.Piper(piper.command(voice, threads()))
+    return Silero(voice) if name == "silero" else piper.Piper(piper.command(voice))
 
 
 # say -o: wav пишет модуль wave, остальное - помощник (audiofile.encode, #232);

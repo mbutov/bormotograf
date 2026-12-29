@@ -33,7 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core import models
-from . import stt
+from . import engine, stt
 
 # Подобрано на записях созвонов (см. выше): фразы от CORE_S секунд образуют группы,
 # короче - присоединяются к ближайшей группе; группы сливаются, пока средняя
@@ -56,35 +56,34 @@ KEEP_DAYS = 30
 LINE = re.compile(r"^\[(?P<t>[\d:]+)\] (?:(?P<who>[^:\[\]]{1,60}?): )?(?P<text>.*)$")
 
 
-def extractor():
-    """Модель отпечатков голоса (CAM++)."""
-    import sherpa_onnx
+class Extractor:
+    """Модель отпечатков голоса (CAM++) в помощнике; dim - чисел в отпечатке."""
 
-    return sherpa_onnx.SpeakerEmbeddingExtractor(
-        sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(models.embedding()), num_threads=stt.threads())
-    )
+    def __init__(self):
+        cmd = engine.command("voiceprint", model=models.embedding(), threads=engine.threads())
+        self.engine = engine.Engine(cmd, "отпечаток голоса", engine.PHRASE_BYTE_S)
+        self.dim = self.engine.value
 
+    def __call__(self, samples):
+        """Нормированный отпечаток голоса одного куска звука; слишком короткий - нули."""
+        return self.engine.samples(*engine.phrase(samples))
 
-def embed(model, samples):
-    """Нормированный отпечаток голоса одного куска звука; слишком короткий - нули."""
-    stream = model.create_stream()
-    stream.accept_waveform(stt.RATE, np.asarray(samples, dtype=np.float32))
-    stream.input_finished()
-    if not model.is_ready(stream):
-        return np.zeros(model.dim, dtype=np.float32)
-    v = np.array(model.compute(stream), dtype=np.float32)
-    return v / (np.linalg.norm(v) or 1)
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_error):
+        self.engine.close()
 
 
 def embeddings(phrases, samples):
     """Нормированный отпечаток каждой фразы; короткие - по окну MIN_EMBED_S вокруг середины."""
-    model = extractor()
-    vectors = np.zeros((len(phrases), model.dim), dtype=np.float32)
-    for i, (start, end, *_rest) in enumerate(phrases):
-        if end - start < MIN_EMBED_S:
-            middle = (start + end) / 2
-            start, end = max(0.0, middle - MIN_EMBED_S / 2), middle + MIN_EMBED_S / 2
-        vectors[i] = embed(model, samples[int(start * stt.RATE):int(end * stt.RATE)])
+    with Extractor() as embed:
+        vectors = np.zeros((len(phrases), embed.dim), dtype=np.float32)
+        for i, (start, end, *_rest) in enumerate(phrases):
+            if end - start < MIN_EMBED_S:
+                middle = (start + end) / 2
+                start, end = max(0.0, middle - MIN_EMBED_S / 2), middle + MIN_EMBED_S / 2
+            vectors[i] = embed(samples[int(start * stt.RATE):int(end * stt.RATE)])
     return vectors
 
 
@@ -403,8 +402,8 @@ def add_voice(person, path):
     seconds = sum(len(p) for p in pieces) / stt.RATE
     if seconds < ADD_MIN_S:
         raise SystemExit(f"в записи {seconds:.0f} с речи, нужно не меньше {ADD_MIN_S} с")
-    model = extractor()
-    v = sum(embed(model, p) * len(p) for p in pieces)
+    with Extractor() as embed:
+        v = sum(embed(p) * len(p) for p in pieces)
     reference = load_reference()
     reference.setdefault(person, []).append((v / (np.linalg.norm(v) or 1)).round(5).tolist())
     save_reference(reference)

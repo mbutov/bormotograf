@@ -25,10 +25,9 @@ classifiers = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    # версия точная: структуры её C API описаны в помощнике (native/bormotograf/src/voice/sherpa.rs);
-    # 2.0 без espeak: голоса Piper не синтезируют ("no frontend available")
-    "sherpa-onnx==1.13.8",
-    # uv не видит эту зависимость sherpa-onnx (динамические метаданные)
+    # библиотека sherpa-onnx без модуля Python: её загружает помощник. Версия точная: структуры её
+    # C API описаны в native/bormotograf/src/voice/sherpa; 2.0 без espeak: голоса Piper не
+    # синтезируют ("no frontend available")
     "sherpa-onnx-core==1.13.8",
     "numpy",
     # запись bormo record в macOS: H.264 и Opus (avrecord.py); файлы звука читает и пишет помощник (#232)
@@ -136,6 +135,7 @@ layers = [
     "speakers : tts : playback : echo : micvolume",
     "audiofile",
     "stt : speech : piper",
+    "engine",
 ]
 
 [[tool.importlinter.contracts]]
