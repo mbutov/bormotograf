@@ -11,12 +11,11 @@ use super::Options;
 use super::output::Output;
 use crate::client::{Daemon, Trouble};
 use crate::entry::Entry;
+use crate::fetch::Failure;
 use crate::models::{self, catalog::Catalog};
 use crate::terminal::{self, print};
-use crate::{process, text};
+use crate::{process, silero, text};
 
-const SILERO_VOICES: [&str; 5] = ["xenia", "baya", "kseniya", "aidar", "eugene"];
-const SILERO: &str = "bormotograf.voice.silero";
 /// Подмена моделей в тестах: ставить torch незачем.
 const FAKE: &str = "BORMO_TEST_MODELS";
 const INTERRUPTED: &str = "пользователь перебил: ответ оборван, что он сказал - в bormo chat\n";
@@ -32,7 +31,8 @@ pub fn run(entry: &Entry, options: Options) -> Result<(), String> {
     }
     let output = options.text("out").map(Output::new).transpose()?;
     if engine == "silero" && std::env::var_os(FAKE).is_none() {
-        prepare_silero(entry)?;
+        // torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
+        silero::prepare(&entry.python, &entry.packages).map_err(Failure::reason)?;
     }
     if text::for_piper(&text).trim().is_empty() {
         // эмодзи, разметка - и не играть тишину
@@ -78,7 +78,7 @@ fn resolve<'a>(
     engine: Option<&'a str>,
     voice: Option<&'a str>,
 ) -> Result<(&'a str, Option<&'a str>), String> {
-    let is_silero = |voice: &str| SILERO_VOICES.contains(&voice);
+    let is_silero = |voice: &str| silero::VOICES.contains(&voice);
     let engine = engine.unwrap_or(match voice {
         Some(voice) if is_silero(voice) => "silero",
         _ => "piper",
@@ -94,7 +94,7 @@ fn resolve<'a>(
             return Err(format!(
                 "нет голоса {voice}, есть: Piper - {}; Silero - {}",
                 piper.join(", "),
-                SILERO_VOICES.join(", ")
+                silero::VOICES.join(", ")
             ));
         }
     };
@@ -111,7 +111,7 @@ fn spoken(entry: &Entry, engine: &str, text: &str) -> Result<String, String> {
     if engine != "silero" {
         return Ok(text::for_piper(text));
     }
-    let mut line = entry.module(SILERO);
+    let mut line = silero::program(entry);
     line.push("--words".into()); // ударения RUAccent - на Python
     let mut child = process::command(&line)?
         .stdin(Stdio::piped())
@@ -125,19 +125,6 @@ fn spoken(entry: &Entry, engine: &str, text: &str) -> Result<String, String> {
     match done.status.success() {
         true => Ok(String::from_utf8_lossy(&done.stdout).into_owned()),
         false => Err("ударения Silero не расставить: причина - выше".into()),
-    }
-}
-
-/// torch и модель - здесь, с выводом в терминал, а не в фоновом процессе.
-fn prepare_silero(entry: &Entry) -> Result<(), String> {
-    let mut line = entry.module(SILERO);
-    line.push("--prepare".into());
-    let mut command = process::command(&line)?;
-    let status = command.stdin(Stdio::null()).stdout(Stdio::null()).status();
-    let status = status.map_err(|e| format!("{}: {e}", line[0]))?;
-    match status.success() {
-        true => Ok(()),
-        false => Err("голоса Silero не готовы: причина - выше".into()),
     }
 }
 

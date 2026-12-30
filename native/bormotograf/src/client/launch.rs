@@ -7,12 +7,11 @@ use std::process::{Command, Stdio};
 use serde_json::json;
 
 use crate::entry::{self, Entry};
-use crate::{answer, models, own, process};
+use crate::{answer, models, own, process, silero};
 
 /// Без работы процесс выходит через столько минут.
 const IDLE_MIN: f64 = 30.0;
 const IDLE: &str = "BORMO_SERVE_IDLE";
-const SILERO: &str = "bormotograf.voice.silero";
 /// Устройства и модель распознавания каждая команда называет сама: иначе `chat --asr ru`, запустивший
 /// фоновый процесс, сменил бы модель по умолчанию всем следующим командам.
 const OWN_CHOICE: [&str; 3] = ["BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR"];
@@ -41,7 +40,7 @@ pub fn idle_minutes(given: Option<f64>) -> Result<f64, String> {
 
 /// Команда рабочего процесса.
 pub fn worker(entry: &Entry, idle: Option<f64>) -> Result<Vec<String>, String> {
-    let silero = json!(entry.module(SILERO)).to_string();
+    let silero = json!(silero::program(entry)).to_string();
     let library = entry.library()?.to_string_lossy();
     let journals = models::journals().map_err(|e| format!("каталог журналов звука: {e}"))?;
     Ok(own::line(&[
@@ -52,6 +51,8 @@ pub fn worker(entry: &Entry, idle: Option<f64>) -> Result<Vec<String>, String> {
         &library,
         "--silero",
         &silero,
+        "--packages",
+        &entry.packages.to_string_lossy(),
         "--journals",
         &journals.to_string_lossy(),
         "--idle",

@@ -11,7 +11,7 @@ from unittest import mock
 
 from hubserver import REVISION, HubServer, ask, catalog, digest, finish, hub, start
 
-from bormotograf.core import fetch, helper, models
+from bormotograf.core import helper, models
 
 BIG = bytes(range(256)) * 4096 * 3  # 3 МБ
 FILES = {"voice.onnx": BIG, "tokens.txt": b"a 1\n", "data/ru_dict": b"dictionary", "data/!v/Alex": b"alex",
@@ -218,16 +218,8 @@ class FetchTest(unittest.TestCase):
 
     def test_file_without_sum_must_be_whole(self):
         with HubServer({"model.onnx": BIG}, cut=1) as server:
-            with self.assertRaises(OSError) as e:
-                fetch.file(f"{server.url}/model.onnx", self.root / "got")
-        self.assertIn("оборвалась", str(e.exception))
-
-    def test_json(self):
-        with HubServer({"answer": '{"версия": [1, 2]}'.encode()}) as server:
-            self.assertEqual(fetch.json_from(f"{server.url}/answer", 10), {"версия": [1, 2]})
-            with self.assertRaises(OSError) as e:
-                fetch.json_from(f"{server.url}/none", 10)
-        self.assertIn("404", str(e.exception))
+            answer, _ = ask("fetch", "--url", f"{server.url}/model.onnx", "--to", self.root / "got")
+        self.assertIn("оборвалась", answer["failed"])
 
     def test_helper_stops_with_its_owner(self):
         """bormo сняли - загрузка не продолжается без него."""
@@ -261,7 +253,7 @@ class EnvironmentTest(unittest.TestCase):
     def cache(self, **env):
         with mock.patch.dict(os.environ, {"HOME": os.path.abspath("/h"), "USERPROFILE": os.path.abspath("/h"), **env},
                              clear=True):
-            return Path(models.listing()["hub"]).as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
+            return Path(ask("model", "list")[0]["hub"]).as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
 
     def test_cache(self):
         self.assertEqual(self.cache(), "h/.cache/huggingface/hub")
@@ -281,7 +273,7 @@ class EnvironmentTest(unittest.TestCase):
                 with mock.patch.dict(os.environ, env):
                     for name in {"XDG_CACHE_HOME", "LOCALAPPDATA", "BORMO_MODELS"} - set(env):
                         os.environ.pop(name, None)
-                    self.assertEqual(Path(models.listing()["home"]), models.home(), env)
+                    self.assertEqual(Path(ask("model", "list")[0]["home"]), models.home(), env)
 
 
 if __name__ == "__main__":

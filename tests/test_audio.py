@@ -13,7 +13,7 @@ from unittest import mock
 import fakedevices
 import numpy as np
 
-from bormotograf.core import config, helper
+from bormotograf.core import helper
 from bormotograf.system import audio, native
 from bormotograf.voice import playback
 from tests.answering import PLAY_BUFFER_S, play
@@ -64,7 +64,9 @@ class HelperDevicesTest(unittest.TestCase):
         self.assertFalse(audio.loopback("гарнитура").follow_default)
         with mock.patch.dict(os.environ, {"BORMO_SPEAKER": "headset"}):
             self.assertFalse(audio.loopback().follow_default)
-        config.save_config({"devices": {"speaker": "headset"}})
+        config = self.fake.path / "bormotograf" / "config.json"
+        config.parent.mkdir()
+        config.write_text('{"devices": {"speaker": "headset"}}', encoding="utf-8")
         self.assertFalse(audio.loopback().follow_default)
 
     def test_output_without_loopback(self):

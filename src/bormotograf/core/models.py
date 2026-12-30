@@ -1,14 +1,6 @@
-"""Модели: их файлы, а недостающие - скачать; и служебный каталог bormo.
+"""Служебный каталог bormo и его файлы.
 
-Откуда модели берутся, где лежат и чем проверяются - у помощника (native/bormotograf/src/models):
-
-* модели с Hugging Face - в общем кэше HF (~/.cache/huggingface/hub, свой - HF_HOME или
-  HF_HUB_CACHE); зеркало - HF_ENDPOINT, без сети - HF_HUB_OFFLINE=1;
-* HF недоступен - из релизов на GitHub, в каталог bormotograf: BORMO_MODELS, иначе
-  ~/.cache/bormotograf (Linux, macOS) или %LOCALAPPDATA%\\bormotograf (Windows). Там же модели,
-  которых нет на HF, и служебные файлы.
-
-Модели скачиваются при первом использовании или командой `bormo setup`.
+Сами модели, откуда они берутся и где лежат, - у помощника (native/bormotograf/src/models).
 """
 
 import json
@@ -19,63 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import fetch
-
-# Распознавание: GigaAM (MIT), с пунктуацией. По умолчанию v4 - русский и
-# английский, термины латиницей. v3 - только русский: на записях созвонов не
-# выдумывает английских фраз и в слепых сравнениях чуть лучше, но термины пишет
-# кириллицей. Выбор - --asr или BORMO_ASR.
-ASR = ("ru-en", "ru")
-DEFAULT_ASR = "ru-en"
-
-# Голоса Piper для синтеза. Лицензия - по всей цепочке данных: свои записи голоса и записи голоса,
-# от которого он дообучен (docs/COMMERCIAL_USE.md проекта Piper); irina и ruslan - некоммерческие.
-VOICES = ("dmitri", "denis", "irina", "ruslan")
-DEFAULT_VOICE = "dmitri"
-# голоса Silero - одна модель на все (silero.py); здесь, чтобы разбор параметров не загружал синтез
-SILERO_VOICES = ("xenia", "baya", "kseniya", "aidar", "eugene")
-
 REPLACE_TRIES = 50  # write_json: попыток подменить файл, занятый читателем (Windows)
 REPLACE_PAUSE_S = 0.01
-
-
-def gigaam(name=None):
-    """Файлы модели распознавания: encoder, decoder, joiner, tokens."""
-    return fetch.model("asr", name or os.environ.get("BORMO_ASR") or DEFAULT_ASR)
-
-
-def voice(name):
-    """Файлы голоса Piper и его настройки: model, tokens, espeak, noise, noise_w, length."""
-    return fetch.model("voice", name)
-
-
-def vad():
-    """Файл детектора речи Silero VAD (MIT)."""
-    return fetch.model("vad")["model"]
-
-
-def embedding():
-    """Файл модели отпечатков голоса CAM++ из 3D-Speaker (Apache 2.0)."""
-    return fetch.model("speakers")["model"]
-
-
-def silero():
-    """Файл голосов Silero."""
-    return fetch.model("silero")["model"]
-
-
-def stress(download=True):
-    """Каталог модели ударений RUAccent (MIT, #240); None - её нет и скачать нельзя.
-
-    download=False - только уже скачанная: say --dry-run не качает модели.
-    """
-    found = fetch.model("stress", *(() if download else ("cached",)))
-    return found and found["folder"]
-
-
-def listing():
-    """Каталоги моделей home и hub и что из моделей с Hugging Face уже есть: models - kind, name, cached."""
-    return fetch.model("list")
 
 
 def write_json(path, data, private=False):

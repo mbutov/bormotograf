@@ -14,14 +14,13 @@ use serde_json::{Value, json};
 
 use super::engine::{Engine, Reply};
 use super::lock;
-use crate::own;
 use crate::voice::exchange;
 use crate::voice::recording::{Answer, Phrase, Trouble};
+use crate::{own, silero};
 
 pub const DEFAULT_ASR: &str = "ru-en";
-const DEFAULT_VOICE: &str = "dmitri";
+pub const DEFAULT_VOICE: &str = "dmitri";
 const DEFAULT_SILERO: &str = "xenia";
-const SILERO_VOICES: [&str; 5] = ["xenia", "baya", "kseniya", "aidar", "eugene"];
 const FAKE: &str = "BORMO_TEST_MODELS";
 /// Срок синтеза - на байт текста: обычно буква синтезируется за миллисекунды.
 const PER_LETTER: Duration = Duration::from_millis(100);
@@ -67,6 +66,8 @@ pub struct Engines {
     library: String,
     /// Чем запускать Silero: команда без параметров.
     silero: Vec<String>,
+    /// Каталог пакетов Python: в него ставятся пакеты Silero.
+    packages: String,
     fake: Option<Vec<String>>,
     voices: Mutex<HashMap<(String, String), Engine>>,
     recognizers: Mutex<HashMap<String, Engine>>,
@@ -74,12 +75,13 @@ pub struct Engines {
 }
 
 impl Engines {
-    pub fn new(library: String, silero: Vec<String>) -> Result<Self, String> {
+    pub fn new(library: String, silero: Vec<String>, packages: String) -> Result<Self, String> {
         let fake = std::env::var(FAKE).ok().filter(|text| !text.is_empty());
         let fake = fake.map(|text| serde_json::from_str(&text));
         Ok(Self {
             library,
             silero,
+            packages,
             fake: fake.transpose().map_err(|e| format!("{FAKE}: {e}"))?,
             voices: Mutex::default(),
             recognizers: Mutex::default(),
@@ -181,7 +183,7 @@ impl Engines {
     ) -> Result<&'a mut Engine, String> {
         let key = match name {
             Some("silero") => {
-                let known = voice.filter(|voice| SILERO_VOICES.contains(voice));
+                let known = voice.filter(|voice| silero::VOICES.contains(voice));
                 ("silero", known.unwrap_or(DEFAULT_SILERO))
             }
             _ => ("synth", voice.unwrap_or(DEFAULT_VOICE)),
@@ -243,15 +245,10 @@ impl Engines {
         Ok(line)
     }
 
-    /// Команда Silero: torch и модель, если их ещё нет, она ставит сама - это минуты.
+    /// Команда Silero: пакеты и модель, если их ещё нет, ставит команда `silero` - это минуты.
     fn silero_line(&self, voice: &str) -> Result<Vec<String>, String> {
-        let prepare: Vec<String> = self
-            .silero
-            .iter()
-            .cloned()
-            .chain(["--prepare".into()])
-            .collect();
-        let found = own::ask_line(&prepare)?;
+        let python = self.silero.first().ok_or("Silero: нет Python")?;
+        let found = own::ask(&["silero", python, &self.packages])?;
         let model = own::text_of(&found["model"]).ok_or("Silero: нет модели")?;
         let options = ["--model".into(), model, "--voice".into(), voice.to_owned()];
         Ok(self.silero.iter().cloned().chain(options).collect())

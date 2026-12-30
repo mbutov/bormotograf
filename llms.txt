@@ -320,7 +320,7 @@ devices` - какие устройства по умолчанию, при не�
   команды и ключи, справка;
   [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) - команды, которые ещё на Python.
 - [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command):
-  `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`, `check`, `devices`.
+  `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`, `check`, `devices`, `setup`, `update`, `agents`, `report`.
 - [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording):
   распознавание файлов и записей звонка;
   [files](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/files) - чтение и запись файлов звука.
@@ -349,12 +349,10 @@ devices` - какие устройства по умолчанию, при не�
   устройства для `record`.
 - [remote.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/remote.rs):
   звук другой машины (`--ssh`) через помощника bormotograf на ней.
-- [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py):
-  проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка torch для Silero.
-- [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py):
-  файлы моделей; где они лежат и откуда качаются, решает помощник
-  (`bormotograf model`), перечень моделей -
+- [silero.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/silero.rs):
+  установка torch и моделей для Silero.
+- [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models):
+  файлы моделей: где они лежат и откуда качаются; перечень моделей -
   [catalog.json](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/models/catalog.json).
 
 ## Optional

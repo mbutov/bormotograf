@@ -799,6 +799,7 @@ pub const FILES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::command::agents::mcp;
     use crate::models::catalog::Catalog;
 
     fn choices(command: &str, long: &str) -> Vec<&'static str> {
@@ -813,6 +814,11 @@ mod tests {
     }
 
     #[test]
+    fn agents_are_known() {
+        assert_eq!(choices("agents", "--install-mcp"), mcp::known());
+    }
+
+    #[test]
     fn models_are_in_catalog() {
         let catalog = Catalog::load().unwrap();
         let known: Vec<&str> = catalog.asr.keys().map(String::as_str).collect();
@@ -820,6 +826,9 @@ mod tests {
         let voices = choices("setup", "--voice");
         for voice in catalog.voices.keys() {
             assert!(voices.contains(&voice.as_str()), "{voice}");
+        }
+        for voice in crate::silero::VOICES {
+            assert!(voices.contains(&voice), "{voice}");
         }
     }
 

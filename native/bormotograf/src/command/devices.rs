@@ -15,6 +15,12 @@ pub fn run(options: Options) -> Result<(), String> {
     if mic.is_some() || speaker.is_some() || is_reset {
         return remember(mic, speaker, is_reset);
     }
+    print(&(list()? + "\n"));
+    Ok(())
+}
+
+/// Устройства, строками.
+pub fn list() -> Result<String, String> {
     let found: Devices = own::devices()?;
     let microphones: Vec<_> = found
         .inputs
@@ -48,8 +54,7 @@ pub fn run(options: Options) -> Result<(), String> {
             _ => format!("macOS: для расшифровки звонка нужен BlackHole: {MACOS_DOC}"),
         });
     }
-    print(&(lines.join("\n") + "\n"));
-    Ok(())
+    Ok(lines.join("\n"))
 }
 
 /// Имя устройства, которое взять: названное, запомненное или системное.

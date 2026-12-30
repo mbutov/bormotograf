@@ -23,10 +23,10 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from datetime import datetime
 from pathlib import Path
 
-from .commands.report import BUG_FIELDS, IDEA_FIELDS
 from .core import helper, programs
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
@@ -92,6 +92,10 @@ bormo и как начать ("давай голосом", "расшифровы
 пользователя запомнить: devices с mic или speaker."""
 
 
+# поля форм задач GitHub (.github/ISSUE_TEMPLATE): ключ bormo report -> (поле формы, его название)
+BUG_FIELDS = {"what": ("what", "Что случилось"), "steps": ("steps", "Как повторить")}
+IDEA_FIELDS = {"goal": ("goal", "Что хотите сделать"), "now": ("now", "Как это делается сейчас и что мешает"),
+               "proposal": ("idea", "Как могло бы быть")}
 REPORT_HINT = ("это ошибка bormo, она записана в журнал ошибок: предложите пользователю сообщить о ней - "
                "инструмент report даст файл отчёта и ссылку на форму задачи")
 
@@ -667,9 +671,7 @@ class Server:
         except SystemExit as e:  # так модули bormo сообщают об ошибке пользователя: нет помощника, модели (#260)
             text, error = str(e), True
         except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
-            from .commands.report import record_error
-
-            record_error(f"bormo mcp: {name}", e)
+            helper.record_failure(f"bormo mcp: {name}", traceback.format_exc())
             text, error = f"{type(e).__name__}: {e}\n{REPORT_HINT}", True
         try:
             if not call.cancelled.is_set():

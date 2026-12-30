@@ -1,6 +1,7 @@
 //! Команды bormo (#236). Разбор ключей - cli/mod.rs, команды, которые ещё на Python, -
 //! cli/python.rs.
 
+pub mod agents;
 mod check;
 mod devices;
 pub mod failure;
@@ -8,8 +9,11 @@ pub mod notice;
 mod output;
 pub mod people;
 mod phrases;
+mod report;
 mod say;
+mod setup;
 mod transcribe;
+pub mod update;
 
 use std::process::ExitCode;
 
@@ -45,6 +49,10 @@ impl<'a> Options<'a> {
             .collect()
     }
 
+    fn is_given(self, name: &str) -> bool {
+        self.0.get(name).is_some_and(|value| !value.is_null())
+    }
+
     fn is_set(self, name: &str) -> bool {
         self.0.get(name) == Some(&Value::Bool(true))
     }
@@ -78,6 +86,13 @@ pub fn run(
         "speakers" => done(people::show(options)),
         "name" => done(people::name(options)),
         "voices" => done(people::voices(entry, options)),
+        "setup" => done(setup::run(entry, options)),
+        "report" => done(report::run(entry, options)),
+        "update" => update::run(entry, options),
+        "agents" => {
+            agents::run(entry, options);
+            Ok(ExitCode::SUCCESS)
+        }
         _ => return None,
     })
 }

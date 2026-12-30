@@ -16,8 +16,8 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "index.md"
 SITE = "https://mbutov.github.io/bormotograf/"
 OPTION = re.compile(r"^  (?:(-\w), )?(--[\w-]+)", re.M)
 
-IN_HELPER = ("say", "chat", "live", "transcribe", "speakers", "name", "voices", "devices", "check", "serve", "help",
-             "man")  # их выполняет сам помощник
+IN_HELPER = ("say", "chat", "live", "transcribe", "speakers", "name", "voices", "devices", "check", "serve", "setup",
+             "update", "agents", "report", "help", "man")  # их выполняет сам помощник
 
 
 def text_of(*argv, **more):

@@ -62,6 +62,10 @@
 //! * `bormotograf app` - macOS: программа приложения Бормотограф.app, собрав его, если нужно
 //! * `bormotograf latest` - узнать последнюю версию bormo, в command/notice.rs (#236)
 //! * `bormotograf transcript ФАЙЛ` - расшифровка ли это, для MCP-сервера, в command/people.rs (#236)
+//! * `bormotograf silero PYTHON ПАКЕТЫ` - поставить и скачать всё для голосов Silero, в silero.rs (#236)
+//! * `bormotograf failure КОМАНДА` - записать ошибку команды на Python, в command/failure.rs (#236)
+//! * `bormotograf install РАБОТА` - Windows: поставить новую версию после выхода `bormo update`,
+//!   в command/update/install.rs (#236)
 //! * `bormotograf fetch --url URL --to ФАЙЛ` - скачать файл, в fetch/mod.rs (#235)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
@@ -89,14 +93,20 @@ mod fetch;
 mod journal;
 mod models;
 mod own;
+mod personal;
+mod platform;
 mod process;
+mod programs;
 mod remote;
 mod serve;
+mod silero;
 mod speakers;
 mod ssh;
 mod stream;
 mod supervise;
 mod terminal;
+mod uv;
+mod version;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen - только в Linux
 mod listen;
@@ -166,7 +176,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | transcript ФАЙЛ | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА [--packages КАТАЛОГ] --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | transcript ФАЙЛ | silero PYTHON ПАКЕТЫ | failure КОМАНДА | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -408,6 +418,8 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         Some("latest") => command::notice::refresh(),
         Some("transcript") => command::people::check(&args[1..]),
+        Some("silero") => silero::run(&args[1..]),
+        Some("failure") => command::failure::run(&args[1..]),
         Some("fetch") => fetch::run(&args[1..]),
         Some("model") => models::run(&args[1..]),
         Some("listen") => {
@@ -460,6 +472,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some("install") {
+        return command::update::install::run(&args[1..]);
     }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,

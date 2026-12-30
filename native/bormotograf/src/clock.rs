@@ -30,6 +30,11 @@ pub fn stamp(seconds: f64) -> String {
     })
 }
 
+/// ГГГГММДД-ЧЧММСС: для имён файлов.
+pub fn compact(seconds: f64) -> String {
+    stamp(seconds).replace(['-', ':'], "").replace('T', "-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,5 +45,6 @@ mod tests {
         assert_eq!(&time(1_798_618_446.9)[5..], ":06");
         assert_eq!(stamp(1_798_618_446.0).len(), 19);
         assert!(stamp(1_798_618_446.0).starts_with("2026-12-30T"));
+        assert!(compact(1_798_618_446.0).starts_with("20261230-"));
     }
 }

@@ -13,9 +13,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::disk::{self, Access, Temporary};
+use crate::disk::{self, Access};
 use crate::stream::now;
-use crate::{config, fetch, models, own, process, terminal};
+use crate::version::{self, Version};
+use crate::{config, models, own, process, terminal};
 
 const CHANGES: &str = "https://mbutov.github.io/bormotograf/changes/";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -23,7 +24,8 @@ const HOUR_S: f64 = 3600.0;
 const DAY_S: f64 = 24.0 * HOUR_S;
 /// Вывод этих команд читает агент: в нём только фразы (#268).
 const FOLLOWED: [&str; 2] = ["chat", "live"];
-const YANKED: &str = "yanked";
+/// Срок проверки в config.json.
+pub const PERIOD: &str = "update_check_period";
 
 /// Сказать о новой версии, если она известна, а давно не проверяли - проверить.
 pub fn tell(installed: &str, command: &str) {
@@ -50,8 +52,13 @@ pub fn tell(installed: &str, command: &str) {
 /// Срок проверки в секундах; испорченный - раз в сутки.
 fn period() -> f64 {
     let settings = config::load();
-    let given = settings.get("update_check_period").and_then(Value::as_str);
+    let given = settings.get(PERIOD).and_then(Value::as_str);
     given.and_then(period_seconds).unwrap_or(DAY_S)
+}
+
+/// Годится ли срок проверки.
+pub fn is_period(text: &str) -> bool {
+    period_seconds(text).is_some()
 }
 
 /// "12h", "3d", "2w", "1m" (30 дней) или "0".
@@ -101,34 +108,21 @@ fn check_apart() {
 /// Команда `latest`: последняя выпущенная версия - в update.json.
 pub fn refresh() -> Result<(), String> {
     let before = known().1;
+    let found = version::published(TIMEOUT).ok();
+    let latest = found.and_then(|releases| releases.into_values().last());
     // нет сети - уже известную новую версию не забывать (#209), а повторить через срок
-    let latest = published().ok().flatten().or(before);
+    write(latest.or(before).as_deref()).map_err(|e| e.to_string())
+}
+
+/// Запомнить последнюю версию; не вышло - узнает следующая проверка.
+pub fn remember(latest: Option<&str>) {
+    let _ = write(latest);
+}
+
+fn write(latest: Option<&str>) -> std::io::Result<()> {
     let text = json!({"checked": now(), "latest": latest}).to_string();
-    std::fs::create_dir_all(models::home())
-        .and_then(|()| disk::write_whole(&path(), &text, Access::Common))
-        .map_err(|e| e.to_string())
-}
-
-fn published() -> Result<Option<String>, String> {
-    let folder = Temporary::new()?;
-    let answer = folder.join("answer.json");
-    let url = format!("{}/pypi/bormotograf/json", fetch::pypi());
-    fetch::from_web(&url, &answer, None, TIMEOUT)?;
-    let text = std::fs::read_to_string(&answer).map_err(|e| e.to_string())?;
-    let answer: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-    Ok(newest(&answer))
-}
-
-/// Последняя из выпущенных версий X.Y.Z, без отозванных.
-fn newest(answer: &Value) -> Option<String> {
-    let releases = answer["releases"].as_object()?.iter();
-    let released = releases.filter(|(_, files)| {
-        let mut files = files.as_array().into_iter().flatten();
-        files.any(|file| file[YANKED] != true)
-    });
-    let versions = released.filter_map(|(name, _)| Some((Version::parse(name)?, name)));
-    let released = versions.filter(|(version, _)| version.is_release);
-    released.max().map(|(_, name)| name.clone())
+    std::fs::create_dir_all(models::home())?;
+    disk::write_whole(&path(), &text, Access::Common)
 }
 
 fn is_newer(latest: &str, installed: &str) -> bool {
@@ -136,49 +130,13 @@ fn is_newer(latest: &str, installed: &str) -> bool {
     matches!(versions, (Some(latest), Some(installed)) if latest > installed)
 }
 
-/// X.Y.Z или X.Y.Z.devN: такая старше X.Y.Z.
-#[derive(Debug, PartialEq, PartialOrd, Eq, Ord)]
-struct Version {
-    numbers: [u32; 3],
-    is_release: bool,
-}
-
-impl Version {
-    fn parse(text: &str) -> Option<Self> {
-        let mut parts = text.splitn(4, '.');
-        let mut number = || parts.next()?.parse().ok();
-        let numbers = [number()?, number()?, number()?];
-        let is_release = match parts.next() {
-            None => true,
-            Some(rest) if rest.starts_with("dev") => false,
-            Some(_) => return None,
-        };
-        Some(Self {
-            numbers,
-            is_release,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn newest_release() {
-        let file = |yanked: bool| json!([{"yanked": yanked}]);
-        let answer = json!({"releases": {"0.9.0": file(false), "0.10.0": file(false),
-            "0.11.0": file(true), "0.12.0": [], "0.13.0.dev1": file(false), "1.0rc1": file(false)}});
-        assert_eq!(newest(&answer).as_deref(), Some("0.10.0"));
-        assert_eq!(newest(&json!({"releases": {}})), None);
-        assert_eq!(newest(&json!({})), None);
-    }
-
-    #[test]
-    fn versions_compared() {
+    fn newer_version() {
         assert!(is_newer("0.10.0", "0.9.9"));
-        assert!(is_newer("0.3.0", "0.3.0.dev0"));
-        assert!(!is_newer("0.3.0.dev0", "0.3.0"));
         assert!(!is_newer("0.3.0", "0.3.0"));
         assert!(!is_newer("0.3.0", "неизвестна"));
     }

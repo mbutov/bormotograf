@@ -1946,8 +1946,16 @@ uv sync
   команды, которые ещё на Python: их запускает помощник.
 * [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command) -
   команды `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`,
-  `check`, `devices`: что они печатают и чем заканчиваются, сообщение о новой
-  версии, журнал ошибок.
+  `check`, `devices`, `setup`: что они печатают и чем заканчиваются, сообщение
+  о новой версии, журнал ошибок;
+  [agents](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/agents) -
+  скилл и MCP-сервер в агентах,
+  [update](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/update) -
+  установка новой версии через uv,
+  [report](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/report) -
+  отчёт об ошибке и форма задачи;
+  [personal.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/personal.rs) -
+  что из отчёта убирается.
 * [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice) -
   модели: команды `recognize`, `voiceprint`, `synth`, отсев шума;
   [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording) -
@@ -1960,7 +1968,9 @@ uv sync
   фоновый процесс со стороны команд: найти, запустить, сменить после
   обновления, остановить или поднять свой на время команды.
 * [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py) -
-  голоса Silero: свой процесс Python с torch, обмен как у Piper.
+  голоса Silero: свой процесс Python с torch, обмен как у Piper;
+  пакеты и модели ему ставит
+  [silero.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/silero.rs).
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу; правила чтения - в помощнике
   (`bormotograf speakable`,
@@ -2005,16 +2015,12 @@ uv sync
   в macOS без него.
 * [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
   MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
-* [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py) -
-  проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка пакетов Silero.
+* [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models) -
+  модели (`bormotograf model`): где они лежат, откуда скачиваются и что с ними
+  делать после загрузки; перечень с закреплёнными версиями и суммами -
+  `catalog.json`.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py) -
-  файлы моделей для остального кода; где они лежат, откуда скачиваются и что
-  с ними делать после загрузки, решает помощник (`bormotograf model`,
-  [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models)):
-  перечень моделей с закреплёнными версиями и суммами - `catalog.json`.
-* [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/config.py) -
-  настройки пользователя (`config.json`).
+  служебный каталог bormo для команд на Python.
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/native.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormotograf` на Rust (пакет `bormotograf-native`): то, что требует API
@@ -2088,14 +2094,12 @@ openspec init --scope global --tools claude
 
 * верх `bormotograf` - вход: `cli` (точка входа), `handlers` (команды),
   `mcp` (MCP-сервер);
-* `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
-  `stopall`, `record`, `avrecord`, `agentscan`;
+* `commands` - команды: `stopall`, `record`, `avrecord`;
 * `voice` - обработка: `playback`, `speech`, `silero`, `stress`;
 * `client` - клиент фонового процесса: `server`;
 * `system` - устройства и система: `audio`, `native`, `journal`, `wayland`,
-  `procs`, `uvtool`, `ffinput`;
-* `core` - основа: `models`, `fetch`, `helper`, `config`,
-  `tracks`, `programs`.
+  `procs`, `ffinput`;
+* `core` - основа: `models`, `helper`, `tracks`, `programs`.
 
 Внутри `system` модули тоже разложены по слоям, они перечислены сверху вниз.
 Модули одного пакета могут импортировать друг друга, но не по кругу.

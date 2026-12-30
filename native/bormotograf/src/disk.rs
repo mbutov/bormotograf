@@ -18,21 +18,25 @@ pub enum Access {
     Common,
     /// Только владельцу, с момента создания: в файле ключ.
     Owner,
+    /// Тому же, кому прежний файл; его не было - Common.
+    Same,
 }
 
 /// Файл целиком или никак: читатель не застанет его пустым или недописанным.
 pub fn write_whole(path: &Path, text: &str, access: Access) -> std::io::Result<()> {
     let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let before = path.metadata().ok().filter(|_| access == Access::Same);
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    if access == Access::Owner {
+    #[cfg(unix)] // в Windows каталог и так в профиле пользователя
+    if access == Access::Owner || before.is_some() {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    #[cfg(not(unix))]
-    let _ = access; // каталог bormo и так в профиле пользователя
     options.open(&temporary)?.write_all(text.as_bytes())?;
+    if let Some(before) = before {
+        std::fs::set_permissions(&temporary, before.permissions())?;
+    }
     let mut tries = 1;
     loop {
         match std::fs::rename(&temporary, path) {
@@ -185,6 +189,10 @@ pub mod tests {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+            std::fs::set_permissions(&file, PermissionsExt::from_mode(0o640)).unwrap();
+            write_whole(&file, "три", Access::Same).unwrap();
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o640);
         }
         std::fs::create_dir(dir.join("вложенный")).unwrap();
         std::fs::write(dir.join("вложенный").join("файл"), "x").unwrap();

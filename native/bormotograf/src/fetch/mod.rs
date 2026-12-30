@@ -43,6 +43,14 @@ pub enum Failure {
     Refused(String),
 }
 
+impl Failure {
+    pub fn reason(self) -> String {
+        match self {
+            Self::Download(reason) | Self::Refused(reason) => reason,
+        }
+    }
+}
+
 /// Ответ команды строкой JSON; отказ - `{"failed": "причина", "download": true}` и код 1,
 /// download - виновата сеть или диск, а не просьба.
 pub fn reply(answer: Result<Value, Failure>) -> Result<(), String> {

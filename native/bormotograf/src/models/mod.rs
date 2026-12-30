@@ -47,6 +47,21 @@ pub fn recognizers() -> Result<Vec<String>, String> {
     Ok(Catalog::load()?.asr.into_keys().collect())
 }
 
+/// Файлы модели, недостающие - скачать: ответ команды `model ВИД [ИМЯ]`. Отказ сети оставляет
+/// занятый файл: после него процесс должен выйти.
+pub fn get(kind: &str, name: Option<&str>) -> Result<Value, Failure> {
+    answer(&Request {
+        kind: kind.into(),
+        name: name.map(str::to_owned),
+        timeout: crate::fetch::DEFAULT_TIMEOUT,
+    })
+}
+
+/// Каталоги моделей и что из них уже есть: ответ команды `model list`.
+pub fn listed() -> Result<Value, String> {
+    Catalog::load().map(|catalog| list(&catalog))
+}
+
 /// Команда `model`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let request = parse(args)?;

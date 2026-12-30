@@ -32,15 +32,18 @@ def clean_environment(env=None):
     return {**{k: v for k, v in os.environ.items() if not k.startswith("BORMO_") or k == "BORMO_NATIVE"}, **(env or {})}
 
 
-def bormo(*argv, env=None, program="bormo"):
-    """Запуск помощника командой bormo: то же, что делает cli.py, с подменёнными обработчиками."""
+def bormo(*argv, env=None, program="bormo", **known):
+    """Запуск помощника командой bormo: то же, что делает cli.py, с подменёнными обработчиками.
+
+    known - другие сведения о запущенном bormo: version, python, package, packages."""
     with tempfile.TemporaryDirectory() as folder:
         package = Path(folder, "bormotograf")
         package.mkdir()
         (package / "__init__.py").touch()
         (package / "handlers.py").write_text(SHOW, encoding="utf-8")
         entry = {"version": VERSION, "program": str(program), "python": sys.executable, "pid": os.getpid(),
-                 "packages": folder, "library": None}
+                 "package": str(package), "packages": folder, "library": None,
+                 **{name: str(value) for name, value in known.items()}}
         environment = {"BORMO_NO_UPDATE_CHECK": "1", **clean_environment(env), "PYTHONPATH": folder,
                        "BORMO_ENTRY": json.dumps(entry)}
         return subprocess.run(["bormo", *argv], executable=str(helper.required()), env=environment,

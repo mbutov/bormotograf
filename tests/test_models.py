@@ -127,9 +127,7 @@ class ModelTest(unittest.TestCase):
 
     def test_replaced_archive_rejected(self):
         self.serve({"model-x.tar.bz2": b"other"}, asr=self.asr(packed("model-x", ASR)))
-        with self.assertRaises(OSError) as e:
-            models.gigaam("x")
-        self.assertIn("контрольная сумма", str(e.exception))
+        self.assertIn("контрольная сумма", self.failed("asr", "x", download=True))
         self.assertEqual(self.left(), [])
 
     def test_partial_legacy_replaced(self):
@@ -138,42 +136,46 @@ class ModelTest(unittest.TestCase):
         (self.home / "model-x" / "tokens.txt").write_bytes(b"old")
         archive = packed("model-x", ASR)
         self.serve({"model-x.tar.bz2": archive}, asr=self.asr(archive))
-        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}), self.assertRaises(SystemExit) as e:
-            models.gigaam("x")
-        self.assertIn("скачана не полностью", str(e.exception))
+        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}):
+            self.assertIn("скачана не полностью", self.failed("asr", "x"))
         answer, _ = ask("model", "asr", "x")
         self.assertEqual(Path(answer["tokens"]).read_bytes(), b"x")
 
     def test_single_file(self):
         server = self.serve({"vad.onnx": b"weights"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
-        self.assertEqual(Path(models.vad()), self.home / "vad.onnx")
+        self.assertEqual(Path(ask("model", "vad")[0]["model"]), self.home / "vad.onnx")
         self.assertEqual((self.home / "vad.onnx").read_bytes(), b"weights")
-        models.vad()
+        ask("model", "vad")
         self.assertEqual(server.requests, ["vad.onnx"])
 
     def test_replaced_file_rejected(self):
         self.serve({"vad.onnx": b"other"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
-        with self.assertRaises(OSError) as e:
-            models.vad()
-        self.assertIn("контрольная сумма", str(e.exception))
+        self.assertIn("контрольная сумма", self.failed("vad", download=True))
         self.assertEqual(self.left(), [])
 
     def test_offline_does_not_download(self):
         server = self.serve({"vad.onnx": b"weights"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
         for value in ("1", "ON", "true"):
-            with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": value}), self.assertRaises(SystemExit) as e:
-                models.vad()
-            self.assertIn("HF_HUB_OFFLINE", str(e.exception))
+            with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": value}):
+                self.assertIn("HF_HUB_OFFLINE", self.failed("vad"))
         self.assertEqual(server.requests, [])
         with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "0"}):
-            models.vad()
+            self.assertIn("model", ask("model", "vad")[0])
 
     def test_unknown_names(self):
-        for find, known in ((models.gigaam, models.ASR), (models.voice, models.VOICES)):
-            with self.assertRaises(SystemExit) as e:
-                find("никто")
-            self.assertIn("никто, есть: ", str(e.exception))
-            self.assertEqual(set(str(e.exception).split("есть: ")[1].split(", ")), set(known))
+        for kind, some in (("asr", "ru-en"), ("voice", "dmitri")):
+            reason = self.failed(kind, "никто")
+            self.assertIn("никто, есть: ", reason)
+            self.assertIn(some, reason)
+
+    def failed(self, *model, download=False):
+        """Почему модели нет; download - не вышло скачать, а не отказ."""
+        answer, _ = ask("model", *model)
+        self.assertEqual(answer["download"], download)
+        return answer["failed"]
+
+    def voiced(self):
+        return ask("model", "voice", "x")[0]
 
     def check_voice(self, answer):
         self.assertTrue(Path(answer["model"]).read_bytes().startswith(b"model of voice\x72"))
@@ -191,9 +193,9 @@ class ModelTest(unittest.TestCase):
         """Голос Piper 1.5 в формат sherpa-onnx (#78)."""
         everything = {**PIPER, **{f"espeak-ng-data/{name}": b"x" for name in ESPEAK}}
         server = self.serve(everything, voices=self.voice(), espeak=self.espeak)
-        self.check_voice(models.voice("x"))
+        self.check_voice(self.voiced())
         asked = len(server.tokens)
-        self.check_voice(models.voice("x"))
+        self.check_voice(self.voiced())
         self.assertEqual(len(server.tokens), asked)
         self.assertEqual(self.left(), ["piper"])
 
@@ -201,21 +203,19 @@ class ModelTest(unittest.TestCase):
         """Файлы в кэше Hugging Face - только для чтения: голос переводится, его файлы - обычные."""
         self.serve({**PIPER, **{f"espeak-ng-data/{name}": b"x" for name in ESPEAK}}, voices=self.voice(),
                    espeak=self.espeak)
-        folder = Path(models.voice("x")["model"]).parent
+        folder = Path(self.voiced()["model"]).parent
         shutil.rmtree(folder)
         for file in (self.root / "hf").rglob("*"):
             if file.is_file():
                 file.chmod(0o444)
                 self.addCleanup(file.chmod, 0o644)  # Windows не удаляет файл только для чтения
-        self.check_voice(models.voice("x"))
+        self.check_voice(self.voiced())
         self.assertTrue(all(os.access(file, os.W_OK) for file in folder.iterdir()))
 
     def test_voice_not_pinned_rejected(self):
         """В репозитории не тот голос, что закреплён: не берём."""
         self.serve({**PIPER, f"ru/{VOICE}": b"another voice"}, voices=self.voice(), espeak=self.espeak)
-        with self.assertRaises(SystemExit) as e:
-            models.voice("x")
-        self.assertIn("не совпадает с закреплённой суммой", str(e.exception))
+        self.assertIn("не совпадает с закреплённой суммой", self.failed("voice", "x"))
         self.assertEqual(self.left(), [])
 
     def test_hf_down_voice_from_github(self):
@@ -224,20 +224,19 @@ class ModelTest(unittest.TestCase):
         espeak = self.espeak_here()
         github = {path.split("/")[1]: data for path, data in PIPER.items()}
         server = self.serve(github, voices=self.voice(), espeak=self.espeak)
-        answer = models.voice("x")
+        answer = self.voiced()
         self.check_voice(answer)
         self.assertEqual(Path(answer["espeak"]), espeak)
         asked = len(server.tokens)
-        models.voice("x")
+        self.voiced()
         self.assertEqual(len(server.tokens), asked)
         self.assertEqual(self.left(), ["espeak-ng-data", "piper"])  # временные удалены
 
     def test_both_sources_down(self):
         self.serve({VOICE: b"model of voice", f"{VOICE}.json": b"{}"}, voices=self.voice(), espeak=self.espeak)
-        with self.assertRaises(SystemExit) as e:
-            models.voice("x")
-        self.assertIn("GitHub", str(e.exception))
-        self.assertIn("HF_ENDPOINT", str(e.exception))
+        reason = self.failed("voice", "x")
+        self.assertIn("GitHub", reason)
+        self.assertIn("HF_ENDPOINT", reason)
         self.assertEqual(self.left(), [])
 
 

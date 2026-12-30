@@ -5,10 +5,11 @@ import unittest
 from unittest import mock
 
 from commandline import parsed, run
+from fakeprograms import Machine
+from hubserver import HubServer, catalog, hub, web
 
 from bormotograf import cli, handlers
-from bormotograf.commands import mcpsetup, report
-from bormotograf.core import models
+from bormotograf.core import helper
 
 
 class ErrorMessagesTest(unittest.TestCase):
@@ -20,57 +21,36 @@ class ErrorMessagesTest(unittest.TestCase):
             self.assertEqual(code, 2, speed)
             self.assertIn("--speed", err)
 
-    def test_setup_without_network(self):
-        with mock.patch("bormotograf.core.models.gigaam", side_effect=OSError("нет сети")):
-            code, _, _ = run("setup")
-        self.assertIn("не удалось скачать модели: нет сети", str(code))
-
-
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class SetupTest(unittest.TestCase):
-    """bormo setup по группам (#127): что скачивается, сами загрузки подменены."""
+    """bormo setup (#127): что скачать по ключам, проверяет сам помощник (setup.rs)."""
 
-    def setup(self, *argv, env=None):
-        calls = []
-        record = lambda kind: lambda *a: calls.append((kind, *a))
-        with mock.patch("bormotograf.core.models.gigaam", side_effect=record("asr")), \
-                mock.patch("bormotograf.core.models.vad", side_effect=record("vad")), \
-                mock.patch("bormotograf.core.models.voice", side_effect=record("voice")), \
-                mock.patch("bormotograf.core.models.embedding", side_effect=record("speakers")), \
-                mock.patch("bormotograf.system.uvtool.ensure_silero", side_effect=record("torch")), \
-                mock.patch("bormotograf.core.models.silero", side_effect=record("silero")), \
-                mock.patch("bormotograf.core.models.stress", side_effect=record("stress")), \
-                mock.patch("bormotograf.core.models.listing", return_value={"home": "home", "hub": "hub"}):
-            code, _, err = run("setup", *argv, env=env)
-        self.assertEqual(code, 0, err)
-        return calls
+    def setUp(self):
+        self.machine = Machine(self)
+        self.machine.env["HF_HUB_CACHE"] = str(self.machine.home / "hf")
 
-    def test_default(self):
-        self.assertEqual(self.setup(), [("asr", None), ("vad",), ("voice", "dmitri")])
+    def test_downloads(self):
+        name = "vad.onnx"
+        with HubServer({name: b"weights"}) as server:
+            known = catalog(self.machine.home / "catalog.json", vad=web(server.url, name, b"weights"),
+                            asr={"ru-en": {"hub": hub([name], "asr"), "archive": web(server.url, name, b"")}})
+            done = self.machine("setup", **known)
+        self.assertEqual(server.requests, [name, name])  # распознавание и детектор речи
+        self.assertIn("нет голоса dmitri", done.stderr)  # в этом каталоге его нет
 
-    def test_asr_used(self):
-        self.assertEqual(self.setup("--asr", "ru")[0], ("asr", "ru"))
-        self.assertEqual([c for c in self.setup("--asr", "all") if c[0] == "asr"],
-                         [("asr", name) for name in models.ASR])
-
-    def test_voices(self):
-        self.assertEqual(self.setup("--voice", "denis", "--voice", "xenia")[2:],
-                         [("voice", "denis"), ("torch",), ("silero",), ("stress",)])  # голос Silero - как --silero
-        self.assertEqual([c for c in self.setup("--voice", "all") if c[0] == "voice"],
-                         [("voice", name) for name in models.VOICES])
-
-    def test_silero_and_speakers(self):
-        self.assertEqual(self.setup("--silero", "--speakers")[2:],
-                         [("voice", "dmitri"), ("speakers",), ("torch",), ("silero",), ("stress",)])
-
-    def test_full(self):
-        self.assertEqual(self.setup("--full"),
-                         [*(("asr", name) for name in models.ASR), ("vad",),
-                          *(("voice", name) for name in models.VOICES), ("speakers",), ("torch",), ("silero",), ("stress",)])
+    def test_without_network(self):
+        with HubServer({}) as server:
+            known = catalog(self.machine.home / "catalog.json", asr={
+                "ru-en": {"hub": hub(["a.onnx"], "asr"), "archive": web(server.url, "a.tar.bz2", b"")}})
+            done = self.machine("setup", **known)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("не удалось скачать модели: ", done.stderr)
+        self.assertIn("HF_ENDPOINT", done.stderr)
 
     def test_unknown_voice_rejected(self):
-        code, _, err = run("setup", "--voice", "никто")
-        self.assertEqual(code, 2)
-        self.assertIn("нет такого значения", err)
+        done = self.machine("setup", "--voice", "никто")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("нет такого значения", done.stderr)
 
 
 class CommandsTest(unittest.TestCase):
@@ -89,9 +69,6 @@ class CommandsTest(unittest.TestCase):
         code, _, err = run("update", "0.6.0", "--check-period", "1w")
         self.assertEqual(code, 2)
         self.assertIn("--check-period - без версии", err)
-        with mock.patch("bormotograf.commands.update.run", return_value=0) as update:
-            self.assertEqual(run("update", "0.6.0")[0], 0)
-        self.assertEqual(update.call_args.args[1], "0.6.0")
 
     def test_version_and_unknown_command(self):
         code, out, _ = run("--version")
@@ -101,19 +78,6 @@ class CommandsTest(unittest.TestCase):
 
 
 class DispatchTest(unittest.TestCase):
-    def test_same_names_in_helper_and_python(self):
-        """Имена, которые знают обе стороны, пока команды не перенесены (#236)."""
-        cases = (("agents", "--install-mcp", mcpsetup.AGENTS), ("setup", "--voice", (*models.VOICES, *models.SILERO_VOICES)),
-                 ("setup", "--asr", models.ASR))
-        for command, option, names in cases:
-            for name in names:
-                with self.subTest(command=command, option=option, name=name):
-                    self.assertEqual(parsed(command, option, name)[0], command)
-        for field in report.BUG_FIELDS:
-            self.assertEqual(parsed("report", f"--{field}", "x")[1][field], "x")
-        for field in report.IDEA_FIELDS:
-            self.assertEqual(parsed("report", "--idea", f"--{field}", "x")[1][field], "x")
-
     def test_every_handler_is_command(self):
         for name in handlers.COMMANDS:
             self.assertEqual(parsed(name)[0], name)
@@ -128,7 +92,7 @@ class DispatchTest(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["handlers", "stop", request]), \
                 mock.patch.object(handlers, "run", side_effect=ValueError("сбой")), \
                 mock.patch("traceback.print_exc"), \
-                mock.patch("bormotograf.commands.report.record_error", return_value=None) as record, \
+                mock.patch("bormotograf.core.helper.record_failure", return_value=None) as record, \
                 mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit_:
             handlers.main()
         self.assertEqual(exit_.exception.code, 1)

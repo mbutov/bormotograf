@@ -12,9 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from hubserver import HubServer
+from hubserver import HubServer, ask
 
-from bormotograf.core import fetch, helper
+from bormotograf.core import helper
 
 # Вместо ssh - эта же машина: последний параметр - команда; UNAME - какой системой назваться
 SSH = """#!/bin/sh
@@ -48,7 +48,10 @@ class DeliverTest(unittest.TestCase):
         path.chmod(0o755)
 
     def deliver(self):
-        return Path(fetch.ask("deliver", "laptop")["helper"])
+        return Path(ask("deliver", "laptop")[0]["helper"])
+
+    def failed(self):
+        return ask("deliver", "laptop")[0]["failed"]
 
     def test_copied_once(self):
         path = self.deliver()
@@ -86,16 +89,12 @@ class DeliverTest(unittest.TestCase):
 
     def test_unreachable_machine(self):
         self.ssh("#!/bin/sh\necho 'ssh: connect to host laptop port 22: No route to host' >&2\nexit 255\n")
-        with self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertEqual(str(e.exception),
+        self.assertEqual(self.failed(),
                          "--ssh laptop: ssh: connect to host laptop port 22: No route to host (код 255)")
 
     def test_unknown_system(self):
         os.environ["UNAME"] = "Darwin arm64"
-        with self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertIn("Darwin arm64", str(e.exception))
+        self.assertIn("Darwin arm64", self.failed())
 
     def test_other_processor_from_pypi(self):
         """На той машине другой процессор: помощник этой же версии - из пакета с PyPI, скачанного один раз."""
@@ -118,10 +117,8 @@ class DeliverTest(unittest.TestCase):
     def test_no_such_package(self):
         os.environ["UNAME"] = "Linux aarch64"
         files = {f"pypi/bormotograf-native/{helper_version()}/json": b'{"urls": []}'}
-        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}), \
-                self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertIn("на PyPI нет помощника", str(e.exception))
+        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}):
+            self.assertIn("на PyPI нет помощника", self.failed())
 
 
 def helper_version():

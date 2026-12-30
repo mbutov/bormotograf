@@ -126,7 +126,7 @@ type = "layers"
 containers = ["bormotograf.system"]
 layers = [
     "audio",
-    "native : journal : wayland : procs : uvtool : ffinput",
+    "native : journal : wayland : procs : ffinput",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

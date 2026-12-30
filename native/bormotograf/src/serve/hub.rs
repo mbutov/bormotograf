@@ -30,6 +30,7 @@ use super::supervisor::Supervisor;
 use super::voices::Voice;
 use super::{Limits, RATE, debug, lock, log, random_name};
 use crate::answer::marks;
+use crate::personal::SAID;
 
 /// Перебили: звук здесь смолкает не позже (буфер устройства выбрасывается).
 const STOP_HERE_S: f64 = 0.2;
@@ -450,7 +451,7 @@ impl Hub {
         }
         let text = self.engines.recognize(&phrase.sound, None)?;
         if kind == Kind::Mic && repeats(&text, &self.said.text(host, start, end)) {
-            debug(|| format!("mic: слова агента, отброшена: {text}"));
+            debug(|| format!("mic: слова агента, отброшена, {SAID}{text}"));
             return Ok(());
         }
         let print = self.print_for(source, &text, &phrase.sound)?;
@@ -532,7 +533,10 @@ impl Hub {
                 listener.client.send(event(cut, text));
             }
         }
-        debug(|| format!("фраза {} отдана {}: {texts:?}", cut.serial, listeners.len()));
+        debug(|| {
+            let (serial, count) = (cut.serial, listeners.len());
+            format!("фраза {serial} отдана {count}, {SAID}{texts:?}")
+        });
         Ok(())
     }
 }

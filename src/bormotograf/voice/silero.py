@@ -1,6 +1,5 @@
 """Голоса Silero: синтез в своём процессе Python (#235).
 
-    python -m bormotograf.voice.silero --prepare
     python -m bormotograf.voice.silero --words
     python -m bormotograf.voice.silero --model ФАЙЛ --voice ИМЯ
 
@@ -8,13 +7,11 @@
 на запрос `say СКОРОСТЬ N` и N байт текста - `audio N` и отсчёты float32 или `error ПРИЧИНА`; stdin
 закрыт - конец. torch - только здесь: ни его память, ни его сбой фоновый процесс не задевают.
 
-Первая команда ставит пакеты и скачивает модели: `{"model": ФАЙЛ}`. Она отдельно, потому что первая
-установка torch дольше срока ответа модели.
-Вторая - текст из stdin, каким его получит голос (say --dry-run): ударения - только уже скачанной моделью.
+Пакеты и модели ставит и скачивает помощник (native/bormotograf/src/silero.rs).
+Первая команда - текст из stdin, каким его получит голос (say --dry-run): ударения - только уже скачанной моделью.
 """
 
 import argparse
-import json
 import os
 import re
 import sys
@@ -22,26 +19,15 @@ import warnings
 
 import numpy as np
 
-from ..core import models
 from .speech import speakable
 from .stress import Accentor
 
+VOICES = ("xenia", "baya", "kseniya", "aidar", "eugene")
 RATE = 48000
 THREADS = int(os.environ.get("BORMO_THREADS", "4"))
 CHUNK_CHARS = 600
 LEAD_S = 0.15  # тишина в начале: устройство вывода просыпается и съедает первый слог
 PAUSE_S = 0.25
-
-
-def prepare():
-    """Поставить и скачать всё, что нужно Silero; файл модели."""
-    from ..system.uvtool import ensure_silero
-
-    ensure_silero()
-    path = models.silero()
-    if models.stress() is None:
-        print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
-    return path
 
 
 def _words(text, limit):
@@ -126,21 +112,16 @@ def serve(synthesize, source, sink):
 
 def main():
     parser = argparse.ArgumentParser(prog="silero")
-    parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--words", action="store_true")
     parser.add_argument("--model")
-    parser.add_argument("--voice", choices=models.SILERO_VOICES)
+    parser.add_argument("--voice", choices=VOICES)
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):  # их читает помощник, а не консоль Windows
         stream.reconfigure(encoding="utf-8")
     warnings.simplefilter("ignore")  # иначе причиной сбоя назовётся предупреждение torch из stderr
-    # ответы - в свой дескриптор: что напечатают uv, torch и ruaccent, уйдёт в stderr, а не в звук
+    # ответы - в свой дескриптор: что напечатают torch и ruaccent, уйдёт в stderr, а не в звук
     answers = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
-    if args.prepare:
-        with answers:
-            answers.write(json.dumps({"model": str(prepare())}).encode())
-        return
     if args.words:
         with answers:
             answers.write(spoken(sys.stdin.buffer.read().decode("utf-8", "replace"), Accentor()).encode())

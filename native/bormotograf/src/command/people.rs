@@ -161,7 +161,7 @@ fn add(entry: &Entry, name: &str, path: &Path) -> Result<(), String> {
         ));
     }
     let library = entry.library()?.to_string_lossy().into_owned();
-    let engines = Engines::new(library, Vec::new())?;
+    let engines = Engines::new(library, Vec::new(), String::new())?;
     let print_of_voice = speakers::voice_of(&pieces, |sound| engines.print(sound))?;
     let mut reference = Reference::load()?;
     let count = reference.add(name, &print_of_voice);

@@ -10,30 +10,7 @@ import json
 import sys
 import traceback
 
-from . import installed_version
-from .core import models
-
-
-def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
-    """bormo setup: модели по группам (#127). Скачивается только недостающее.
-
-    Без ключей - модель распознавания (BORMO_ASR или по умолчанию), детектор речи и голос по
-    умолчанию. --voice заменяет голос по умолчанию; голос Silero ставит torch и модель Silero.
-    """
-    asr = list(models.ASR) if full or "all" in (asr or ()) else asr or [None]
-    voices = voices or [models.DEFAULT_VOICE]
-    piper = list(models.VOICES) if full or "all" in voices else [v for v in voices if v in models.VOICES]
-    for name in dict.fromkeys(asr):
-        models.gigaam(name)
-    models.vad()
-    for name in dict.fromkeys(piper):
-        models.voice(name)
-    if speakers or full:
-        models.embedding()
-    if silero or full or any(v in models.SILERO_VOICES for v in voices):
-        from .voice.silero import prepare
-
-        prepare()
+from .core import helper
 
 
 def main():
@@ -43,10 +20,8 @@ def main():
         sys.exit(run(command, request["values"]))
     except (SystemExit, KeyboardInterrupt, BrokenPipeError):  # сообщение пользователю, Ctrl+C, | head
         raise
-    except Exception as e:  # noqa: BLE001 - любая непойманная ошибка: в errors.log и подсказка (#166)
-        from .commands.report import record_error
-
-        path = record_error(request["recorded"], e)
+    except Exception:  # noqa: BLE001 - любая непойманная ошибка: в errors.log и подсказка (#166)
+        path = helper.record_failure(request["recorded"], traceback.format_exc())
         traceback.print_exc()
         where = f" в {path}" if path else ""
         print(f"\nошибка bormo записана{where}; сообщить разработчику - bormo report", file=sys.stderr)
@@ -66,24 +41,6 @@ def _utf8_console():
         sys.stderr.reconfigure(encoding="utf-8")
 
 
-def _update(args):
-    from .commands import update
-
-    if args.check_period is not None:
-        return update.set_check_period(args.check_period)
-    return update.run(installed_version(), args.target, agents=not args.no_agents)
-
-
-def _setup(args):
-    try:
-        setup(args.asr, args.voice, args.silero, args.speakers, args.full)
-    except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
-        raise SystemExit(f"не удалось скачать модели: {e}\n"
-                         "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
-    found = models.listing()
-    print(f"bormotograf {installed_version()}, модели в {found['hub']} и {found['home']}")
-
-
 def _stop(args):
     from .commands.stopall import stop_all
 
@@ -96,20 +53,6 @@ def _record(args):
     return request_stop() if args.stop else record(args.setup, args.out)
 
 
-def _agents(args):
-    from .commands.agents import run
-
-    return run(args.update, args.install_skill, args.install_mcp)
-
-
-def _report(args):
-    from .commands.report import BUG_FIELDS, IDEA_FIELDS, run
-
-    fields = IDEA_FIELDS if args.idea else BUG_FIELDS
-    form = {field: getattr(args, option) for option, (field, _) in fields.items()}
-    return run(args.out, args.open, args.idea, args.title, form)
-
-
 def _mcp(args):  # stdout занят протоколом, сообщение о новой версии - в stderr
     from .mcp import serve
 
@@ -117,8 +60,7 @@ def _mcp(args):  # stdout занят протоколом, сообщение о
 
 
 # обработчик команды: значения ключей -> код выхода или None (0)
-COMMANDS = {"setup": _setup, "update": _update, "stop": _stop, "record": _record, "agents": _agents,
-            "report": _report, "mcp": _mcp}
+COMMANDS = {"stop": _stop, "record": _record, "mcp": _mcp}
 
 if __name__ == "__main__":
     main()

@@ -9,6 +9,13 @@ description: "Что нового в каждой версии Бормотог�
 
 ## Не выпущено
 
+* `setup`, `update`, `agents` и `report` целиком выполняет помощник
+  `bormotograf` (#236), а не Python: ключи и вывод прежние.
+  На Python остались `record`, `stop`, MCP-сервер и голоса Silero.
+* Две правленые копии скилла одной версии: `bormo update` и `bormo agents`
+  сохраняют в `backups/` обе, а не последнюю (#273).
+* `bormo agents --install-mcp` не копирует в `backups/` файл настроек, который
+  не смог изменить (#236).
 * `transcribe`, `speakers`, `name` и `voices` целиком выполняет помощник
   `bormotograf` (#236), а не Python: ключи, вывод и отпечатки голосов прежние,
   запомненные голоса узнаются.

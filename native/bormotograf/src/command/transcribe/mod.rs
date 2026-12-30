@@ -225,7 +225,7 @@ impl Work<'_> {
         if self.engines.is_none() {
             process::lower_priority();
             let library = self.entry.library()?.to_string_lossy().into_owned();
-            self.engines = Some(Engines::new(library, Vec::new())?);
+            self.engines = Some(Engines::new(library, Vec::new(), String::new())?);
         }
         self.engines.as_ref().ok_or("нет моделей".into())
     }

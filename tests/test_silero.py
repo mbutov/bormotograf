@@ -9,7 +9,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf.core import programs
+from fakeprograms import Machine
+from hubserver import HubServer, ask, catalog, hub, web
+
+from bormotograf.core import helper, programs
 from bormotograf.voice import silero
 from tests.answering import Voice
 
@@ -117,19 +120,48 @@ class ProcessTest(unittest.TestCase):
         self.assertGreater(len(sound), int(silero.RATE * silero.PAUSE_S) * pauses)
 
 
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class PrepareTest(unittest.TestCase):
-    def test_no_stress_model_is_told(self):
-        import contextlib
-        import io
+    """Команда помощника `silero`: пакеты и модели, без которых голоса нет; uv подменён."""
 
-        errors = io.StringIO()
-        with mock.patch("bormotograf.system.uvtool.ensure_silero") as install, \
-                mock.patch("bormotograf.core.models.silero", return_value=Path("m")), \
-                mock.patch("bormotograf.core.models.stress", return_value=None), \
-                contextlib.redirect_stderr(errors):
-            self.assertEqual(silero.prepare(), Path("m"))
-        install.assert_called_once_with()
-        self.assertIn("ставит ударения сам", errors.getvalue())
+    REQUIRES = ("numpy", 'torch; extra == "silero"', "ruaccent<3,>=2.0.0; extra == 'silero'")
+
+    def setUp(self):
+        self.machine = Machine(self)
+        self.packages = self.machine.home.parent / "packages"
+        info = self.packages / "bormotograf-1.0.0.dist-info"
+        info.mkdir(parents=True)
+        requires = "".join(f"Requires-Dist: {package}\n" for package in self.REQUIRES)
+        (info / "METADATA").write_text(f"Name: bormotograf\n{requires}", encoding="utf-8")
+        (self.packages / "torch").mkdir()  # от прежней версии
+
+    def prepare(self):
+        """Ответ команды и её stderr; модель Silero на сервере есть, модели ударений нет."""
+        with HubServer({"silero.pt": b"model"}) as server:
+            env = {**self.machine.env, "HF_HUB_CACHE": str(self.machine.home / "hf"),
+                   **catalog(self.machine.home / "catalog.json", silero=web(server.url, "silero.pt", b"model"),
+                             stress=hub(["model.onnx"], "stress"))}
+            with mock.patch.dict(os.environ, env):
+                return ask("silero", "python", self.packages)
+
+    def test_missing_package_installed(self):
+        self.machine.add("uv")
+        answer, _ = self.prepare()
+        self.assertIn("не удалось поставить пакеты Silero", answer["failed"])  # uv не поставил ничего
+        self.assertEqual([call for call in self.machine.calls("uv") if call[0] == "pip"],
+                         [["pip", "install", "--python", "python", "ruaccent<3,>=2.0.0", "--index",
+                           "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"]])
+
+    def test_without_uv(self):
+        answer, _ = self.prepare()
+        self.assertIn("python -m pip install ruaccent", answer["failed"])
+
+    def test_no_stress_model_is_told(self):
+        """Всё стоит: uv не нужен; без модели ударений Silero работает, но об этом сказано."""
+        (self.packages / "ruaccent.py").touch()
+        answer, errors = self.prepare()
+        self.assertEqual(Path(answer["model"]).read_bytes(), b"model")
+        self.assertIn("ставит ударения сам", errors)
 
 
 class ChunksTest(unittest.TestCase):
