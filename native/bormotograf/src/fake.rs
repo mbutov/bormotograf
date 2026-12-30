@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
+use crate::disk::{Access, write_whole};
 use crate::microphone::Controls;
 use crate::play::Sink;
 use crate::stream::{Outlet, Resampler, now, watch_stdin};
@@ -312,7 +313,8 @@ impl FakeControls {
             }
         }
         let text = serde_json::to_string(&self.state).map_err(|e| e.to_string())?;
-        std::fs::write(&self.path, text).map_err(|e| e.to_string())?;
+        // тест читает файл, пока помощник работает
+        write_whole(&self.path, &text, Access::Common).map_err(|e| e.to_string())?;
         match failing {
             Some(_) => Err(format!("подменённый вход: {action} не вышло")),
             None => Ok(()),
