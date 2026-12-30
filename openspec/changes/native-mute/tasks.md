@@ -7,4 +7,4 @@
 - [x] 1.3 mute.py и sysmute.py удалены, micvolume.py - только обмен; проверка -
   tests/test_mute.py, tests/test_micvolume.py и все тесты
 - [x] 1.4 docs/index.md, docs/changes.md; проверка - сборка сайта
-- [ ] 1.5 Проверка в Linux, macOS и Windows
+- [x] 1.5 Проверка в Linux, macOS и Windows
