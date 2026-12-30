@@ -180,7 +180,7 @@ class CommandTest(unittest.TestCase):
             command = self.command("out", None, "u@h", "/j")
         self.assertEqual(command[0], str(self.HELPER))
         self.assertEqual(command[5:7], ["u@h: выход", "remote"])
-        self.assertEqual(command[command.index("--") + 1], "ssh")
+        self.assertEqual(Path(command[command.index("--") + 1]).stem, "ssh")
         self.assertTrue(command[-1].endswith("listen --rate 16000 --output"))
 
 
