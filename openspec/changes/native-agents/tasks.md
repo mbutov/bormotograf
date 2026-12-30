@@ -9,5 +9,5 @@
   tests/test_silero.py
 - [x] 1.5 Сверка с версией на Python на одинаковых каталогах
 - [x] 1.6 Удалить замещённое на Python; проверка - import-linter, все тесты
-- [ ] 1.7 Проверка в Linux, macOS и Windows: тесты, настоящий `bormo update`
+- [x] 1.7 Проверка в Linux, macOS и Windows: тесты, настоящий `bormo update`
 - [x] 1.8 docs/index.md, docs/changes.md, llms.txt; проверка - сборка сайта

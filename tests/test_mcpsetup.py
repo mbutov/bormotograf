@@ -1,6 +1,7 @@
 """MCP-сервер bormo в настройках агентов: bormo agents --install-mcp (#179)."""
 
 import json
+import os
 import sys
 import unittest
 
@@ -128,7 +129,8 @@ class InstallMcpTest(unittest.TestCase):
                                           (other, self.home, "bormo")):
             self.machine.known = {"program": program}
             self.machine.lines("agents", "--install-mcp", "cursor", PATH=str(folder))
-            self.assertEqual(self.servers(".cursor/mcp.json")["bormo"]["command"], str(expected))
+            command = self.servers(".cursor/mcp.json")["bormo"]["command"]
+            self.assertEqual(os.path.normcase(command), os.path.normcase(expected))  # расширение - из PATHEXT, .CMD
             (self.home / ".cursor" / "mcp.json").unlink()
 
 
