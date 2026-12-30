@@ -38,6 +38,7 @@ class Files(unittest.TestCase):
     def file(self, name, sound="mono-16k.wav"):
         path = self.folder / name
         shutil.copyfile(AUDIO / sound, path)
+        fakemodels.signed(path, name)
         return str(path)
 
     def own(self, *args, **options):
@@ -56,8 +57,7 @@ class TranscribeTest(Files):
     def test_by_daemon_and_by_itself(self):
         """Короткий файл разбирает общий процесс, без него - сама команда, с тем же выводом."""
         path = self.file("голос.wav")
-        self.assertEqual(self.bormo.ok("transcribe", path), "[00:00:00] файл голос.wav\n" if sys.platform != "darwin"
-                         else "[00:00:00] файл audio.wav\n")  # в macOS общему процессу - копия (#111)
+        self.assertEqual(self.bormo.ok("transcribe", path), "[00:00:00] файл голос.wav\n")
         self.assertTrue(self.bormo.has_server())
         done = self.own(path)
         self.assertEqual((done.returncode, done.stdout), (0, "[00:00:00] файл голос.wav\n"))

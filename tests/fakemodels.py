@@ -2,7 +2,8 @@
 
 Отвечают так же, как настоящие в помощнике (native/bormotograf/src/voice), и фоновому процессу, и
 командам без него: распознавание фразы - "фраза ДЛИТЕЛЬНОСТЬ", файла - фразы из FILES по началу его имени
-или одна "файл ИМЯ", а с подсказками агента - ещё "подсказки НАЧАЛО-КОНЕЦ";
+или одна "файл ИМЯ", а с подсказками агента - ещё "подсказки НАЧАЛО-КОНЕЦ"; имя - из конца файла (signed):
+в macOS фоновый процесс получает копию записи под другим именем;
 синтез - тишина по 0.05 с на букву, 16 кГц, а на текст "звук ПУТЬ" - отсчёты float32 этого файла;
 отпечаток голоса - фраза около двух секунд у второго человека, короче и длиннее - у первого. На текст "сломайся" синтез
 падает, на "ошибка" - отказывает.
@@ -29,6 +30,7 @@ FILES = {
     "встреча": [(0.0, 3.0, "начнём", None), (3.0, 5.0, "у меня всё готово, осталось только проверить", None),
                 (5.0, 8.0, "хорошо", None)],
 }
+NAME_MARK = b"\nname:"
 SHORT_S, LONG_S = 1.6, 2.9  # фраза короче первого или длиннее второго - голос первого человека
 VOICES = np.eye(2, dtype="<f4")
 
@@ -36,6 +38,17 @@ VOICES = np.eye(2, dtype="<f4")
 def env(**more):
     """Переменные, с которыми bormo берёт эти модели."""
     return {ENV: json.dumps([sys.executable, str(Path(__file__).resolve())]), **more}
+
+
+def signed(path, name):
+    """Дописать в конец файла звука имя, по которому его узнает подменная модель."""
+    with open(path, "ab") as file:
+        file.write(NAME_MARK + name.encode())
+
+
+def _name(path):
+    _, mark, name = path.read_bytes().rpartition(NAME_MARK)
+    return name.decode() if mark else path.name
 
 
 class Unreadable(ValueError):
@@ -47,7 +60,7 @@ def recognized(kind, data):
     if kind == "phrase":
         return f"фраза {len(data) / 4 / RATE:.1f}"
     options, path = data.split(b"\n", 1)
-    name = Path(os.fsdecode(path)).name
+    name = _name(Path(os.fsdecode(path)))
     if "не звук" in name:
         raise Unreadable("нет звуковой дорожки")
     said = "".join(f", подсказки {start:.0f}-{end:.0f}" for start, end in json.loads(options)["said"])
