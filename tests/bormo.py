@@ -74,11 +74,14 @@ class Bormo:
         """Сколько отсчётов сыграно на выходе."""
         return len(self.devices.played(output))
 
-    def helpers(self):
-        """Командные строки процессов помощника этого теста."""
-        return [line for *_, line in procs.processes()
-                if any(f" {name} " in line for name in ("serve", "capture", "ear", "answer", "play", "supervise"))
-                and str(self.tmp) in line]
+    def helpers(self, *names):
+        """{pid: командная строка} процессов помощника этого теста; names - только эти его команды.
+
+        host в macOS - обёртка: она ждёт такую же команду, запущенную от имени приложения."""
+        names = names or ("serve", "capture", "ear", "answer", "play", "supervise")
+        return {pid: line for pid, *_, line in procs.processes()
+                if any(f" {name} " in line.split(" -- ")[0] for name in names) and " host -- " not in line
+                and str(self.tmp) in line}
 
     def assert_nothing_left(self, seconds=15):
         until(lambda: not self.helpers(), seconds, self.helpers)

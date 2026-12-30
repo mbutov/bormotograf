@@ -42,7 +42,7 @@ class LifeTest(unittest.TestCase):
     def test_started_once_by_many(self):
         processes = [self.bormo.start("say", "раз") for _ in range(4)]
         self.assertEqual([process.wait(60) for process in processes], [0] * 4)
-        self.assertEqual(sum(" supervise " in line for line in self.bormo.helpers()), 1)
+        self.assertEqual(len(self.bormo.helpers("supervise")), 1)
 
     def test_outlives_command_tree(self):
         """Агент снимает фоновую задачу вместе с потомками: фоновый процесс - не потомок команды (#225)."""

@@ -8,7 +8,6 @@ import unittest
 
 import numpy as np
 
-from bormotograf.system import procs
 from tests.bormo import Bormo
 from tests.daemon import available, temporary, until
 from tests.signals import bursts
@@ -68,8 +67,7 @@ class EndTest(Listening):
                 process, _ = self.listen("chat", count=1, **env)
                 process.send_signal(number)
                 self.assertEqual(process.wait(10), 0)
-                until(lambda: not [line for line in self.bormo.helpers() if " capture " in line], 15,
-                      self.bormo.helpers)
+                until(lambda: not self.bormo.helpers("capture"), 15, self.bormo.helpers)
                 self.assertNotIn("Traceback", self.said())
 
     def test_killed_leaves_nothing(self):
@@ -86,7 +84,7 @@ class EndTest(Listening):
 
     def test_own_process_fallen(self):
         process, _ = self.listen("chat", count=1, **OWN)
-        (own,) = [pid for pid, *_, line in procs.processes() if " serve " in line and str(self.bormo.tmp) in line]
+        (own,) = self.bormo.helpers("serve")
         os.kill(own, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
         self.assertEqual(process.wait(20), 1)
         self.assertIn("свой процесс команды пропал", self.said())
