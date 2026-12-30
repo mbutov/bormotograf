@@ -275,8 +275,13 @@ impl Source {
     /// Начать разбор: устройство открыто.
     pub fn run(self: &Arc<Self>) {
         let source = Arc::clone(self);
+        // у подхваченного прежние сообщения клиенты уже получили
+        let status = match self.adopted {
+            true => Status::new(&self.path()),
+            false => Status::from_start(&self.path()),
+        };
         *lock(&self.thread) = Some(std::thread::spawn(move || {
-            if let Err(e) = source.listen() {
+            if let Err(e) = source.listen(status) {
                 let error = format!("ошибка обработки звука {}: {e}", source.kind());
                 source.hub.source_failed(&source, &error);
             }
@@ -294,9 +299,8 @@ impl Source {
     }
 
     /// Пока источник нужен: держать разбор и следить за захватом.
-    fn listen(self: &Arc<Self>) -> Result<(), String> {
+    fn listen(self: &Arc<Self>, mut status: Status) -> Result<(), String> {
         self.follow_volume();
-        let mut status = Status::new(&self.path());
         let mut wanted = self.wanted();
         let Some(mut ear) = self.start_ear(&wanted)? else {
             return Ok(());
