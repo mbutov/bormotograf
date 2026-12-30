@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 
 use super::caller::Caller;
 use super::engines::{Engines, Names};
-use super::{log, own};
+use super::log;
+use crate::own;
 use crate::voice::exchange;
 
 /// Файл длиннее, с, распознаёт сама команда: не занимать очередь надолго.

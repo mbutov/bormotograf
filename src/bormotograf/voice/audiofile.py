@@ -1,6 +1,6 @@
-"""Звук из файлов: декодирование в 16 кГц моно, дорожки записи `bormo record`, запись say -o.
+"""Звук из файлов: декодирование в 16 кГц моно, дорожки записи `bormo record`.
 
-Файлы читает и пишет нативный помощник (`bormotograf probe`, `decode`, `encode`,
+Файлы читает помощник (`bormotograf probe`, `decode`,
 native/bormotograf/src/files, #232): ffmpeg и PyAV для этого не нужны. Форматы -
 ogg, opus, m4a, aac, mp3, wav, flac, mp4, mkv, webm.
 """
@@ -124,14 +124,6 @@ def voices(path):
 def duration(path):
     """Длительность файла в секундах по заголовку, без декодирования; 0 - в заголовке её нет."""
     return probe(path)["duration"] or 0
-
-
-def encode(path, samples, rate):
-    """Записать звук (float32 моно, частота rate) в файл; формат по расширению: ogg, opus, mp3, m4a, wav."""
-    done = subprocess.run([helper(), "encode", str(path), "--rate", str(rate)],
-                          input=np.asarray(samples, dtype="<f4").tobytes(), capture_output=True, check=False)
-    if done.returncode:
-        raise SystemExit(done.stderr.decode("utf-8", "replace").strip().removeprefix(HELPER_PREFIX))
 
 
 def helper():

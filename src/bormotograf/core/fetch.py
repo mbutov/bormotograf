@@ -3,11 +3,9 @@
 """
 
 import json
-import os
 import subprocess
 import sys
 import tempfile
-import urllib.request
 from pathlib import Path
 
 from . import helper
@@ -36,21 +34,10 @@ def json_from(url, timeout):
         return json.loads(target.read_text(encoding="utf-8"))
 
 
-def environment():
-    """Окружение помощника, который скачивает: прокси из настроек Windows и macOS - переменными, сам он их не читает."""
-    env = dict(os.environ)
-    for scheme, proxy in urllib.request.getproxies().items():
-        name = f"{scheme}_proxy"
-        if scheme in ("http", "https", "all") and name not in env and name.upper() not in env:
-            env[name] = proxy
-    return env
-
-
 def ask(*args):
     """Ответ команды помощника, скачивающей что-нибудь."""
     sys.stderr.flush()  # помощник пишет в тот же поток
-    with subprocess.Popen([str(helper.required()), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env=environment()) as process:
+    with subprocess.Popen([str(helper.required()), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
         try:
             answer = process.stdout.read()
         except BaseException:  # прервана команда: помощник не должен скачивать дальше

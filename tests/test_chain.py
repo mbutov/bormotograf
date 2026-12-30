@@ -10,20 +10,18 @@ import json
 import os
 import queue
 import re
-import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
 
 import numpy as np
 
 from bormotograf.system import native, procs
-from tests import fakedevices, fakemodels
+from tests import fakedevices
+from tests.bormo import Bormo
 from tests.signals import bursts
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")
@@ -32,28 +30,10 @@ LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")
 @unittest.skipUnless(native.path() and fakedevices.supported([native.path()]), "нет помощника bormotograf")
 class ChainTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="bormo-chain-"))
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        home, runtime, sound = self.tmp / "home", self.tmp / "run", self.tmp / "audio"
-        for path in (home, runtime, sound):
-            path.mkdir()
-        # микрофон: вспышка "речи" каждые 2 с, 60 с, в частоте захвата 48 кГц
-        signal_16k = bursts(list(np.arange(1.0, 59.0, 2.0)), 60.0)
-        self.devices = fakedevices.FakeDevices([("out", "Динамики")], [("mic", "Гарнитура")], directory=sound)
-        self.devices.sound("mic", np.repeat(signal_16k, 3))
-        self.env = {**os.environ, "BORMO_MODELS": str(home), "XDG_RUNTIME_DIR": str(runtime),
-                    "TMPDIR": str(self.tmp), "TEMP": str(self.tmp), "TMP": str(self.tmp),
-                    **self.devices.env, **fakemodels.env(), "XDG_CONFIG_HOME": str(home),
-                    "BORMO_NO_UPDATE_CHECK": "1",
-                    "PYTHONPATH": os.pathsep.join(sys.path)}
-        for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_NO_SERVER"):
-            self.env.pop(name, None)
-        self.home = home
-        self.addCleanup(self.bormo, "serve", "--stop")
-
-    def bormo(self, *args, timeout=60):
-        return subprocess.run([sys.executable, "-m", "bormotograf.cli", *args], env=self.env, timeout=timeout,
-                              capture_output=True, text=True, encoding="utf-8", check=False)
+        # микрофон: вспышка "речи" каждые 2 с, 60 с
+        self.bormo = Bormo(self, bursts(list(np.arange(1.0, 59.0, 2.0)), 60.0))
+        self.tmp, self.home, self.devices, self.env = (self.bormo.tmp, self.bormo.home, self.bormo.devices,
+                                                       self.bormo.env)
 
     def lines(self, proc):
         got = queue.Queue()

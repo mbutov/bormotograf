@@ -9,7 +9,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::source::Key;
-use super::{lock, log, own};
+use super::{lock, log};
+use crate::own;
 use crate::process;
 
 /// Вернуть громкость по ssh - секунды; дольше не ждать: помощник вернёт её и без нас.

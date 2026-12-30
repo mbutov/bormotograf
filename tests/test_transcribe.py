@@ -11,6 +11,8 @@ import numpy as np
 from bormotograf.voice import audiofile, stt, transcribe
 from bormotograf.voice.transcribe import Report, free_path
 
+GOLDEN = Path(__file__).parent / "golden" / "audio"
+
 
 class Stream(io.StringIO):
     def __init__(self, tty):
@@ -66,38 +68,31 @@ class DecodeTest(unittest.TestCase):
 
 
 class ResamplerTest(unittest.TestCase):
-    """Чтение файла и say -o не оставляют потоков: при PyAV в фоновом процессе копились сотни
-    потоков и гигабайт (#215), теперь файлы читает и пишет помощник (#232)."""
+    """Чтение файла не оставляет потоков: при PyAV в фоновом процессе копились сотни
+    потоков и гигабайт (#215), теперь файлы читает помощник (#232)."""
 
     @staticmethod
     def threads():
         return len(list(Path("/proc/self/task").iterdir()))
 
-    def read_and_write(self):
-        """Потоки до и после трёх записей и чтений wav и ogg, сборщик циклов выключен."""
+    def read(self):
+        """Потоки до и после трёх чтений m4a и mp4, сборщик циклов выключен."""
         import gc
-
-        from bormotograf.voice import tts
 
         gc.collect()
         gc.disable()
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                speech = np.sin(np.arange(stt.RATE) / 10).astype(np.float32) * 0.3
-                before = self.threads() if Path("/proc/self/task").is_dir() else 0
-                for i in range(3):
-                    for suffix in (".wav", ".ogg"):
-                        path = Path(tmp) / f"say{i}{suffix}"
-                        tts.write_audio(path, speech, stt.RATE)
-                        audiofile.load(path)
-                after = self.threads() if Path("/proc/self/task").is_dir() else 0
+            before = self.threads()
+            for name in ("long.m4a", "video.mp4") * 3:
+                audiofile.load(GOLDEN / name)
+            after = self.threads()
         finally:
             gc.enable()
         return before, after
 
     @unittest.skipUnless(Path("/proc/self/task").is_dir(), "потоки процесса видны только в Linux")
     def test_no_threads_left(self):
-        before, after = self.read_and_write()
+        before, after = self.read()
         self.assertLessEqual(after, before)
 
 
@@ -279,7 +274,9 @@ class SaidTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
             now = time.time()
-            (playback.state_dir() / "log").write_text(
+            log = playback.played_path()
+            log.parent.mkdir()
+            log.write_text(
                 f"{now - 100} {now - 98} -\n"  # до записи
                 f"{now + 10} {now + 13} -\n"  # подсказка во время записи
                 f"{now + 20} {now + 22} laptop\n",  # на другой машине

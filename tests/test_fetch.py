@@ -283,15 +283,6 @@ class EnvironmentTest(unittest.TestCase):
                         os.environ.pop(name, None)
                     self.assertEqual(Path(models.listing()["home"]), models.home(), env)
 
-    def test_proxy_from_system_settings(self):
-        """Прокси, заданный в настройках Windows или macOS, помощник получает переменной."""
-        with mock.patch.dict(os.environ, {}, clear=True), \
-                mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128", "ftp": "http://f"}):
-            self.assertEqual(fetch.environment(), {"https_proxy": "http://p:3128"})
-        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://own:1"}, clear=True), \
-                mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128"}):
-            self.assertEqual(fetch.environment(), {"HTTPS_PROXY": "http://own:1"})
-
 
 if __name__ == "__main__":
     unittest.main()

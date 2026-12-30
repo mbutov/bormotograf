@@ -12,6 +12,7 @@ import numpy as np
 
 from bormotograf.core import helper
 from bormotograf.voice import audiofile, engine, stt
+from tests.answering import Voice
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = textwrap.dedent("""
@@ -34,9 +35,9 @@ FAKE = textwrap.dedent("""
 """)
 
 
-class PiperTest(unittest.TestCase):
+class VoiceTest(unittest.TestCase):
     def setUp(self):
-        self.voice = engine.Voice([sys.executable, "-c", FAKE])
+        self.voice = Voice([sys.executable, "-c", FAKE])
         self.addCleanup(self.voice.engine.close)
 
     def assert_sound(self, samples, expected):

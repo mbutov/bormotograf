@@ -110,7 +110,7 @@ layers = [
     "cli : handlers",
     "mcp",
     "commands",
-    # обработка: распознавание, голоса, синтез, отметки ответов, громкость микрофона
+    # обработка: распознавание, голоса, Silero, отметки подсказок
     "voice",
     # клиент фонового процесса и сторож
     "client",
@@ -126,8 +126,8 @@ type = "layers"
 containers = ["bormotograf.voice"]
 layers = [
     "transcribe",
-    "speakers : tts : playback : micvolume",
-    "stt : speech : piper",
+    "speakers : playback",
+    "stt : speech",
     "audiofile : engine",
 ]
 
@@ -137,8 +137,7 @@ type = "layers"
 containers = ["bormotograf.system"]
 layers = [
     "audio",
-    "remote",
-    "native : journal : wayland : procs : ssh : uvtool : ffinput",
+    "native : journal : wayland : procs : uvtool : ffinput",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

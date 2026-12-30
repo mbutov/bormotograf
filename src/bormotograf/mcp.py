@@ -35,7 +35,7 @@ SPEECH_STUCK_S = 12  # нарезчик режет фразы до 8 с: дол�
 PROGRESS_S = 5  # уведомления о ходе долгого ожидания
 # расшифровка в файле: в ответе только начало - часовой созвон не помещается в ответ инструмента
 PREVIEW_LINES, PREVIEW_CHARS = 40, 4000
-SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events, как talk.SPEECH_MARKS
+SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events
 PROGRESS_S = 5
 LIVE_START_S = 30
 # devices и check кончаются за секунды (check - около 15 с), дольше - зависли: звук или фоновый процесс.

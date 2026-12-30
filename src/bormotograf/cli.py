@@ -4,23 +4,17 @@
 остальные команды он запускает на Python (handlers.py). Под именем bormo он - сама команда.
 """
 
-import json
 import os
 import subprocess
 import sys
 
-from . import installed_version
 from .core import helper
-
-ENTRY = "BORMO_ENTRY"  # для помощника: версия и программа bormo, Python с этим пакетом
 
 
 def main():
     command = ["bormo", *sys.argv[1:]]
     program = str(helper.required())
-    entry = {"version": installed_version(), "program": os.path.abspath(sys.argv[0]), "python": sys.executable,
-             "pid": os.getpid()}
-    env = {**os.environ, ENTRY: json.dumps(entry)}
+    env = helper.environment()
     if sys.platform != "win32":  # помощник - вместо этого процесса: тот же номер, сигналы - прямо ему
         os.execve(program, command, env)
     sys.exit(_wait(subprocess.Popen(command, executable=program, env=env)))

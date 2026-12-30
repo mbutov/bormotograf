@@ -28,7 +28,7 @@ mod reference;
 mod requests;
 mod residual;
 mod said;
-mod segmenter;
+pub mod segmenter;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -48,9 +48,9 @@ use said::Said;
 use segmenter::{Heard, Phrase, Segmenter};
 
 /// Частота распознавания.
-const RATE: usize = 16000;
+pub const RATE: usize = 16000;
 /// Кадр нарезчика, 30 мс.
-const FRAME: usize = 480;
+pub const FRAME: usize = 480;
 /// Громкие кадры речи после усиления.
 pub const GAIN_TARGET_DB: f64 = -26.0;
 const GAIN_MAX_DB: f64 = 30.0;

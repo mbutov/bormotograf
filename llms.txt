@@ -319,12 +319,14 @@ devices` - какие устройства по умолчанию, при не�
 - [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli):
   команды и ключи, справка;
   [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) - команды, которые ещё на Python.
-- [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py):
-  `chat` и `say`, очередь ответов.
-- [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py):
-  фоновый процесс `bormo serve` снаружи: запуск, запросы, остановка;
-  [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) - изнутри: очереди озвучки и распознавания,
-  подписки `chat` и `live`, рассылка фраз, отсев слов агента и собеседника из микрофона.
+- [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command):
+  `say`, `chat`, `live`, `check`, `devices`.
+- [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client):
+  фоновый процесс со стороны команд: найти, запустить, сменить, остановить.
+- [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve):
+  фоновый процесс `bormo serve` изнутри: очереди озвучки и распознавания,
+  подписки `chat` и `live`, рассылка фраз, отсев слов агента и собеседника из микрофона;
+  [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) - запросы к нему из команд на Python.
 - [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise):
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
 - [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear):
@@ -332,8 +334,6 @@ devices` - какие устройства по умолчанию, при не�
   [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) - отметки воспроизведения ответов.
 - [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py):
   MCP-сервер `bormo mcp`.
-- [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py):
-  расшифровка звонка.
 - [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py):
   запись звонка через ffmpeg, вопросы и настройки;
   [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
@@ -344,14 +344,12 @@ devices` - какие устройства по умолчанию, при не�
 - [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py):
   разметка по говорящим, справочник голосов.
 - [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py):
-  распознавание GigaAM (в помощнике), нарезка на фразы.
-- [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py):
-  выбор голоса, запись в файл.
+  нарезка на фразы для `transcribe`.
 - [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py):
   голоса Silero, отдельный процесс Python с torch.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py):
-  устройства, запись, воспроизведение.
-- [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py):
+  устройства для `record`.
+- [remote.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/remote.rs):
   звук другой машины (`--ssh`) через помощника bormotograf на ней.
 - [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py):
   проверка новой версии и `bormo update`;

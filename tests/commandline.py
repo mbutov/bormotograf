@@ -39,8 +39,10 @@ def bormo(*argv, env=None, program="bormo"):
         package.mkdir()
         (package / "__init__.py").touch()
         (package / "handlers.py").write_text(SHOW, encoding="utf-8")
-        entry = {"version": VERSION, "program": str(program), "python": sys.executable}
-        environment = {**clean_environment(env), "PYTHONPATH": folder, "BORMO_ENTRY": json.dumps(entry)}
+        entry = {"version": VERSION, "program": str(program), "python": sys.executable, "pid": os.getpid(),
+                 "packages": folder, "library": None}
+        environment = {"BORMO_NO_UPDATE_CHECK": "1", **clean_environment(env), "PYTHONPATH": folder,
+                       "BORMO_ENTRY": json.dumps(entry)}
         return subprocess.run(["bormo", *argv], executable=str(helper.required()), env=environment,
                               capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S, check=False)
 
@@ -60,7 +62,7 @@ def passed(shown):
 
 
 def run(*argv, env=None, stdin=""):
-    """(код выхода, stdout, stderr) команды bormo; проверка новой версии подменена."""
+    """(код выхода, stdout, stderr) команды bormo."""
     done = bormo(*argv, env=env)
     if done.returncode or not done.stdout.startswith("[["):  # отказ или команда самого помощника
         return done.returncode, done.stdout, done.stderr
@@ -68,7 +70,7 @@ def run(*argv, env=None, stdin=""):
     out, err = Stream(), Stream()
     variables = clean_environment({**(env or {}), **({"BORMO_ASR": asr} if asr else {})})
     with mock.patch.dict(os.environ, variables, clear=True), mock.patch("sys.stdin", Stream(stdin)), \
-            mock.patch("bormotograf.commands.update.notify"), contextlib.redirect_stdout(out), \
+            contextlib.redirect_stdout(out), \
             contextlib.redirect_stderr(err):
         try:
             code = handlers.run(command, values) or 0

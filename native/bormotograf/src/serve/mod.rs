@@ -13,6 +13,9 @@
 //! (supervise): закрыт stdin - сторожа нет, процесс выходит. Без сторожа (`bormo serve
 //! --foreground`) так его останавливает Ctrl+C.
 //!
+//! `--private` - свой процесс одной команды: `server.json` не пишет, адрес и ключ - первой строкой
+//! stdout, общему не мешает.
+//!
 //! Модели, воспроизведение, захват и разбор звука, выбор устройств и чтение файлов - свои процессы:
 //! сбой одного из них - ошибка одного запроса или источника.
 //!
@@ -25,7 +28,6 @@ mod engine;
 mod engines;
 mod hearing;
 mod hub;
-mod own;
 mod playing;
 mod progress;
 mod said;
@@ -45,6 +47,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
+use crate::own;
 use crate::{models, number, process, random_hex};
 use engines::Engines;
 use hub::Hub;
@@ -78,6 +81,7 @@ struct Options {
     journals: PathBuf,
     idle: Duration,
     limits: Limits,
+    is_private: bool,
 }
 
 /// Команда `serve`.
@@ -85,7 +89,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let options = parse(args)?;
     process::ignore_interrupt(); // Ctrl+C - дело bormo: он закроет stdin
     let home = models::home();
-    if let Some(pid) = running(&home.join(INFO)) {
+    if !options.is_private
+        && let Some(pid) = running(&home.join(INFO))
+    {
         log(&format!("фоновый процесс уже запущен: {pid}"));
         return Ok(());
     }
@@ -120,8 +126,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let info = json!({"pid": pid, "port": port, "key": key, "version": options.version,
         "worker": worker});
     let path = home.join(INFO);
-    disk::write_whole(&path, &info.to_string(), Access::Owner)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if options.is_private {
+        println!("{info}");
+    } else {
+        disk::write_whole(&path, &info.to_string(), Access::Owner)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     let minutes = options.idle.as_secs_f64() / 60.0;
     log(&format!(
         "фоновый процесс {pid}, порт {port}, выход после {minutes} мин простоя"
@@ -148,9 +158,14 @@ fn running(info: &Path) -> Option<u64> {
 fn parse(args: &[String]) -> Result<Options, String> {
     let (mut version, mut library, mut silero, mut journals) = (None, None, None, None);
     let mut idle: Option<f64> = None;
+    let mut is_private = false;
     let (mut open, mut adopt, mut ear) = (10.0, 60.0, 10.0);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
+        if arg == "--private" {
+            is_private = true;
+            continue;
+        }
         let value = rest.next();
         let text = || value.cloned().ok_or(format!("{arg}: нужно значение"));
         match arg.as_str() {
@@ -179,6 +194,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             adopt: seconds(adopt)?,
             ear: seconds(ear)?,
         },
+        is_private,
     })
 }
 

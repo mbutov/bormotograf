@@ -6,11 +6,9 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
-from pathlib import Path
 from unittest import mock
 
 import fakedevices
@@ -18,8 +16,8 @@ import numpy as np
 
 from bormotograf.commands import stopall
 from bormotograf.core import helper
-from bormotograf.system import audio, native
-from bormotograf.voice import playback
+from bormotograf.system import native
+from tests.answering import play
 from tests.supervised import Supervised
 
 SILENCE = np.zeros(3200, np.float32)  # 0.2 с
@@ -53,22 +51,22 @@ class Microphone(unittest.TestCase):
     def marks(self):
         return sorted(path.name.split("-")[0] for path in (self.home / "muted").glob("*.json"))
 
-    def say(self, **options):
-        return audio.play(SILENCE, 16000, mute_mic=True, on_note=self.notes.append, **options)
+    def say(self, *keys, **options):
+        return play(SILENCE, 16000, "--mute-mic", *keys, on_note=self.notes.append, **options)
 
 
 @unittest.skipUnless(SUPPORTED, "нет помощника с подменёнными устройствами")
 class MuteTest(Microphone):
     def test_muted_during_phrase_and_restored(self):
         during = []
-        self.say(on_start=lambda t: during.append((self.muted(), self.marks(), playback.mic_muted())))
-        self.assertEqual(during, [(True, ["mute"], True)])
+        self.say(on_start=lambda t: during.append((self.muted(), self.marks())))
+        self.assertEqual(during, [(True, ["mute"])])
         self.assertEqual(self.done(), ["muted", "mute", "unmute"])
-        self.assertEqual((self.marks(), playback.mic_muted(), self.notes), ([], False, []))
+        self.assertEqual((self.marks(), self.notes), ([], []))
 
     def test_chosen_microphone(self):
         self.fake.control("cam", muted=False)
-        self.say(mic="веб")
+        self.say("--mic", "веб")
         self.assertEqual(self.done("cam"), ["muted", "mute", "unmute"])
         self.assertNotIn("done", self.fake.controls("mic"))  # не трогали
 
@@ -111,8 +109,8 @@ class MuteTest(Microphone):
 
     def test_interrupted_answer_unmutes(self):
         stop = threading.Event()
-        self.assertTrue(audio.play(np.zeros(16000 * 20, np.float32), 16000, mute_mic=True, stop=stop,
-                                   on_start=lambda t: stop.set()))
+        self.assertTrue(play(np.zeros(16000 * 20, np.float32), 16000, "--mute-mic", stop=stop,
+                             on_start=lambda t: stop.set()))
         self.assertFalse(self.muted())
 
 
@@ -182,19 +180,20 @@ class CrashTest(Microphone):
 class SshMuteTest(Microphone):
     """--ssh: микрофон той машины; подменный ssh выполняет команду здесь."""
 
+    HOST = ("--ssh", "laptop", "--helper", str(native.path()))
+
     def setUp(self):
         super().setUp()
         self.log = self.fake.path / "log"
         ssh = self.fake.path / "ssh"
         ssh.write_text(f'#!/bin/sh\nfor last; do :; done\necho "$last" >> "{self.log}"\nexec sh -c "$last"\n')
         ssh.chmod(ssh.stat().st_mode | stat.S_IEXEC)
-        for patcher in (mock.patch.dict(os.environ, {"PATH": f"{self.fake.path}{os.pathsep}{os.environ['PATH']}"}),
-                        mock.patch("bormotograf.system.remote.helper", return_value=str(native.path()))):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.dict(os.environ, {"PATH": f"{self.fake.path}{os.pathsep}{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_default_input_there(self):
-        self.say(host="laptop", mic="Веб-камера")  # --mic - вход этой машины, там - по умолчанию
+        self.say(*self.HOST, "--mic", "Веб-камера")  # --mic - вход этой машины, там - по умолчанию
         self.assertEqual((self.done(), self.notes, self.marks()), (["muted", "mute", "unmute"], [], []))
         log = self.log.read_text(encoding="utf-8")
         self.assertEqual(log.count(" input "), 3)
@@ -204,7 +203,7 @@ class SshMuteTest(Microphone):
         ssh = self.fake.path / "ssh"
         ssh.write_text('#!/bin/sh\necho "ssh: No route to host" >&2\nexit 255\n')
         with self.assertRaises(SystemExit):
-            self.say(host="laptop")
+            self.say(*self.HOST)
         self.assertIn("--ssh laptop: ssh: No route to host", self.notes[0])
 
 
@@ -227,25 +226,6 @@ class OldMarksTest(Microphone):
         self.assertFalse((sup.home / "muted.json").exists())
         self.assertEqual(len(list((sup.home / "muted").glob("mute-*.json"))), 2)  # ноутбук выключен, нет pactl
         self.assertIn("вернуть микрофон (laptop:@DEFAULT_SOURCE@)", sup.log())
-
-
-class FallbackSayTest(unittest.TestCase):
-    def test_say_returns_problem(self):
-        """talk.say без фонового процесса отдаёт причину, по которой микрофон не выключился (#141)."""
-        from bormotograf.commands import talk
-
-        def play(samples, rate, speaker, host, mute_mic, mic, on_note):
-            if mute_mic:
-                on_note(f"не выключить {mic}")
-
-        synth = mock.Mock(rate=22050, return_value=[0.0])
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp, "BORMO_MODELS": tmp}), \
-                mock.patch.object(talk.tts, "engine", return_value=synth), \
-                mock.patch.object(talk.playback, "play_marked", play):
-            self.assertEqual(talk.say("текст", mute_mic=True, mic="cam"), "не выключить cam")
-            self.assertIsNone(talk.say("текст"))
-            self.assertEqual(list(Path(tmp, "playing").glob("queue.*")), [])
 
 
 if __name__ == "__main__":

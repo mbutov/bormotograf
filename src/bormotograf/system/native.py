@@ -8,14 +8,12 @@
   stdout float32 моно с запрошенной частотой, непрерывно, в тишине - нули;
 * `screen` - экран в macOS 12.3+ (ScreenCaptureKit): кадры NV12 с отметкой
   времени, их кодирует и пишет в файл bormo record (avrecord.py, #113);
-* `devices`, `mic`, `play` - устройства, запись входа и воспроизведение во
-  всех трёх ОС (#232): перечень - audio.py, запись - mic_recorder (в macOS -
-  от имени приложения), воспроизведение - remote.play_with.
+* `devices`, `mic` - устройства и запись входа во всех трёх ОС (#232):
+  перечень - audio.py, запись - mic_recorder (в macOS - от имени приложения).
 
 Разрешения macOS (микрофон, запись системного звука, запись экрана) получает
-приложение Бормотограф.app (#110): bormo собирает его из помощника в
-~/Library/Application Support/bormotograf и запускает через него фоновый
-процесс и запись экрана (`bormotograf host`). Подпись приложения -
+приложение Бормотограф.app (#110): помощник собирает его из себя (`bormotograf app`), и через него
+запускаются фоновый процесс и запись экрана (`bormotograf host`). Подпись приложения -
 ad-hoc, своя у каждой сборки помощника: после его обновления macOS спросит
 заново. Помощник выходит, только когда менялся (#112), с версией bormo этого
 выпуска (#114), а следующие выпуски bormo ставят его же.
@@ -25,31 +23,19 @@ BORMO_NATIVE - путь к помощнику (разработка), BORMO_NATI
 """
 
 import functools
-import hashlib
-import importlib.util
 import os
-import plistlib
-import shutil
 import signal
 import subprocess
 import sys
 import threading
-from pathlib import Path
 
 import numpy as np
 
-from .. import PACKAGE_DIR
 from ..core import helper
 
 NAME = "bormotograf"
-LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
-LINUX_LIBRARY = "libsherpa-onnx-c-api.so"
 TAP_NAME = "звук выхода (process tap)"
-APP = "Бормотограф.app"
-APP_ID = "io.github.mbutov.bormotograf"
-NOTICE = "# внимание: "  # строка помощника для пользователя: сменился выход, вынут микрофон (#247)
 STDERR_DRAIN_S = 1  # дочитать stderr вышедшего помощника: в последних строках - причина
-ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
 
 
 def path():
@@ -58,14 +44,11 @@ def path():
 
 
 def library():
-    """Файл библиотеки sherpa-onnx из пакета sherpa-onnx-core: модели помощник считает ею."""
-    name = LIBRARIES.get(sys.platform, LINUX_LIBRARY)
-    spec = importlib.util.find_spec("sherpa_onnx")
-    for folder in spec.submodule_search_locations if spec else ():
-        found = Path(folder) / "lib" / name
-        if found.is_file():
-            return found
-    raise SystemExit(f"нет библиотеки {name} (пакет sherpa-onnx-core): переустановите bormotograf")
+    """Файл библиотеки sherpa-onnx: модели помощник считает ею."""
+    found = helper.library()
+    if found is None:
+        raise SystemExit("нет библиотеки sherpa-onnx (пакет sherpa-onnx-core): переустановите bormotograf")
+    return found
 
 
 def required():
@@ -86,11 +69,6 @@ def supports(feature):
         return False
 
 
-def tap_supported():
-    """Звук выхода помощником (macOS 14.2+)."""
-    return supports("tap")
-
-
 def screen_supported():
     """Экран помощником (macOS 12.3+, ScreenCaptureKit)."""
     return sys.platform == "darwin" and supports("screen")
@@ -101,119 +79,19 @@ def screen_command(display, fps):
     return hosted([str(path()), "screen", "--display", str(display), "--fps", str(fps)])
 
 
-def app_root():
-    return Path.home() / "Library" / "Application Support" / "bormotograf"
-
-
-def helper_version():
-    """Версия помощника, а не bormo: помощник выходит не с каждым bormo (#112, #114). Подпись
-    приложения ad-hoc зависит от Info.plist, и с версией bormo она менялась бы с каждым выпуском -
-    macOS спрашивала бы заново."""
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("bormotograf-native")
-    except PackageNotFoundError:  # помощник из BORMO_NATIVE, при разработке
-        return "0"
-
-
-def info_plist():
-    version = helper_version()
-    return {
-        "CFBundleIdentifier": APP_ID,
-        "CFBundleName": "Бормотограф",
-        "CFBundleDisplayName": "Бормотограф",
-        "CFBundleExecutable": NAME,
-        "CFBundleIconFile": ICON.stem,
-        "CFBundlePackageType": "APPL",
-        "CFBundleInfoDictionaryVersion": "6.0",
-        "CFBundleShortVersionString": version,
-        "CFBundleVersion": version,
-        "LSMinimumSystemVersion": "11.0",
-        "LSUIElement": True,  # без значка в Dock: фоновый помощник
-        # тексты запросов разрешений; без описания микрофона macOS не даст его вовсе
-        "NSMicrophoneUsageDescription": "Бормотограф распознаёт вашу речь на этом компьютере, без облака.",
-        "NSAudioCaptureUsageDescription": "Бормотограф слышит собеседников в звонке, чтобы расшифровать или записать его.",
-    }
-
-
 @functools.cache
 def app():
-    """macOS: исполняемый файл Бормотограф.app или None (не macOS, нет помощника, не собралось)."""
-    if sys.platform != "darwin":
+    """macOS: программа приложения Бормотограф.app (собирает его помощник, macos/app.rs); None - не macOS,
+    уже от его имени или не собралось."""
+    if sys.platform != "darwin" or path() is None:
         return None
-    helper = path()
-    if helper is None:
-        return None
-    try:
-        return _build_app(helper)
-    except (OSError, subprocess.SubprocessError) as e:
-        print(f"# приложение {APP} не собралось, разрешения спросят у терминала: {e}", file=sys.stderr, flush=True)
-        return None
-
-
-def _build_app(helper):
-    """Собрать приложение из помощника, если его нет или помощник, Info.plist, иконка с тех пор сменились."""
-    import fcntl
-
-    root = app_root()
-    bundle = root / APP
-    exe = bundle / "Contents" / "MacOS" / NAME
-    plist = plistlib.dumps(info_plist())
-    digest = hashlib.sha256(helper.read_bytes() + plist + ICON.read_bytes()).hexdigest()
-    stamp = root / f"{APP}.sha256"  # не внутри приложения: лишний файл ломает подпись
-
-    def fresh():
-        return exe.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8").strip() == digest
-
-    if fresh():
-        return exe
-    root.mkdir(parents=True, exist_ok=True)
-    with open(root / ".lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # два процесса bormo разом собирают одно приложение по очереди
-        if fresh():
-            return exe
-        _remove_stale(root)
-        tmp = root / f".{APP}.{os.getpid()}"
-        shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            (tmp / "Contents" / "MacOS").mkdir(parents=True)
-            (tmp / "Contents" / "Resources").mkdir()
-            shutil.copy2(helper, tmp / "Contents" / "MacOS" / NAME)
-            (tmp / "Contents" / "Info.plist").write_bytes(plist)
-            shutil.copy2(ICON, tmp / "Contents" / "Resources" / ICON.name)
-            subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", str(tmp)], check=True,
-                           capture_output=True, timeout=60)
-            old = root / f".{APP}.old.{os.getpid()}"
-            if bundle.exists():
-                bundle.rename(old)  # запущенное из старого приложения работает дальше
-            tmp.rename(bundle)
-            stamp.write_text(digest + "\n", encoding="utf-8")
-            shutil.rmtree(old, ignore_errors=True)
-        finally:  # codesign упал: недособранное приложение не оставлять (#154)
-            shutil.rmtree(tmp, ignore_errors=True)
-    return exe
-
-
-def _remove_stale(root):
-    """Остатки сборок приложения от процессов, которые умерли посреди неё (#154)."""
-    from ..core import models
-
-    for leftover in root.glob(f".{APP}.*"):
-        pid = leftover.name.rsplit(".", 1)[-1]
-        if pid.isdigit() and int(pid) != os.getpid() and not models.pid_alive(int(pid)):
-            shutil.rmtree(leftover, ignore_errors=True)
-
-
-def in_app():
-    """macOS: процесс уже работает от имени приложения (запущен через host, BORMO_NATIVE_APP - от него)."""
-    return bool(os.environ.get("BORMO_NATIVE_APP"))
+    return helper.run("app").stdout.decode("utf-8").strip() or None
 
 
 def hosted(cmd):
     """macOS: команда от имени Бормотограф.app - разрешения спросят у него, а не у терминала; иначе как есть."""
-    exe = None if in_app() else app()
-    return [str(exe), "host", "--", *cmd] if exe else list(cmd)
+    exe = app()
+    return [exe, "host", "--", *cmd] if exe else list(cmd)
 
 
 def kill_hosted(proc):

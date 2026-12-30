@@ -2,28 +2,27 @@
 //!
 //! Помощник, запущенный под именем `bormo`, - это сама команда bormo. Точка входа пакета
 //! bormotograf (cli.py) только находит его и запускает. Команды, которые ещё на Python,
-//! помощник запускает сам, с уже разобранными ключами (entry.rs).
+//! помощник запускает сам, с уже разобранными ключами (python.rs).
 
 mod commands;
-mod entry;
 mod help;
-#[cfg(windows)]
-mod leash;
 mod man;
 mod parse;
+mod python;
 mod recorded;
 mod rules;
 mod table;
-mod terminal;
 mod wrap;
 
 use std::path::Path;
 use std::process::ExitCode;
 
-use entry::Entry;
 use parse::{Call, Refusal, Request};
 use table::Command;
-use terminal::print;
+
+use crate::command::{self, Options, failure, notice};
+use crate::entry::Entry;
+use crate::terminal::{self, print};
 
 const NAME: &str = "bormo";
 const DOCS: &str = "https://mbutov.github.io/bormotograf/";
@@ -31,6 +30,9 @@ const ISSUES: &str = "https://github.com/mbutov/bormotograf/issues";
 const SUMMARY: &str = "распознавание и синтез русской речи на своём компьютере, без облака";
 /// Ошибка в ключах, как принято у программ командной строки.
 const WRONG_USAGE: u8 = 2;
+
+/// Эти команды заканчивает Ctrl+C, и это не ошибка.
+const FOLLOWED: [&str; 2] = ["chat", "live"];
 
 /// Помощника запустили под именем bormo.
 pub fn is_called(program: &str) -> bool {
@@ -57,7 +59,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 fn finish(result: Result<ExitCode, String>) -> ExitCode {
     result.unwrap_or_else(|message| {
-        eprintln!("{message}");
+        terminal::note(&message);
         ExitCode::FAILURE
     })
 }
@@ -102,10 +104,21 @@ fn execute(call: &Call) -> Result<ExitCode, String> {
         _ => {}
     }
     let entry = Entry::load()?;
-    if call.command.name != "mcp" {
+    let name = call.command.name;
+    if FOLLOWED.contains(&name) {
+        command::exit_when_stopped();
+    }
+    failure::record_panics(&entry.version, &call.recorded);
+    if name != "update" {
+        notice::tell(&entry.version, name);
+    }
+    if name != "mcp" {
         man::refresh(&entry.program, &entry.version);
     }
-    entry.hand_over(call)
+    if let Some(done) = command::run(entry, name, Options(&call.values)) {
+        return done;
+    }
+    python::hand_over(entry, call)
 }
 
 fn show_help(command: Option<&Command>) {

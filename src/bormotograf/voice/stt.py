@@ -57,18 +57,6 @@ class Recognizer:
         return [(p["start"], p["end"], p["text"], p["track"]) for p in json.loads(answer)["phrases"]]
 
 
-def local_recognizer(model=None):
-    """Модель распознавания для этой команды, без фонового процесса."""
-    return Recognizer(model)
-
-
-def recognizer(asr=None):
-    """Распознаватель фраз для chat и check: в фоновом процессе, без него - своя модель asr."""
-    from ..client import server
-
-    return server.RemoteRecognizer(lambda: local_recognizer(asr), asr)
-
-
 def level_db(frame):
     power = float(np.mean(frame * frame))
     return 10 * np.log10(power) if power > 0 else -100.0

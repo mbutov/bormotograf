@@ -15,27 +15,6 @@ import traceback
 from . import installed_version
 from .core import models
 
-INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
-MIC_GAIN = ("auto", "system", "off")
-
-
-def mic_flags(args):
-    """Флаги микрофона из --raw-mic, --typing и --mic-gain (BORMO_MIC_GAIN)."""
-    flags = []
-    gain = args.mic_gain or os.environ.get("BORMO_MIC_GAIN") or "auto"
-    if gain not in MIC_GAIN:
-        raise SystemExit(f"BORMO_MIC_GAIN={gain}: можно {', '.join(MIC_GAIN)}")
-    if gain != "auto":
-        flags.append({"off": "nogain", "system": "sysgain"}[gain])
-    if args.raw_mic:
-        if sys.platform != "win32" or args.ssh:
-            print("# --raw-mic действует только на микрофоне Windows", file=sys.stderr)
-        else:
-            flags.append("raw")
-    if args.typing:
-        flags.append("typing")
-    return flags
-
 
 @contextlib.contextmanager
 def _readable(path):
@@ -128,20 +107,15 @@ def main():
 
 def run(command, values):
     """Выполнить команду с этими значениями ключей: код выхода или None (0)."""
-    from .commands import update
-
     _utf8_console()
-    if command != "update":
-        update.notify(installed_version(), command)
     return COMMANDS[command](argparse.Namespace(**values))
 
 
 def _utf8_console():
-    """Windows: вывод и текст для say из канала (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы."""
+    """Windows: вывод в канал (PowerShell 7, агенты) - в UTF-8, а не в кодировке системы."""
     if sys.platform == "win32":
         sys.stdout.reconfigure(encoding="utf-8")
         sys.stderr.reconfigure(encoding="utf-8")
-        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
 
 
 def _update(args):
@@ -162,110 +136,10 @@ def _setup(args):
     print(f"bormotograf {installed_version()}, модели в {found['hub']} и {found['home']}")
 
 
-def _devices(args):
-    from .system.audio import list_devices, remember
-
-    if args.set_mic or args.set_speaker or args.reset:
-        for line in remember(args.set_mic, args.set_speaker, args.reset):
-            print(line)
-    else:
-        list_devices()
-
-
-def _check(args):
-    from .commands.check import run
-
-    return run(args.mic, args.speaker, args.seconds)
-
-
-def _dry_run_accentor(engine):
-    """Ударения RUAccent для say --dry-run: только у Silero и только уже скачанные."""
-    if engine != "silero":
-        return None
-    from .voice.stress import Accentor
-
-    return Accentor()
-
-
-def _say(args):
-    from .client import server
-    from .voice.speech import speakable
-    from .voice.tts import engine_text, resolve
-
-    args.engine, args.voice = resolve(args.engine, args.voice)
-    text = " ".join(args.text) or sys.stdin.read()
-    if args.dry_run:
-        print(engine_text(args.engine, text, _dry_run_accentor(args.engine)))
-        return
-    out = _say_target(args.out)
-    if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
-        from .voice.silero import prepare
-
-        prepare()
-    if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
-        print("say: нечего произносить", file=sys.stderr)
-        return
-    with server.OutputFile(out) as written:
-        answer = server.answer(cmd="say", text=text, engine=args.engine, voice=args.voice, speed=args.speed,
-                               speaker=args.speaker, ssh=args.ssh, out=written.path, mute_mic=args.mute_mic,
-                               mic=args.mic)
-        if answer is None:
-            written.cancel()
-    if answer is None:
-        from .commands.talk import say
-
-        answer = {"note": say(text, args.engine, args.voice, args.speed, args.speaker, args.ssh, out, args.mute_mic,
-                              args.mic)}
-    if answer.get("note"):  # --mute-mic: микрофон не выключился - агент должен это знать; без фонового - так же (#141)
-        print(f"внимание: {answer['note']}")
-    if answer.get("interrupted"):  # chat --interrupt: пользователь заговорил
-        print(INTERRUPTED)
-
-
-def _say_target(out):
-    """-o: полный путь файла звука или None; не звук или занят - SystemExit."""
-    if not out:
-        return None
-    from .client import server
-    from .voice.tts import AUDIO_SUFFIXES
-
-    out = os.path.abspath(out)
-    if os.path.splitext(out)[1].lower() not in AUDIO_SUFFIXES:  # раньше молча писался WAV
-        raise SystemExit(f"-o: файл звука - {', '.join(AUDIO_SUFFIXES)}")
-    server.check_target(out)
-    return out
-
-
-def _serve(args):
-    from .client import server
-
-    if args.stop:
-        return server.stop()
-    if args.status:
-        return server.status()
-    if args.foreground:
-        return server.foreground(args.idle)
-    return server.start(args.idle)
-
-
 def _stop(args):
     from .commands.stopall import stop_all
 
     return stop_all()
-
-
-def _chat(args):
-    from .commands.talk import chat
-
-    if args.voice:
-        models.embedding()  # модель отпечатков скачать здесь, с выводом в терминал
-    chat(args.mic, args.ssh, args.out, mic_flags(args), args.interrupt, args.voice, args.speech_events)
-
-
-def _live(args):
-    from .commands.live import live
-
-    live(args.mic, args.speaker, args.me, args.them, args.out, args.ssh, mic_flags(args))
 
 
 def _record(args):
@@ -326,9 +200,8 @@ def _mcp(args):  # stdout занят протоколом, сообщение о
 
 
 # обработчик команды: значения ключей -> код выхода или None (0)
-COMMANDS = {"setup": _setup, "update": _update, "devices": _devices, "check": _check, "say": _say, "serve": _serve, "stop": _stop,
-            "chat": _chat, "live": _live, "record": _record, "transcribe": _transcribe, "speakers": _speakers,
-            "name": _name, "voices": _voices, "agents": _agents, "report": _report, "mcp": _mcp}
+COMMANDS = {"setup": _setup, "update": _update, "stop": _stop, "record": _record, "transcribe": _transcribe,
+            "speakers": _speakers, "name": _name, "voices": _voices, "agents": _agents, "report": _report, "mcp": _mcp}
 
 if __name__ == "__main__":
     main()

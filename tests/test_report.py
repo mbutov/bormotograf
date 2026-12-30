@@ -104,7 +104,7 @@ class BuildTest(ReportCase):
     def build(self):
         """Отчёт без настоящих устройств, фонового процесса, моделей и агентов этой машины."""
         with mock.patch.object(report, "_devices", lambda: print("Входы (--mic):\n  Гарнитура")), \
-                mock.patch("bormotograf.client.server.status", lambda: print("фоновый процесс не запущен")), \
+                mock.patch("bormotograf.client.server.status", return_value="фоновый процесс не запущен"), \
                 mock.patch.object(report, "_models", return_value="* распознавание ru-en: есть в кэше HF"), \
                 mock.patch.object(report, "_agents", lambda: print("скилл: ~/.agents/skills/bormo, версия 0.15.0")):
             return report.build()

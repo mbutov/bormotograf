@@ -16,6 +16,8 @@ DOCS = Path(__file__).resolve().parents[1] / "docs" / "index.md"
 SITE = "https://mbutov.github.io/bormotograf/"
 OPTION = re.compile(r"^  (?:(-\w), )?(--[\w-]+)", re.M)
 
+IN_HELPER = ("say", "chat", "live", "devices", "check", "serve", "help", "man")  # их выполняет сам помощник
+
 
 def text_of(*argv, **more):
     done = bormo(*argv, **more)
@@ -29,7 +31,7 @@ def commands():
 
 class HelpTest(unittest.TestCase):
     def test_every_command_listed(self):
-        self.assertEqual(set(commands()), {*handlers.COMMANDS, "help", "man"})
+        self.assertEqual(set(commands()), {*handlers.COMMANDS, *IN_HELPER})
 
     def test_every_option_in_docs(self):
         """Ключ, которого нет в документации, - забыли описать."""

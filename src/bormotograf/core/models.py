@@ -13,7 +13,6 @@
 
 import json
 import os
-import shutil
 import sys
 import tempfile
 import threading
@@ -168,18 +167,6 @@ def pid_alive(pid):
     except OSError:  # чужой процесс - но он есть
         return True
     return True
-
-
-def remove_tree(path, wait_s=5):
-    """Удалить каталог; в Windows файлы отпускаются не сразу после выхода процесса."""
-    import time
-
-    deadline = time.time() + wait_s
-    while True:
-        shutil.rmtree(path, ignore_errors=True)
-        if not Path(path).exists() or time.time() > deadline:
-            return
-        time.sleep(0.2)
 
 
 def voices():

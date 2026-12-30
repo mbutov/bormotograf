@@ -26,7 +26,7 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 /// Не вернулось - снова через столько: ноутбук для --ssh выключен, PulseAudio ещё не поднялся.
 const RETRY: Duration = Duration::from_secs(60);
 
-/// Что изменено. По виду "mute" Python узнаёт, что тишина в микрофоне - наша (voice/playback.py).
+/// Что изменено.
 #[derive(Clone, Copy)]
 pub enum Kind {
     Mute,

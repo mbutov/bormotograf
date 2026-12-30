@@ -569,16 +569,16 @@ def hold_sources(settings):
         return None
     try:
         # "как в bormo" - с переменными этой команды: у фонового процесса окружение своё
-        held = server.listen(sources=sources, raw=True,
-                             mic=os.environ.get("BORMO_MIC") if settings["mic"] == AUTO else settings["mic"],
-                             speaker=(os.environ.get("BORMO_SPEAKER") if settings["speaker"] == AUTO
-                                      else settings["speaker"]))
+        held = server.hold(sources=sources,
+                           mic=os.environ.get("BORMO_MIC") if settings["mic"] == AUTO else settings["mic"],
+                           speaker=(os.environ.get("BORMO_SPEAKER") if settings["speaker"] == AUTO
+                                    else settings["speaker"]))
     except SystemExit as e:
         print(f"# фоновый процесс: {e}, пишу сам", file=sys.stderr)
         return None
     if not held:
         return None
-    _, paths, conn = held
+    paths, conn = held
     return conn, {labels[kind]: Path(path) for kind, path in paths.items()}
 
 

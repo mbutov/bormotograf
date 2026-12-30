@@ -2,8 +2,10 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+use crate::random_hex;
 
 /// Попыток подменить файл, занятый читателем (Windows), и пауза между ними.
 const REPLACE_TRIES: u32 = 50;
@@ -66,10 +68,35 @@ pub fn remove_tree(path: &Path, wait: Duration) {
     }
 }
 
+/// Временный каталог; уронить - удалить.
+pub struct Temporary(PathBuf);
+
+impl Temporary {
+    pub fn new() -> Result<Self, String> {
+        let folder = std::env::temp_dir().join(format!("bormo-{}", random_hex(8)?));
+        std::fs::create_dir(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        Ok(Self(folder))
+    }
+
+    pub fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    /// Не удалять.
+    pub fn keep(self) {
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     /// Пустой каталог теста.
     pub fn temp_dir(name: &str) -> PathBuf {

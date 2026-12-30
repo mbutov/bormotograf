@@ -1,6 +1,7 @@
 """Голоса Silero: синтез в своём процессе Python (#235).
 
     python -m bormotograf.voice.silero --prepare
+    python -m bormotograf.voice.silero --words
     python -m bormotograf.voice.silero --model ФАЙЛ --voice ИМЯ
 
 Обмен - тот же, что у голоса Piper в помощнике (native/bormotograf/src/voice/synth.rs): `ready ЧАСТОТА`,
@@ -9,6 +10,7 @@
 
 Первая команда ставит пакеты и скачивает модели: `{"model": ФАЙЛ}`. Она отдельно, потому что первая
 установка torch дольше срока ответа модели.
+Вторая - текст из stdin, каким его получит голос (say --dry-run): ударения - только уже скачанной моделью.
 """
 
 import argparse
@@ -21,8 +23,7 @@ import warnings
 import numpy as np
 
 from ..core import models
-from ..core.programs import python
-from .engine import faked, threads
+from .engine import threads
 from .speech import speakable
 from .stress import Accentor
 
@@ -41,11 +42,6 @@ def prepare():
     if models.stress() is None:
         print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
     return path
-
-
-def command(voice):
-    """Команда процесса с голосом voice."""
-    return faked("silero", voice) or python(__name__, "--model", str(prepare()), "--voice", voice)
 
 
 def _words(text, limit):
@@ -86,6 +82,11 @@ def chunks(text, limit=CHUNK_CHARS):
     return parts
 
 
+def spoken(text, accentor):
+    """Текст, который получит модель: словами и с ударениями."""
+    return accentor(speakable(text, "silero"))
+
+
 class Silero:
     """Модель на все голоса: текст, как его написали, - в звук float32."""
 
@@ -99,10 +100,9 @@ class Silero:
         self._stress = Accentor()
 
     def __call__(self, text):
-        words = self._stress(speakable(text, "silero"))
         pause = np.zeros(int(RATE * PAUSE_S), dtype=np.float32)
         sound = [np.zeros(int(RATE * LEAD_S), dtype=np.float32)]
-        for piece in chunks(words):
+        for piece in chunks(spoken(text, self._stress)):
             sound += [self._model.apply_tts(text=piece, speaker=self._voice, sample_rate=RATE).numpy(), pause]
         return np.concatenate(sound)
 
@@ -127,6 +127,7 @@ def serve(synthesize, source, sink):
 def main():
     parser = argparse.ArgumentParser(prog="silero")
     parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("--words", action="store_true")
     parser.add_argument("--model")
     parser.add_argument("--voice", choices=models.SILERO_VOICES)
     args = parser.parse_args()
@@ -139,6 +140,10 @@ def main():
     if args.prepare:
         with answers:
             answers.write(json.dumps({"model": str(prepare())}).encode())
+        return
+    if args.words:
+        with answers:
+            answers.write(spoken(sys.stdin.buffer.read().decode("utf-8", "replace"), Accentor()).encode())
         return
     serve(Silero(args.model, args.voice), sys.stdin.buffer, answers)
 

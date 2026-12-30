@@ -1,9 +1,12 @@
 //! Другие программы: без окон консоли, со сроком ожидания, снятие с потомками.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use crate::terminal;
 
 const STEP: Duration = Duration::from_millis(20);
 /// Столько ждать вывод вышедшей команды: её потомок мог оставить stdout и stderr открытыми.
@@ -112,6 +115,43 @@ pub fn gather(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8
     received
 }
 
+/// Сообщения запущенной программы из её stderr: одни показать сразу, последнее из прочих - причина,
+/// если она отказала.
+pub struct Messages {
+    last: Arc<Mutex<String>>,
+    reader: JoinHandle<()>,
+}
+
+impl Messages {
+    /// shown - что из строки показать пользователю.
+    pub fn read(stderr: impl Read + Send + 'static, shown: fn(&str) -> Option<&str>) -> Self {
+        let last = Arc::new(Mutex::new(String::new()));
+        let kept = Arc::clone(&last);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                if let Some(line) = shown(&line) {
+                    terminal::note(line);
+                } else if !line.starts_with('#') && !line.trim().is_empty() {
+                    let line = line.trim().trim_start_matches("помощник: ");
+                    line.clone_into(&mut kept.lock().unwrap_or_else(PoisonError::into_inner));
+                }
+            }
+        });
+        Self { last, reader }
+    }
+
+    /// Причина отказа программы, которая уже вышла; None - не сказала.
+    pub fn reason(&self) -> Option<String> {
+        let deadline = Instant::now() + PIPE_WAIT;
+        while !self.reader.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(STEP);
+        }
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(last.clone()).filter(|last| !last.is_empty())
+    }
+}
+
 /// Последняя непустая строка текста.
 pub fn last_line(text: &[u8]) -> String {
     let text = String::from_utf8_lossy(text);
@@ -139,6 +179,100 @@ pub fn ignore_interrupt() {
     // SAFETY: без своего обработчика вызов только меняет признак процесса.
     unsafe {
         let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(None, true);
+    }
+}
+
+/// По Ctrl+C и TERM выполнить action вместо обычного конца. Звать до запуска потоков: сигнал ждёт
+/// отдельный поток, остальным он не достаётся.
+#[cfg(unix)]
+pub fn on_stop(action: impl FnOnce() + Send + 'static) {
+    let mut signals = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+    // SAFETY: sigemptyset заполняет набор целиком, остальные вызовы только читают его или пишут в
+    // живую локальную переменную; запущенным отсюда программам std возвращает пустую маску.
+    let signals = unsafe {
+        libc::sigemptyset(signals.as_mut_ptr());
+        libc::sigaddset(signals.as_mut_ptr(), libc::SIGINT);
+        libc::sigaddset(signals.as_mut_ptr(), libc::SIGTERM);
+        libc::pthread_sigmask(libc::SIG_BLOCK, signals.as_ptr(), std::ptr::null_mut());
+        signals.assume_init()
+    };
+    std::thread::spawn(move || {
+        let mut signal = 0;
+        // SAFETY: набор и signal - живые локальные переменные.
+        unsafe { libc::sigwait(&raw const signals, &raw mut signal) };
+        action();
+    });
+}
+
+/// По Ctrl+C и закрытию окна выполнить action вместо обычного конца.
+#[cfg(windows)]
+pub fn on_stop(action: impl FnOnce() + Send + 'static) {
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+    use windows::core::BOOL;
+
+    static STOPPED: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
+    extern "system" fn handled(_event: u32) -> BOOL {
+        let stopped = STOPPED.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = stopped.as_ref().map(|stopped| stopped.send(()));
+        true.into()
+    }
+    let (sender, stopped) = mpsc::channel();
+    *STOPPED.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+    // SAFETY: обработчик - функция, живёт всё время процесса, состояние - под замком.
+    let _ = unsafe { SetConsoleCtrlHandler(Some(handled), true) };
+    std::thread::spawn(move || {
+        if stopped.recv().is_ok() {
+            action();
+        }
+    });
+}
+
+/// Попросить процесс закончить; в Windows - снять.
+#[cfg(unix)]
+pub fn terminate(pid: u32) {
+    if let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) {
+        // SAFETY: kill без условий на память; номер - одного процесса, не группы.
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
+#[cfg(windows)]
+pub fn terminate(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    // SAFETY: описатель открыт здесь же и закрывается один раз.
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(process, 1);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+/// Запустить так, чтобы процесс пережил эту команду: сигналы её терминала туда не доходят, потоки
+/// её вывода он не держит.
+pub fn detach(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: между fork и exec вызывается только setsid, она безопасна для сигналов.
+        unsafe {
+            command.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::{
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+        };
+        crate::win::leash::keep_own_streams();
+        let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+        command.creation_flags(flags.0);
     }
 }
 

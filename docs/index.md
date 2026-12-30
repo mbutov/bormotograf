@@ -1050,13 +1050,16 @@ bormo serve --stop       # остановить
 * Процесс сам выходит через 30 минут простоя,
   другое время - `BORMO_SERVE_IDLE` в минутах.
 * После обновления bormo первая команда сама перезапускает процесс новой версии.
+  Если прежний ещё слушают `chat`, `live` или `record`, она его не трогает и
+  работает со своим.
 * Процесс слушает только 127.0.0.1.
   Он принимает запросы только с ключом из `server.json` в каталоге
   `bormotograf`, этот файл доступен только его владельцу.
   Журнал - `server.log` там же.
   Если журнал больше 1 МБ, процесс при запуске обрезает его до последних 256 КБ.
-* Если фоновый процесс не запустился, команды работают без него.
-  `BORMO_NO_SERVER=1` - всегда без фонового процесса.
+* Если фоновый процесс не запустился, `say`, `chat` и `live` поднимают такой
+  же свой, со всеми ключами, и закрывают его вместе с собой.
+  `BORMO_NO_SERVER=1` - всегда без общего процесса.
 
 Фоновый процесс устроен из трёх частей:
 
@@ -1942,16 +1945,18 @@ uv sync
 * [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) -
   команды, которые ещё на Python: их запускает помощник.
 * [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
-  распознавание, нарезка потока на фразы.
+  нарезка потока на фразы для `transcribe`.
 * [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
   модели в помощнике: запуск, запросы, сбои.
   Команды `recognize`, `voiceprint`, `synth` и отсев шума -
   в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice),
   расшифровка файла и записи звонка - там же, в `recording`.
-* [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
-  выбор голоса и движка, запись в файл.
-* [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
-  голоса Piper: их синтезирует помощник (`bormotograf synth`).
+* [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command) -
+  команды `say`, `chat`, `live`, `check`, `devices`: что они печатают и чем
+  заканчиваются, сообщение о новой версии, журнал ошибок.
+* [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client) -
+  фоновый процесс со стороны команд: найти, запустить, сменить после
+  обновления, остановить или поднять свой на время команды.
 * [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py) -
   голоса Silero: свой процесс Python с torch, обмен как у Piper.
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
@@ -1961,17 +1966,17 @@ uv sync
 * [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
   ударения RUAccent для Silero.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
-  устройства, запись и ответ агента; делает всё это помощник: перечень -
-  `bormotograf devices`, какое взять - `device`
-  ([choose.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/choose.rs)),
-  запись - `mic`, ответ с отметками для отсева эха - `answer`
-  ([answer](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/answer)).
-* [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
+  устройства для `record`; перечень - `bormotograf devices`, какое взять -
+  `device` ([choose.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/choose.rs)).
+  Ответ агента с отметками для отсева эха играет
+  [answer](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/answer).
+* [remote.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/remote.rs) -
   звук другой машины (`--ssh`): микрофон с отметками её времени; помощника
   туда кладёт `bormotograf deliver`
   ([deliver.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/deliver.rs)).
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) -
-  фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка.
+  запросы к фоновому процессу из команд на Python; запускает и
+  останавливает его `bormotograf daemon`.
 * [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) -
   он же изнутри: очереди озвучки и распознавания, подписки `chat` и `live`,
   рассылка фраз, отсев слов агента и собеседника из микрофона.
@@ -1986,18 +1991,12 @@ uv sync
   перебивание агента.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов, их ставит `bormotograf answer`: по ним
-  отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
+  расшифровка записи выбрасывает подсказки агента.
 * [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
   журнал звука: чтение того, что пишет процесс захвата, для записи звонка.
 * [microphone](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/microphone) -
   выключатель и громкость микрофона (`bormotograf input`): `say --mute-mic`,
-  `--mic-gain system` и возврат после сбоя;
-  [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/micvolume.py) -
-  как к подстройке громкости обращаются `chat` и `live`.
-* [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py) -
-  `chat` и `say`, очередь ответов.
-* [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py) -
-  расшифровка звонка.
+  `--mic-gain system` и возврат после сбоя.
 * [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py) -
   распознавание файлов: подписи и вывод, сам файл разбирает помощник
   ([recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording)):
@@ -2095,13 +2094,13 @@ openspec init --scope global --tools claude
 * верх `bormotograf` - вход: `cli` (точка входа), `handlers` (команды),
   `mcp` (MCP-сервер);
 * `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
-  `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
-* `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`,
-  `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
+  `stopall`, `record`, `avrecord`, `agentscan`;
+* `voice` - обработка: `transcribe`, `speakers`, `playback`, `stt`,
+  `speech`, `silero`, `stress`, `audiofile`, `engine`;
 * `client` - клиент фонового процесса: `server`;
-* `system` - устройства и система: `audio`, `remote`, `native`, `journal`,
-  `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
-* `core` - основа: `models`, `config`, `pcm`, `programs`.
+* `system` - устройства и система: `audio`, `native`, `journal`, `wayland`,
+  `procs`, `uvtool`, `ffinput`;
+* `core` - основа: `models`, `fetch`, `helper`, `config`, `pcm`, `programs`.
 
 Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
 сверху вниз.

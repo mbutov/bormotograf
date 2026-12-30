@@ -26,6 +26,7 @@ import json
 import os
 import platform
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -233,7 +234,7 @@ def build():
         "## Фоновый процесс",
         "",
         "```",
-        _captured(server.status, 10).strip(),
+        server.status(),
         "```",
         "",
         "## Устройства",
@@ -291,9 +292,12 @@ def _agents():
 
 
 def _devices():
-    from ..system.audio import list_devices
+    from ..core import helper
 
-    list_devices()
+    done = subprocess.run(["bormo", "devices"], executable=str(helper.required()), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+                          env={**helper.environment(), "BORMO_NO_UPDATE_CHECK": "1"})
+    print(done.stdout.decode("utf-8", "replace"))
 
 
 def issue_url(kind="bug", fields=None):

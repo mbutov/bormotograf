@@ -5,6 +5,7 @@
 
 mod aec;
 mod input;
+pub mod leash;
 mod wasapi;
 
 use crate::listen::Source;

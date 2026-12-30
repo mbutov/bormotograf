@@ -55,6 +55,7 @@ impl Network {
             .build();
         let agent = Agent::config_builder()
             .tls_config(tls)
+            .proxy(super::proxy::found())
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .https_only(url.starts_with("https://"))
             .http_status_as_error(false)

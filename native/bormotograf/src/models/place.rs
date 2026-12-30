@@ -49,6 +49,52 @@ pub fn home() -> PathBuf {
     parent.join("bormotograf")
 }
 
+/// Каталог журналов звука, только для владельца: в Linux - в памяти (XDG_RUNTIME_DIR), в Windows и
+/// macOS - во временном каталоге пользователя.
+pub fn journals() -> std::io::Result<PathBuf> {
+    let runtime = variable("XDG_RUNTIME_DIR").map(PathBuf::from);
+    let parent = match runtime.filter(|path| path.is_dir()) {
+        Some(runtime) => runtime.join("bormotograf"),
+        None => {
+            let user = variable("USER").or_else(|| variable("USERNAME"));
+            let name = format!("bormotograf-{}", user.as_deref().unwrap_or("user"));
+            // имя во временном каталоге предсказуемо: его мог занять кто-то другой
+            let common = std::env::temp_dir().join(name);
+            if is_own(&common) {
+                common
+            } else {
+                home().join("runtime")
+            }
+        }
+    };
+    let path = parent.join("journal");
+    std::fs::create_dir_all(&path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(path)
+}
+
+/// Каталог создан сейчас или уже есть, настоящий (не ссылка) и принадлежит этому пользователю.
+#[cfg(unix)]
+fn is_own(path: &Path) -> bool {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    if std::fs::DirBuilder::new().mode(0o700).create(path).is_ok() {
+        return true;
+    }
+    let found = std::fs::symlink_metadata(path);
+    // SAFETY: getuid без условий.
+    found.is_ok_and(|data| data.is_dir() && data.uid() == unsafe { libc::getuid() })
+}
+
+/// Временный каталог Windows - в профиле пользователя.
+#[cfg(not(unix))]
+fn is_own(_path: &Path) -> bool {
+    true
+}
+
 /// Общий кэш моделей Hugging Face.
 pub fn hub_cache() -> PathBuf {
     let given = variable("HF_HUB_CACHE").or_else(|| variable("HUGGINGFACE_HUB_CACHE"));

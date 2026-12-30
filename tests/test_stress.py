@@ -5,8 +5,7 @@ import unittest
 from unittest import mock
 
 from bormotograf.system import uvtool
-from bormotograf.voice import stress
-from bormotograf.voice.tts import engine_text
+from bormotograf.voice import silero, stress
 
 SILERO_REQUIRES = ["numpy", 'torch; extra == "silero"', "ruaccent<3,>=2.0.0; extra == 'silero'",
                    'pytest; extra == "test"']
@@ -37,9 +36,8 @@ class AccentorTest(unittest.TestCase):
         with mock.patch.object(stress, "_load", return_value=FakeRuaccent()):
             accentor = stress.Accentor()
         self.assertTrue(accentor.ready)
-        self.assertEqual(engine_text("silero", "замок и втор+ой", accentor), "з+амок и втор+ой")
-        self.assertEqual(engine_text("silero", "за\u0301мок", accentor), "з+амок")
-        self.assertEqual(engine_text("piper", "замок и втор+ой", accentor), "замок и второй")
+        self.assertEqual(silero.spoken("замок и втор+ой", accentor), "з+амок и втор+ой")
+        self.assertEqual(silero.spoken("за\u0301мок", accentor), "з+амок")
 
     @unittest.skipUnless(importlib.util.find_spec("ruaccent"), "нет пакета ruaccent (bormotograf[silero])")
     def test_ruaccent_homographs(self):

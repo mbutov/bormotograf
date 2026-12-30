@@ -6,7 +6,10 @@
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::process::Child;
 
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{HANDLE, HANDLE_FLAG_INHERIT, HANDLE_FLAGS, SetHandleInformation};
+use windows::Win32::System::Console::{
+    GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+};
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -56,5 +59,18 @@ pub fn hold(child: &Child) -> windows::core::Result<OwnedHandle> {
         )?;
         AssignProcessToJobObject(handle, HANDLE(child.as_raw_handle()))?;
         Ok(job)
+    }
+}
+
+/// Не отдавать свои stdin, stdout и stderr процессу, который переживёт этот: агент читает вывод
+/// команды до конца и ждал бы его выхода.
+pub fn keep_own_streams() {
+    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: описатель - свой, вызов только меняет признак его наследования.
+        unsafe {
+            if let Ok(handle) = GetStdHandle(stream) {
+                let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
+            }
+        }
     }
 }

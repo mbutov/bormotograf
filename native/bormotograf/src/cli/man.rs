@@ -11,9 +11,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::commands::{self, ENVIRONMENT, FILES, GROUPS};
 use super::table::{Command, Count};
-use super::terminal::{self, print};
+
 use super::{DOCS, ISSUES, SUMMARY, help};
 use crate::disk::{self, Access};
+use crate::terminal::{self, print};
 
 const ABOUT: &str = "Бормотограф распознаёт и синтезирует русскую речь на этом компьютере: \
                      голосовой разговор с агентом, расшифровка звонков по ходу и по записи с \

@@ -19,6 +19,11 @@ pub fn print(text: &str) {
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
+/// Строка в stderr; читатель и его мог закрыть.
+pub fn note(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{text}");
+}
+
 #[cfg(unix)]
 fn measured() -> Option<usize> {
     let mut size = libc::winsize {

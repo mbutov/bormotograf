@@ -129,7 +129,7 @@ class ProcessesTest(unittest.TestCase):
                     mock.patch("bormotograf.client.server.stop") as server_stop, \
                     mock.patch.object(stopall, "GRACE_S", 0.5):  # свой потомок до wait - зомби, "жив"
                 self.assertEqual(stopall.stop_all(), 0)
-            server_stop.assert_called_once_with(quiet=True)
+            server_stop.assert_called_once_with()
             proc.wait(5)
 
 

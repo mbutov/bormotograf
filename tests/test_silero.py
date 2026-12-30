@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 from bormotograf.core import programs
-from bormotograf.voice import engine, silero
+from bormotograf.voice import silero
+from tests.answering import Voice
 
 # голос "говорит" по 480 отсчётов на букву; print - как у настоящих torch и ruaccent, которые пишут в stdout
 TORCH = """
@@ -58,16 +59,15 @@ class ProcessTest(unittest.TestCase):
         root = Path(tmp.name)
         (root / "torch.py").write_text(textwrap.dedent(TORCH), encoding="utf-8")
         (root / "ruaccent.py").write_text("raise ImportError('в тесте без ударений')", encoding="utf-8")
-        model = root / "silero.pt"
-        model.write_text("модель", encoding="utf-8")
+        self.model = root / "silero.pt"
+        self.model.write_text("модель", encoding="utf-8")
         paths = os.pathsep.join([str(root), *filter(None, [os.environ.get("PYTHONPATH")])])
-        for patcher in (mock.patch.dict(os.environ, PYTHONPATH=paths, PYTHONUTF8="1"),
-                        mock.patch.object(silero, "prepare", return_value=model)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.dict(os.environ, PYTHONPATH=paths, PYTHONUTF8="1")
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def voice(self, name="xenia"):
-        voice = engine.Voice(silero.command(name))
+        voice = Voice(programs.python(silero.__name__, "--model", str(self.model), "--voice", name))
         self.addCleanup(voice.engine.close)
         return voice
 

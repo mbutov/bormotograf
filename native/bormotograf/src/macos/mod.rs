@@ -1,5 +1,6 @@
 //! macOS: Core Audio (устройства, микрофон, звук выхода, воспроизведение), ScreenCaptureKit.
 
+pub mod app;
 mod host;
 mod input;
 mod ioproc;

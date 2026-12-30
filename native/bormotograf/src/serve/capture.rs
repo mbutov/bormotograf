@@ -10,9 +10,10 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::lock;
 use super::source::{Key, Kind};
 use super::supervisor::Supervisor;
-use super::{lock, own};
+use crate::own;
 use crate::{process, ssh};
 
 /// Частота журнала: запись звонка берёт звук отсюда же.

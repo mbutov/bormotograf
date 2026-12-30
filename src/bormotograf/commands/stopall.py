@@ -73,7 +73,7 @@ def stop_all():
         late = record.running()
         if late:  # файл ещё дописывается: запись закончит сама, её и её процессы не трогать
             spare.append(int(late["pid"]))
-    server.stop(quiet=True)
+    server.stop()
     table = procs.processes()
     lines = {pid: line for pid, _, _, line in table}
     pids = targets(table, os.getpid(), spare)

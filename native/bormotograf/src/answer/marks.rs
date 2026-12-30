@@ -147,7 +147,7 @@ fn replace(file: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// Оставить последние keep байт журнала с начала строки, если он вырос больше max.
-fn trim(path: &Path, max: u64, keep: u64) -> std::io::Result<()> {
+pub fn trim(path: &Path, max: u64, keep: u64) -> std::io::Result<()> {
     let mut log = std::fs::File::open(path)?;
     if log.metadata()?.len() <= max {
         return Ok(());

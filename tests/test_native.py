@@ -18,7 +18,7 @@ HELPER = """#!{python}
 import struct, sys, threading
 args = sys.argv[1:]
 if args[:2] == ["supports", "tap"]:
-    sys.exit(0 if "{mode}" != "old" else 1)
+    sys.exit(0)
 if args[:1] == ["tap"]:
     if "{mode}" == "fail":
         print("помощник: создание tap: ошибка Core Audio '!obj'", file=sys.stderr, flush=True)
@@ -61,7 +61,6 @@ class HelperTest(unittest.TestCase):
 
     def test_stream_read_and_helper_stopped(self):
         path = self.helper()
-        self.assertTrue(native.tap_supported())
         device = native.TapDevice()
         with device.recorder(samplerate=48000, channels=1, blocksize=512) as rec:
             first = rec.record(numframes=1440)
@@ -72,30 +71,17 @@ class HelperTest(unittest.TestCase):
         self.assertAlmostEqual(float(second[0, 0]), (1440 % 100) / 100, places=6)  # поток без пропусков
         self.assertTrue(path.with_suffix(".closed").exists())  # закрытый stdin - помощник закончил сам
 
-    def test_frames_from_tap(self):
-        self.helper()
-        stop = __import__("threading").Event()
-        frames = audio.frames(native.TapDevice(), stop, rate=16000, block=480)
-        got = [next(frames) for _ in range(3)]
-        stop.set()
-        frames.close()
-        self.assertEqual([len(f) for f in got], [480, 480, 480])
-
     def test_failure_reported(self):
         self.helper("fail")
         with self.assertRaises(SystemExit) as caught, native.TapDevice().recorder(samplerate=16000) as rec:
             rec.record(numframes=480)
         self.assertIn("'!obj'", str(caught.exception))
 
-    def test_old_macos_not_supported(self):
-        self.helper("old")
-        self.assertFalse(native.tap_supported())
-
     def test_off_and_missing(self):
         with mock.patch.dict(os.environ, {"BORMO_NATIVE": "off"}):
             native.supports.cache_clear()
             self.assertIsNone(native.path())
-            self.assertFalse(native.tap_supported())
+            self.assertFalse(native.supports("tap"))
         native.supports.cache_clear()
 
 
@@ -106,95 +92,26 @@ class LoopbackTest(unittest.TestCase):
             self.assertIsInstance(audio.loopback(), native.TapDevice)
 
 
-@unittest.skipIf(sys.platform == "win32", "приложение - только macOS, блокировка через fcntl")
 class AppTest(unittest.TestCase):
-    """Бормотограф.app (#110): собирается из помощника, разрешения macOS получает оно."""
+    """Программа Бормотограф.app - у помощника (macos/app.rs), от её имени - то, чему нужны разрешения (#110)."""
 
     def setUp(self):
-        import plistlib
-        import shutil
-
-        self.plistlib = plistlib
-        self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.root, True)
-        self.helper = self.root / "bormotograf_native" / "bormotograf"
-        self.helper.parent.mkdir()
-        self.helper.write_bytes(b"helper v1")
-        self.signed = []
-        real_run = native.subprocess.run
-
-        def run(cmd, *args, **kwargs):
-            if cmd[0] == "/usr/bin/codesign":
-                self.signed.append(Path(cmd[-1]).name)
-                return None
-            return real_run(cmd, *args, **kwargs)
-
-        for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
-                        mock.patch.object(helper, "path", return_value=self.helper),
-                        mock.patch.object(native, "app_root", return_value=self.root / "support"),
-                        mock.patch.object(native.subprocess, "run", side_effect=run)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
         native.app.cache_clear()
         self.addCleanup(native.app.cache_clear)
 
-    def test_failed_signing_leaves_nothing(self):
-        """codesign упал: недособранное приложение не остаётся, остатки умерших сборок убираются (#154)."""
-        import subprocess
-
-        support = self.root / "support"
-        support.mkdir()
-        dead = subprocess.Popen([sys.executable, "-c", "pass"])
-        dead.wait()
-        (support / f".{native.APP}.{dead.pid}" / "Contents").mkdir(parents=True)  # умер посреди сборки
-
-        def failing(cmd, *args, **kwargs):
-            raise subprocess.CalledProcessError(1, cmd)
-
-        with mock.patch.object(native.subprocess, "run", side_effect=failing), \
-                mock.patch("sys.stderr"):
-            self.assertIsNone(native.app())
-        self.assertEqual([p.name for p in support.iterdir() if p.name.startswith(f".{native.APP}")], [])
-
-    def test_bundle(self):
-        exe = native.app()
-        bundle = self.root / "support" / "Бормотограф.app"
-        self.assertEqual(exe, bundle / "Contents" / "MacOS" / "bormotograf")
-        self.assertEqual(exe.read_bytes(), b"helper v1")
-        info = self.plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
-        self.assertEqual(info["CFBundleIdentifier"], "io.github.mbutov.bormotograf")
-        self.assertEqual(info["CFBundleExecutable"], "bormotograf")
-        self.assertTrue(info["LSUIElement"])
-        self.assertIn("NSMicrophoneUsageDescription", info)
-        self.assertIn("NSAudioCaptureUsageDescription", info)
-        self.assertTrue((bundle / "Contents" / "Resources" / f"{info['CFBundleIconFile']}.icns").is_file())
-        self.assertEqual(len(self.signed), 1)  # подписано до того, как встало на место
-        self.assertEqual(sorted(p.name for p in (self.root / "support").iterdir()),
-                         [".lock", "Бормотограф.app", "Бормотограф.app.sha256"])
-
-    def test_rebuilt_only_after_helper_changed(self):
-        native.app()
-        native.app.cache_clear()
-        native.app()
-        self.assertEqual(len(self.signed), 1)
-        self.helper.write_bytes(b"helper v2")  # обновление bormo
-        native.app.cache_clear()
-        exe = native.app()
-        self.assertEqual(len(self.signed), 2)
-        self.assertEqual(exe.read_bytes(), b"helper v2")
+    def hosted(self, answer, platform="darwin"):
+        done = mock.Mock(stdout=answer)
+        with mock.patch.object(native.sys, "platform", platform), mock.patch.object(helper, "run", return_value=done):
+            return native.hosted(["ffmpeg", "-i", "x"])
 
     def test_hosted(self):
-        exe = native.app()
-        self.assertEqual(native.hosted(["ffmpeg", "-i", "x"]), [str(exe), "host", "--", "ffmpeg", "-i", "x"])
+        self.assertEqual(self.hosted("/x/Бормотограф\n".encode()), ["/x/Бормотограф", "host", "--", "ffmpeg", "-i", "x"])
 
-    def test_not_macos_or_no_helper(self):
-        with mock.patch.object(native.sys, "platform", "linux"):
-            native.app.cache_clear()
-            self.assertIsNone(native.app())
-            self.assertEqual(native.hosted(["ffmpeg"]), ["ffmpeg"])
-        helper.path.return_value = None
-        native.app.cache_clear()
-        self.assertIsNone(native.app())
+    def test_not_built(self):
+        self.assertEqual(self.hosted(b"\n"), ["ffmpeg", "-i", "x"])
+
+    def test_other_system(self):
+        self.assertEqual(self.hosted(b"/x\n", "linux"), ["ffmpeg", "-i", "x"])
 
 
 @unittest.skipIf(sys.platform == "win32", "только macOS: в Windows нет SIGKILL")
@@ -218,14 +135,12 @@ class MicRecorderTest(unittest.TestCase):
 
     def setUp(self):
         self.helper = Path("/env/bormotograf_native/bormotograf")
-        self.app = Path("/x/Бормотограф.app/Contents/MacOS/bn")
+        self.app = "/x/Бормотограф.app/Contents/MacOS/bn"
         for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
-                        mock.patch.dict(os.environ, {}, clear=False),
                         mock.patch.object(helper, "path", return_value=self.helper),
                         mock.patch.object(native, "app", return_value=self.app)):
             patcher.start()
             self.addCleanup(patcher.stop)
-        os.environ.pop("BORMO_NATIVE_APP", None)
 
     def command(self, device, raw=False):
         recorder = device.recorder(samplerate=16000, raw=raw)
@@ -234,15 +149,12 @@ class MicRecorderTest(unittest.TestCase):
 
     def test_mac_mic_from_app(self):
         self.assertEqual(self.command(audio.Device("73", "HECATE")),
-                         [str(self.app), "host", "--", str(self.helper), "mic", "--device", "73", "--rate", "16000"])
+                         [self.app, "host", "--", str(self.helper), "mic", "--device", "73", "--rate", "16000"])
 
     def test_in_app_or_elsewhere_as_is(self):
-        os.environ["BORMO_NATIVE_APP"] = str(self.app)
-        plain = [str(self.helper), "mic", "--device", "73", "--rate", "16000"]
-        self.assertEqual(self.command(audio.Device("73", "HECATE")), plain)  # уже под приложением
-        del os.environ["BORMO_NATIVE_APP"]
-        with mock.patch.object(native.sys, "platform", "linux"), mock.patch.object(native, "app", return_value=None):
-            self.assertEqual(self.command(audio.Device("73", "HECATE")), plain)
+        native.app.return_value = None
+        self.assertEqual(self.command(audio.Device("73", "HECATE")),
+                         [str(self.helper), "mic", "--device", "73", "--rate", "16000"])
 
     def test_loopback_and_raw_flags(self):
         native.app.return_value = None

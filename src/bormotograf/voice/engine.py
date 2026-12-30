@@ -1,8 +1,8 @@
-"""Модели sherpa-onnx в помощнике: синтез, распознавание, отпечатки голоса (#233, #234).
+"""Модели sherpa-onnx в помощнике: распознавание и отпечатки голоса (#234).
 
 Помощник (native/bormotograf/src/voice) загружает модель один раз и отвечает на запросы, пока
 открыт его stdin. Модель считает библиотека sherpa-onnx: помощник открывает её файл из пакета
-sherpa-onnx-core, в сам помощник она не входит. Silero тем же обменом отвечает процесс Python (silero.py).
+sherpa-onnx-core, в сам помощник она не входит.
 """
 
 import contextlib
@@ -27,17 +27,11 @@ def threads():
     return int(os.environ.get("BORMO_THREADS", "4"))
 
 
-def faked(name, variant):
-    """Команда подменной модели (BORMO_TEST_MODELS - начало команды списком JSON) или None: модели настоящие."""
-    fake = os.environ.get(FAKE)
-    return [*json.loads(fake), name, variant] if fake else None
-
-
 def command(name, variant, files):
-    """Команда помощника name с моделью variant; files() - её файлы и настройки: noise_w=1 - это --noise-w 1."""
-    fake = faked(name, variant)
-    if fake:
-        return fake
+    """Команда помощника name с моделью variant; files() - её файлы и настройки."""
+    fake = os.environ.get(FAKE)
+    if fake:  # начало команды списком JSON
+        return [*json.loads(fake), name, variant]
     cmd = [str(native.required()), name, "--library", str(native.library()), "--threads", str(threads())]
     for key, value in files().items():
         cmd += [f"--{key.replace('_', '-')}", str(value)]
@@ -177,22 +171,6 @@ class Engine:
         if not keep_errors:
             self.errors.close()
         return code
-
-
-LETTER_S = 0.1  # срок синтеза - на байт текста: обычно буква синтезируется за миллисекунды
-
-
-class Voice:
-    """Голос Piper (piper.py) или Silero (silero.py): текст, как его написали, - в звук float32 с частотой rate."""
-
-    def __init__(self, cmd):
-        self.engine = Engine(cmd, "синтез", LETTER_S)
-        self.rate = self.engine.value
-
-    def __call__(self, text, speed=1.0):
-        """Скорость - в запросе: одна модель на голос при любых --speed; Silero её не меняет."""
-        data = text.encode("utf-8", "ignore")  # суррогаты (битый ввод терминала) не читаются
-        return self.engine.samples(f"say {speed} {len(data)}", data)
 
 
 PHRASE_BYTE_S = 1 / (16000 * SAMPLE_BYTES)  # срок для фразы растёт на её длительность

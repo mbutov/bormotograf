@@ -13,7 +13,6 @@ from unittest import mock
 
 from bormotograf.core import helper
 from bormotograf.voice.speech import speakable
-from bormotograf.voice.tts import engine_text
 
 STRESSED = "Это втор+ой за\u0301мок, 2+2."
 
@@ -34,10 +33,6 @@ class SpeakableTest(unittest.TestCase):
     def test_stress_by_engine(self):
         self.assertEqual(speakable(STRESSED), "Это второй замок, два плюс два.")
         self.assertEqual(speakable(STRESSED, "silero"), "Это втор+ой з+амок, два плюс два.")
-
-    def test_accentor_only_for_silero(self):
-        self.assertEqual(engine_text("silero", "замок", str.upper), "ЗАМОК")
-        self.assertEqual(engine_text("piper", "замок", str.upper), "замок")
 
 
 class HelperFailureTest(unittest.TestCase):

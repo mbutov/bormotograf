@@ -1,13 +1,7 @@
-"""Новая версия: проверка при запуске и команда bormo update.
+"""Команда bormo update.
 
-Раз в сутки (update_check_period в ~/.config/bormotograf/config.json) при
-запуске в фоне читает с PyPI последнюю выпущенную версию и запоминает её в
-кэше моделей (update.json), команду не задерживает. Если версия из кэша новее
-установленной, печатает в stderr, что можно запустить bormo update: stdout
-команд читают агенты, его не трогаем. Новую версию bormo называет со
-следующего запуска. Без сети проверка молча пропускается и до следующего
-срока не повторяется. Срок задаёт `bormo update --check-period 12h|3d|2w|1m`,
-0 - не проверять; BORMO_NO_UPDATE_CHECK=1 - не проверять в этом запуске.
+О новой версии при запуске напоминает помощник (native/bormotograf/src/command/notice.rs), срок
+проверки ему задаёт `bormo update --check-period 12h|3d|2w|1m`, 0 - не проверять.
 
 bormo update ставит пакет с PyPI через uv (`uv tool install`), Silero (torch)
 сохраняет, если он уже стоит. Поиск uv и установка torch - в uvtool.py.
@@ -18,7 +12,6 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -35,9 +28,7 @@ CHANGES = f"{SITE}/changes/"
 CHECK_PERIOD = "1d"  # по умолчанию - раз в сутки
 UNITS = {"h": 3600, "d": 86400, "w": 7 * 86400, "m": 30 * 86400}  # m - месяц
 PERIOD = re.compile(r"^(\d+(?:\.\d+)?)([hdwm])$")
-TIMEOUT_S = 10  # проверка в фоне, команду не держит
 FETCH_TIMEOUT_S = 30
-FOLLOWED = ("chat", "live")  # вывод читает агент: в нём только фразы (#268)
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
@@ -47,7 +38,7 @@ def releases(data):
             if RELEASE.match(v) and files and not all(f.get("yanked") for f in files)}
 
 
-def fetch_versions(timeout=TIMEOUT_S):
+def fetch_versions(timeout=FETCH_TIMEOUT_S):
     return releases(fetch.json_from(PYPI, timeout))
 
 
@@ -70,38 +61,6 @@ def period_seconds(text):
     return float(m[1]) * UNITS[m[2]] if m else None
 
 
-def cached():
-    """(время проверки, последняя версия) из кэша; без кэша - (0, None)."""
-    path = models.home() / "update.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return float(data["checked"]), data["latest"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return 0, None
-
-
-def refresh():
-    """Последняя выпущенная версия с PyPI - в кэш; без сети - прежняя из кэша.
-
-    Время проверки обновляется и без сети: следующая - через период, а не на каждом запуске.
-    """
-    try:
-        versions = fetch_versions()
-        found = max(versions, key=parse_version) if versions else None
-    except Exception:  # нет сети, PyPI - не мешаем работе  # noqa: BLE001
-        found = cached()[1]  # не забывать уже известную новую версию (#209)
-    _remember(found)
-    return found
-
-
-def check_period():
-    """Через сколько секунд проверять новую версию, 0 - не проверять."""
-    if os.environ.get("BORMO_NO_UPDATE_CHECK"):
-        return 0
-    seconds = period_seconds(load_config().get("update_check_period", CHECK_PERIOD))
-    return period_seconds(CHECK_PERIOD) if seconds is None else seconds  # испорченная - по умолчанию
-
-
 def set_check_period(text):
     """bormo update --check-period 12h|3d|2w|1m|0: запомнить срок проверки."""
     if period_seconds(text) is None:
@@ -115,30 +74,6 @@ def set_check_period(text):
     state = f"раз в {text}" if text != "0" else "выключена, обновить вручную: bormo update"
     print(f"проверка новой версии {state} ({config_path()})")
     return 0
-
-
-def notify(current, command=None):
-    """Напомнить о новой версии из кэша; устаревший кэш обновить в фоне.
-
-    Команде command из FOLLOWED с выводом не в терминал - не напоминать.
-    Возвращает поток проверки или None (для тестов).
-    """
-    period_s = check_period()
-    if not period_s:
-        return None
-    checked, new = cached()
-    thread = None
-    if time.time() - checked >= period_s:
-        thread = threading.Thread(target=refresh, name="update-check", daemon=True)
-        thread.start()
-    if (not isinstance(new, str) or not parse_version(new) or not parse_version(current)
-            or parse_version(new) <= parse_version(current)):
-        return thread
-    if command in FOLLOWED and not sys.stderr.isatty():
-        return thread
-    print(f"# доступна bormotograf {new} (установлена {current}), что нового - {CHANGES}\n"
-          f"# обновить: bormo update, не проверять: bormo update --check-period 0", file=sys.stderr, flush=True)
-    return thread
 
 
 # --- bormo update ------------------------------------------------------------
@@ -292,7 +227,7 @@ def run(current, wanted=None, agents=True):
     """bormo update [ВЕРСИЯ]: поставить последнюю или указанную версию; agents - и обновить
     подключения к агентам (скилл, плагин, расширения) командой новой версии."""
     try:
-        versions = fetch_versions(FETCH_TIMEOUT_S)
+        versions = fetch_versions()
     except Exception as e:  # любая ошибка сети или ответа - сообщение, а не трассировка  # noqa: BLE001
         print(f"не удалось открыть {PYPI}: {e}", file=sys.stderr)
         return 1
@@ -319,7 +254,7 @@ def run(current, wanted=None, agents=True):
         return 1
     from ..client import server
 
-    server.stop(quiet=True)  # в Windows его файлы заняты, обновить их нельзя
+    server.stop()  # в Windows его файлы заняты, обновить их нельзя
     silero = uvtool.torch_installed()
     # Python 3.13, как в установщике: для самого нового у sherpa-onnx может не
     # быть готового пакета
