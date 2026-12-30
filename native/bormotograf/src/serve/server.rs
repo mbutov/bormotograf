@@ -24,7 +24,7 @@ use super::source::{Key, Kind};
 use super::speaking::Speaking;
 use super::subscriber::Subscriber;
 use super::{log, wait_until};
-use crate::models;
+use crate::{models, process};
 
 /// Столько даётся клиенту на отправку запроса: молчащее соединение не держит остальные и ping
 /// сторожа.
@@ -94,7 +94,7 @@ impl Server {
         self.wake_when_idle(self.port()?);
         let mut is_stopped = false;
         for connection in self.listener.incoming() {
-            match connection {
+            match connection.and_then(process::not_inherited) {
                 Ok(connection) => is_stopped = self.handle(connection),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)), // кончились описатели
             }

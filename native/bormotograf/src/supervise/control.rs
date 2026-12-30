@@ -20,6 +20,7 @@ use serde_json::{Map, Value, json};
 
 use super::Shared;
 use crate::microphone::marks;
+use crate::process;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Команда не бывает длиннее: столько от чужой программы не копить.
@@ -28,7 +29,7 @@ const MAX_MESSAGE: u64 = 1 << 20;
 /// Принимать команды, каждое соединение - в своём потоке.
 pub fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
     for connection in listener.incoming() {
-        let Ok(connection) = connection else {
+        let Ok(connection) = connection.and_then(process::not_inherited) else {
             std::thread::sleep(Duration::from_millis(100)); // кончились описатели - подождать
             continue;
         };

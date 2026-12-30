@@ -95,6 +95,7 @@ impl Subscriber {
             }
         }
         *lock(&self.state) = State::Closed;
+        let _ = self.connection.shutdown(Shutdown::Both);
     }
 
     fn drop_client(&self) {

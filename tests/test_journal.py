@@ -139,8 +139,10 @@ class RecordingTest(unittest.TestCase):
         with mock.patch.object(record.JournalFeeder, "wall", begin, create=True), \
                 mock.patch.object(record.Feeder, "started", None):
             feeder = record.JournalFeeder(path, None, track)
-            self.addCleanup(feeder.close)
-            until(lambda: len(track.sound()) >= RATE, 5)
+            try:
+                until(lambda: len(track.sound()) >= RATE, 5)
+            finally:
+                feeder.close()
         return track.sound()
 
     def test_starts_from_its_moment(self):

@@ -214,6 +214,7 @@ class Listener:
         with contextlib.suppress(OSError):
             self.connection.shutdown(socket.SHUT_RDWR)
         self.reader.join(5)
+        assert not self.reader.is_alive(), "процесс не закрыл соединение"
         self.stream.close()
         self.connection.close()
 
