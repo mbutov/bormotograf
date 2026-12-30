@@ -174,7 +174,10 @@ pub fn arguments(
     let rate = RATE.to_string();
     let first = screens.len();
     for (at, sound) in sounds.iter().enumerate() {
+        // без probesize ffmpeg 6 секунду изучает первый вход и ко второму подключается позже (#275)
         args.extend(words(&[
+            "-probesize",
+            "32",
             "-f",
             "f32le",
             "-ar",
@@ -397,7 +400,7 @@ mod tests {
         );
         assert!(line.contains("-metadata:s:a:2 title=вместе"), "{line}");
         assert!(
-            line.contains("-f f32le -ar 48000 -ch_layout mono -i unix:///b"),
+            line.contains("-probesize 32 -f f32le -ar 48000 -ch_layout mono -i unix:///b"),
             "{line}"
         );
     }
