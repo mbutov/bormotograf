@@ -10,11 +10,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from bormotograf import cli
-from bormotograf.commands import report
+from commandline import run
 
-# cli.main в Windows переводит потоки в UTF-8, а у StringIO тестов нет reconfigure
-CONSOLE_AS_IS = mock.patch.object(cli, "_utf8_console")
+from bormotograf import handlers
+from bormotograf.commands import report
 
 
 class ReportCase(unittest.TestCase):
@@ -26,16 +25,6 @@ class ReportCase(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.home), "BORMO_NO_UPDATE_CHECK": "1"})
         patcher.start()
         self.addCleanup(patcher.stop)
-
-
-class CommandLineTest(unittest.TestCase):
-    def test_no_text_names_or_paths(self):
-        self.assertEqual(report.command_line(["say", "секретный", "текст", "--voice", "dmitri", "--speed", "1.2"]),
-                         "bormo say <текст> <текст> --voice <...> --speed 1.2")
-        self.assertEqual(report.command_line(["transcribe", "--asr", "ru", "/home/u/собеседование Иванова.mp3"]),
-                         "bormo transcribe --asr ru <файл .mp3>")
-        self.assertEqual(report.command_line(["chat", "--voice", "Иванов Иван", "--typing", "--ssh=user@laptop"]),
-                         "bormo chat --voice <...> --typing --ssh=<...>")
 
 
 class RedactTest(unittest.TestCase):
@@ -65,9 +54,11 @@ class RedactTest(unittest.TestCase):
 class ErrorsLogTest(ReportCase):
     def crash(self, error):
         err = io.StringIO()
-        with mock.patch.object(cli, "_main", side_effect=error), mock.patch("sys.argv", ["bormo", "say", "тайна"]), \
+        request = json.dumps({"values": {"text": ["тайна"]}, "recorded": "bormo say <текст>"})
+        with mock.patch.object(handlers, "run", side_effect=error), \
+                mock.patch("sys.argv", ["handlers", "say", request]), \
                 redirect_stderr(err), self.assertRaises(SystemExit) as exit_:
-            cli.main()
+            handlers.main()
         return exit_.exception.code, err.getvalue()
 
     def test_unexpected_error_recorded(self):
@@ -87,7 +78,7 @@ class ErrorsLogTest(ReportCase):
 
     def test_keeps_last(self):
         for i in range(report.ERRORS_KEEP + 5):
-            report.record_error(["devices"], ValueError(f"ошибка {i}"))
+            report.record_error("bormo devices", ValueError(f"ошибка {i}"))
         entries = report._errors()
         self.assertEqual(len(entries), report.ERRORS_KEEP)
         self.assertIn(f"ошибка {report.ERRORS_KEEP + 4}", entries[-1]["traceback"])
@@ -99,7 +90,7 @@ class BuildTest(ReportCase):
         (self.home / "voices" / "reference.json").write_text('{"Иванов": [[0.1]]}', encoding="utf-8")
         (self.home / "server.log").write_text("# hub: out: фраза 1 отдана 1 подписчикам: {None: 'секрет'}\n",
                                               encoding="utf-8")
-        report.record_error(["transcribe", "встреча.mp3"], OSError("диск"))
+        report.record_error("bormo transcribe <файл .mp3>", OSError("диск"))
         text = self.build()
         for section in ("## Версии", "## Фоновый процесс", "## Устройства", "## Модели", "## Последние ошибки (1)",
                         "## Журнал фонового процесса"):
@@ -157,13 +148,10 @@ class BuildTest(ReportCase):
 
     def form(self, *argv):
         """Поля формы задачи из ссылки, которую печатает bormo report с этими ключами."""
-        out = io.StringIO()
-        with mock.patch.object(report, "build", return_value="# Отчёт bormo\n"), CONSOLE_AS_IS, \
-                mock.patch("sys.argv", ["bormo", "report", "-o", str(self.home / "r.md"), *argv]), \
-                redirect_stdout(out), self.assertRaises(SystemExit) as exit_:
-            cli.main()
-        self.assertEqual(exit_.exception.code, 0)
-        url = next(word for word in out.getvalue().split() if word.startswith(report.REPO))
+        with mock.patch.object(report, "build", return_value="# Отчёт bormo\n"):
+            code, out, err = run("report", "-o", str(self.home / "r.md"), *argv)
+        self.assertEqual(code, 0, err)
+        url = next(word for word in out.split() if word.startswith(report.REPO))
         return dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query))
 
     def test_agent_fills_form(self):
@@ -180,10 +168,7 @@ class BuildTest(ReportCase):
 
     def test_fields_of_other_form_rejected(self):
         for argv in (["--idea", "--what", "x"], ["--goal", "x"]):
-            with mock.patch("sys.argv", ["bormo", "report", *argv]), CONSOLE_AS_IS, redirect_stderr(io.StringIO()), \
-                    self.assertRaises(SystemExit) as exit_:
-                cli.main()
-            self.assertEqual(exit_.exception.code, 2, argv)
+            self.assertEqual(run("report", *argv)[0], 2, argv)
 
     def test_long_fields_cut_to_url_limit(self):
         """Длинный текст обрезается под длину адреса, с отметкой; что не влезло совсем - выпадает."""

@@ -669,7 +669,7 @@ class Server:
         except Exception as e:  # ошибка в самом сервере - агенту, а не обрыв связи  # noqa: BLE001
             from .commands.report import record_error
 
-            record_error(["mcp", name], e)
+            record_error(f"bormo mcp: {name}", e)
             text, error = f"{type(e).__name__}: {e}\n{REPORT_HINT}", True
         try:
             if not call.cancelled.is_set():

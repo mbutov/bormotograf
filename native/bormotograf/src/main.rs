@@ -5,7 +5,9 @@
 //! моно, с частотой --rate. Сообщения - в stderr. Помощник работает, пока открыт
 //! stdin: запустивший процесс пропал или закрыл его - помощник заканчивает работу.
 //!
-//! Команды:
+//! Под именем `bormo` помощник - сама команда bormo: разбор ключей и справка - cli/mod.rs (#236).
+//!
+//! Команды помощника:
 //!
 //! * `bormotograf --version`
 //! * `bormotograf supports tap|screen|mic|aec|devices|play|listen` - код 0, если в этой
@@ -65,6 +67,7 @@
 mod answer;
 mod capture;
 mod choose;
+mod cli;
 mod connection;
 mod deliver;
 mod devices;
@@ -402,7 +405,20 @@ fn host_command(args: &[String]) -> Result<&[String], String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut words = Vec::new();
+    for word in std::env::args_os() {
+        match word.into_string() {
+            Ok(word) => words.push(word),
+            Err(word) => {
+                eprintln!("помощник: не в UTF-8: {}", word.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let args = words.split_off(1.min(words.len()));
+    if words.first().is_some_and(|program| cli::is_called(program)) {
+        return cli::run(&args);
+    }
     if let Some(code) = files::run(&args) {
         return code;
     }

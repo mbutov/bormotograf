@@ -25,7 +25,7 @@ mod dates;
 mod entities;
 mod grammar;
 mod markup;
-mod pattern;
+pub mod pattern;
 mod quantities;
 mod roman;
 mod stress;

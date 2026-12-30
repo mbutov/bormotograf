@@ -316,8 +316,9 @@ devices` - какие устройства по умолчанию, при не�
 
 ## Исходный код
 
-- [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py):
-  команды и параметры.
+- [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli):
+  команды и ключи, справка;
+  [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) - команды, которые ещё на Python.
 - [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py):
   `chat` и `say`, очередь ответов.
 - [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py):

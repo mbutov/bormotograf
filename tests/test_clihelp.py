@@ -1,157 +1,112 @@
-"""Справка командной строки и man-страница (#171)."""
+"""Справка командной строки и страница bormo(1): то, что печатает команда bormo (#171, #236)."""
 
-import contextlib
-import io
-import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
-from bormotograf import cli, clihelp
+from commandline import VERSION, bormo
+
+from bormotograf import handlers
 
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "index.md"
+SITE = "https://mbutov.github.io/bormotograf/"
+OPTION = re.compile(r"^  (?:(-\w), )?(--[\w-]+)", re.M)
 
 
-def _parser():
-    return cli.build_parser()
+def text_of(*argv, **more):
+    done = bormo(*argv, **more)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
 
 
-def _commands(parser):
-    return clihelp.subparsers(parser).choices
+def commands():
+    return re.findall(r"^    ([a-z]+) {2,}", text_of("--help"), re.M)
 
 
 class HelpTest(unittest.TestCase):
-    def test_every_command_described(self):
-        """Команда без описания или описание без команды - ошибка при правке."""
-        self.assertEqual(set(_commands(_parser())), set(clihelp.COMMANDS))
-
-    def test_every_argument_has_help_and_russian_metavar(self):
-        for name, sub in _commands(_parser()).items():
-            for action in sub._actions:
-                if isinstance(action, clihelp.argparse._HelpAction):
-                    continue
-                with self.subTest(command=name, argument=action.dest):
-                    self.assertTrue(action.help, "нет пояснения")
-                    takes_value = action.nargs != 0 and not action.choices
-                    if takes_value:  # без metavar argparse показал бы имя переменной: OUT, NUM_SPEAKERS
-                        self.assertTrue(action.metavar, "нет заглушки значения")
+    def test_every_command_listed(self):
+        self.assertEqual(set(commands()), {*handlers.COMMANDS, "help", "man"})
 
     def test_every_option_in_docs(self):
         """Ключ, которого нет в документации, - забыли описать."""
-        text = DOCS.read_text(encoding="utf-8")
-        for name, sub in _commands(_parser()).items():
-            for action in sub._actions:
-                options = [o for o in action.option_strings if o not in ("-h", "--help")]
-                if options:
-                    with self.subTest(command=name, option=options[-1]):
-                        self.assertTrue(any(o in text for o in options))
+        docs = DOCS.read_text(encoding="utf-8")
+        for name in commands():
+            for short, option in OPTION.findall(text_of(name, "--help")):
+                if option != "--help":
+                    with self.subTest(command=name, option=option):
+                        self.assertTrue(option in docs or short and short in docs)
 
     def test_docs_anchors_exist(self):
-        text = DOCS.read_text(encoding="utf-8")
-        for name, command in clihelp.COMMANDS.items():
+        docs = DOCS.read_text(encoding="utf-8")
+        for name in commands():
             with self.subTest(command=name):
-                self.assertIn(f'<a id="{command.anchor}"></a>', text)
+                anchor = re.search(rf"^подробнее: {re.escape(SITE)}#(\S+)$", text_of(name, "--help"), re.M)
+                self.assertIn(f'<a id="{anchor[1]}"></a>', docs)
 
     def test_help_in_russian(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
-            _parser().parse_args(["say", "--help"])
-        text = out.getvalue()
+        text = text_of("say", "--help")
         self.assertTrue(text.startswith("использование: bormo say"))
-        self.assertIn("ключи:", text)
-        self.assertIn("примеры:", text)
-        self.assertIn(f"{clihelp.DOCS}#say", text)
-        self.assertNotIn("usage", text)
-        self.assertNotIn("options", text)
+        for part in ("аргументы:", "ключи:", "примеры:"):
+            self.assertIn(part, text)
+        self.assertEqual(text_of("help", "say"), text)
+        self.assertEqual(text_of("help"), text_of("--help"))
+
+    def test_width_of_terminal(self):
+        for columns, width in (("60", 58), ("200", 78)):
+            text = text_of("transcribe", "--help", env={"COLUMNS": columns})
+            options = text[text.index("ключи:"):text.index("примеры:")]
+            self.assertLessEqual(max(map(len, options.splitlines())), width)
 
     def test_errors_in_russian(self):
-        for argv, expected in ((["frob"], "нет такой команды: frob"),
-                               (["say", "--engine", "foo"], "--engine: нет такого значения: 'foo'"),
-                               (["transcribe"], "не хватает аргументов: ФАЙЛ"),
-                               (["chat", "--bogus"], "неизвестные аргументы: --bogus"),
-                               (["say", "--dry-run", "-1,5%"], "текст с минусом в начале - после --")):
-            err = io.StringIO()
-            with self.subTest(argv=argv), contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-                _parser().parse_args(argv)
-            self.assertIn(expected, err.getvalue())
-            self.assertIn("ошибка", err.getvalue())
-
-    def test_top_help_lists_groups(self):
-        text = _parser().format_help()
-        for group, names in clihelp.GROUPS:
-            self.assertIn(group, text)
-            for name in names:
-                self.assertIn(f"    {name} ", text)
-        self.assertIn("BORMO_MIC", text)
+        for argv, usage, expected in (
+                ((), "bormo КОМАНДА", "bormo: ошибка: не хватает аргументов: КОМАНДА"),
+                (("frob",), "bormo КОМАНДА", "bormo: ошибка: нет такой команды: frob"),
+                (("help", "frob"), "bormo КОМАНДА", "bormo: ошибка: нет такой команды: frob"),
+                (("say", "--engine", "foo"), "bormo say", "bormo say: ошибка: --engine: нет такого значения: 'foo'"),
+                (("transcribe",), "bormo transcribe", "bormo transcribe: ошибка: не хватает аргументов: ФАЙЛ"),
+                (("chat", "--bogus"), "bormo chat", "bormo chat: ошибка: неизвестные аргументы: --bogus")):
+            with self.subTest(argv=argv):
+                done = bormo(*argv)
+                self.assertEqual((done.returncode, done.stdout), (2, ""))
+                self.assertTrue(done.stderr.startswith(f"использование: {usage}"), done.stderr)
+                self.assertIn(expected, done.stderr)
 
 
 class ManTest(unittest.TestCase):
-    def test_render(self):
-        page = clihelp.render(_parser(), "1.2.3")
-        self.assertEqual(clihelp.installed_version_text(page), "1.2.3")
-        for name in clihelp.COMMANDS:
+    def test_source(self):
+        page = text_of("man", "--roff")
+        self.assertTrue(page.startswith(f'.\\" bormo {VERSION}:'))
+        for name in commands():
             self.assertIn(f"\n.SS {name}\n", page)
-        self.assertIn("\\-\\-mute\\-mic", page)  # дефисы ключей - ASCII, а не типографские
-        body = [line for line in page.splitlines()[1:] if line.startswith((".", "'"))]
-        allowed = (".TH", ".SH", ".SS", ".PP", ".TP", ".RS", ".RE", ".nf", ".fi", ".B", ".I", ".nh", ".ad",
-                   ".ds", ".nr")
-        self.assertEqual([line for line in body if not line.startswith(allowed)], [])
 
     @unittest.skipUnless(shutil.which("groff"), "нет groff")
     def test_groff_no_warnings(self):
-        page = clihelp.render(_parser(), "1.2.3")
-        done = subprocess.run(["groff", "-man", "-Tutf8", "-ww", "-z", "-k"], input=page.encode(),
+        done = subprocess.run(["groff", "-man", "-Tutf8", "-ww", "-z", "-k"], input=text_of("man", "--roff").encode(),
                               capture_output=True, check=False)
         self.assertEqual(done.stderr.decode(errors="replace"), "")
 
-    def test_man_path_next_to_program(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            program = Path(tmp) / "tools" / "bin" / "bormo"
-            program.parent.mkdir(parents=True)
-            program.write_text("")
-            with mock.patch.object(sys, "argv", [str(program)]), mock.patch.object(sys, "platform", "linux"):
-                expected = Path(os.path.abspath(Path(tmp) / "tools")) / "share" / "man" / "man1" / "bormo.1"
-                self.assertEqual(clihelp.man_path(), expected)
-        # sys.argv тестов cli.main(): программы "bormo" в текущем каталоге нет - страницу не класть
-        with mock.patch.object(sys, "argv", ["bormo", "say"]), mock.patch.object(sys, "platform", "linux"), \
-                mock.patch.object(clihelp.Path, "is_file", return_value=False):
-            self.assertIsNone(clihelp.man_path())
-        with mock.patch.object(sys, "argv", ["/usr/lib/python3/runner.py"]), mock.patch.object(sys, "platform", "linux"):
-            self.assertIsNone(clihelp.man_path())  # не программа bormo: тесты, python -m
-        with mock.patch.object(sys, "argv", ["C:/x/Scripts/bormo"]), mock.patch.object(sys, "platform", "win32"):
-            self.assertIsNone(clihelp.man_path())
+    def test_without_terminal(self):
+        """Без терминала: исходник страницы, а где man нет - вся справка текстом."""
+        self.assertTrue(text_of("man", env={"PATH": ""}).startswith("использование: bormo"))
+        for name in commands():
+            self.assertIn(f"использование: bormo {name}", text_of("man", env={"PATH": ""}))
 
-    def test_install_rewrites_only_other_version(self):
-        parser = _parser()
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "share" / "man" / "man1" / "bormo.1"
-            self.assertEqual(clihelp.install(parser, "1.0.0", path), path)
-            self.assertEqual(clihelp.installed_version(path), "1.0.0")
-            os.utime(path, (1, 1))
-            clihelp.install(parser, "1.0.0", path)
-            self.assertEqual(path.stat().st_mtime, 1)  # та же версия - не переписана
-            clihelp.install(parser, "1.1.0", path)
-            self.assertEqual(clihelp.installed_version(path), "1.1.0")
-            self.assertEqual(sorted(p.name for p in path.parent.iterdir()), ["bormo.1"])  # без временных
-
-    def test_refresh_ignores_errors(self):
-        with mock.patch.object(clihelp, "install", side_effect=PermissionError("нет прав")):
-            clihelp.refresh(_parser(), "1.0.0")
-
-    def test_plain_has_every_command(self):
-        text = clihelp.plain(_parser())
-        for name in clihelp.COMMANDS:
-            self.assertIn(f"использование: bormo {name}", text)
-
-    def test_man_roff_command(self):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(clihelp.show_man(_parser(), "1.2.3", roff=True), 0)
-        self.assertTrue(out.getvalue().startswith('.\\" bormo 1.2.3:'))
+    @unittest.skipIf(sys.platform == "win32", "в Windows страницы man нет")
+    def test_page_next_to_program(self):
+        """Страницу рядом с программой кладёт любая команда, кроме mcp."""
+        with tempfile.TemporaryDirectory() as folder:
+            program = Path(folder, "bin", "bormo")
+            program.parent.mkdir()
+            program.touch()
+            page = Path(folder, "share", "man", "man1", "bormo.1")
+            text_of("mcp", program=program)
+            self.assertFalse(page.exists())
+            text_of("devices", program=program)
+            self.assertTrue(page.read_text(encoding="utf-8").startswith(f'.\\" bormo {VERSION}:'))
 
 
 if __name__ == "__main__":

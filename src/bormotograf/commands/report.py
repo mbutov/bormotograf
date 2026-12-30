@@ -46,9 +46,6 @@ TRIM_MARK = "\n..."
 BUG_FIELDS = {"what": ("what", "Что случилось"), "steps": ("steps", "Как повторить")}
 IDEA_FIELDS = {"goal": ("goal", "Что хотите сделать"), "now": ("now", "Как это делается сейчас и что мешает"),
                "proposal": ("idea", "Как могло бы быть")}
-# значения этих ключей - в журнал ошибок как есть, остальных - "<...>" (имена, пути, машины)
-SAFE_OPTIONS = {"--asr", "--engine", "--speed", "--mic-gain", "--num-speakers", "--idle", "--examples",
-                "--check-period"}
 # строки журнала фонового процесса с текстом фраз (отладка BORMO_DEBUG): после метки - текст
 TEXT_MARKERS = ("отброшена: ", "подписчикам: ")
 # переменные, которые bormo читает и которые помогают разобрать ошибку: в отчёт - со значением.
@@ -59,7 +56,7 @@ ENV_SHOWN = ("BORMO_ASR", "BORMO_MIC", "BORMO_SPEAKER", "BORMO_MIC_GAIN", "BORMO
              "BORMO_NATIVE_APP", "HF_HUB_OFFLINE", "HF_ENDPOINT", "HF_HOME", "HF_HUB_CACHE")
 # служебные переменные фонового процесса (BORMO_SUPERVISOR - порт и ключ сторожа) и тестов:
 # в отчёт не попадают даже именем
-ENV_HIDDEN = ("BORMO_SUPERVISOR", "BORMO_WORKER_ID", "BORMO_TEST_")
+ENV_HIDDEN = ("BORMO_SUPERVISOR", "BORMO_WORKER_ID", "BORMO_ENTRY", "BORMO_TEST_")
 # прочие BORMO_* с такими словами в имени - тоже не попадают: похожи на ключи
 SECRET_WORDS = ("TOKEN", "KEY", "SECRET", "PASS", "AUTH", "CRED")
 
@@ -78,47 +75,14 @@ def _version():
     return installed_version()
 
 
-def command_line(argv):
-    """Команда без текста и личного: `bormo say <текст> --voice dmitri`, файлы - "<файл .mp3>"."""
-    if not argv:
-        return "bormo"
-    words, i = ["bormo"], 0
-    args = list(argv)
-    command = args[0] if args and not args[0].startswith("-") else None
-    while i < len(args):
-        word = args[i]
-        if i == 0 and command:
-            words.append(word)
-        elif word.startswith("-"):
-            name, eq, value = word.partition("=")
-            words.append(name if not eq else f"{name}={value if name in SAFE_OPTIONS else '<...>'}")
-            takes = not eq and i + 1 < len(args) and not args[i + 1].startswith("-")
-            if takes and _has_value(command, name):
-                i += 1
-                words.append(args[i] if name in SAFE_OPTIONS else "<...>")
-        elif command == "say":
-            words.append("<текст>")
-        else:
-            suffix = Path(word).suffix
-            words.append(f"<файл {suffix}>" if suffix else "<...>")
-        i += 1
-    return " ".join(words)
+def record_error(command, exc=None):
+    """Записать непойманную ошибку в errors.log; путь или None (записать не удалось - не мешать выходу).
 
-
-def _has_value(command, option):
-    """У ключа есть значение (а не флаг): по разбору командной строки самого bormo."""
-    flags = {"--plain", "--speakers", "--full", "--silero", "--stop", "--status", "--foreground", "--setup",
-             "--interrupt", "--speech-events", "--raw-mic", "--typing", "--mute-mic", "-n", "--dry-run",
-             "--open", "--idea", "-h", "--help", "-V", "--version"}
-    return option not in flags
-
-
-def record_error(argv, exc=None):
-    """Записать непойманную ошибку в errors.log; путь или None (записать не удалось - не мешать выходу)."""
+    command - командная строка без текста и личного."""
     try:
         text = "".join(traceback.format_exception(exc)) if exc else traceback.format_exc()
         entry = {"time": datetime.now().isoformat(timespec="seconds"), "version": _version(),
-                 "platform": _platform(), "command": command_line(argv), "traceback": redact(text)}
+                 "platform": _platform(), "command": command, "traceback": redact(text)}
         path = errors_path()
         entries = _errors()[-(ERRORS_KEEP - 1):] + [entry]
         path.parent.mkdir(parents=True, exist_ok=True)

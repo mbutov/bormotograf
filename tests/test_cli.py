@@ -1,35 +1,16 @@
-"""Командная строка: разбор параметров и ветки cli.main, без звука и моделей."""
+"""Командная строка: ключи разбирает помощник, команды - без звука и моделей."""
 
-import io
 import os
+import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from bormotograf import cli
+from commandline import parsed, run
+
+from bormotograf import cli, handlers
+from bormotograf.commands import mcpsetup, report
 from bormotograf.core import models
-
-
-class Stream(io.StringIO):
-    def reconfigure(self, **kwargs):  # cli.main в Windows переводит потоки в UTF-8
-        pass
-
-
-def run(*argv, env=None, stdin=""):
-    """(код выхода, stdout, stderr) команды bormo; проверка новой версии подменена."""
-    out, err = Stream(), Stream()
-    clean = {k: v for k, v in os.environ.items() if not k.startswith("BORMO_")}
-    with mock.patch("sys.argv", ["bormo", *argv]), mock.patch.dict(os.environ, {**clean, **(env or {})}, clear=True), \
-            mock.patch("sys.stdin", Stream(stdin)), mock.patch("bormotograf.commands.update.notify"), \
-            redirect_stdout(out), redirect_stderr(err):
-        try:
-            cli.main()
-            code = 0
-        except SystemExit as e:
-            code = e.code
-    return code, out.getvalue(), err.getvalue()
-
 
 
 class ErrorMessagesTest(unittest.TestCase):
@@ -125,7 +106,7 @@ class SayTest(unittest.TestCase):
                         return_value={"ok": True, "interrupted": True, "note": "микрофон не выключился"}):
             _, out, _ = run("say", "--mute-mic", "текст")
         self.assertIn("внимание: микрофон не выключился", out)
-        self.assertIn(cli.INTERRUPTED, out)
+        self.assertIn(handlers.INTERRUPTED, out)
 
     def test_without_background_process_says_itself(self):
         with mock.patch("bormotograf.client.server.answer", return_value=None), \
@@ -207,7 +188,7 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(code, 1)  # "запись не идёт"
         stop.assert_called_once()
         with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe, \
-                mock.patch("bormotograf.cli._ensure_readable"):
+                mock.patch("bormotograf.handlers._ensure_readable"):
             run("transcribe", "a.m4a", "b.mp3", "--plain", "--speakers", "--num-speakers", "3")
         self.assertEqual(transcribe.call_args.args[:4], (["a.m4a", "b.mp3"], False, True, 3))
 
@@ -228,16 +209,47 @@ class CommandsTest(unittest.TestCase):
         self.assertTrue(out.startswith("bormotograf "))
         self.assertEqual(run("speak", "текст")[0], 2)
 
+    def test_asr_for_started_processes(self):
+        """--asr команды берут и процессы, которые она запускает; у setup это список того, что скачать."""
+        self.assertEqual(parsed("chat", "--asr", "ru")[3], "ru")
+        self.assertIsNone(parsed("chat")[3])
+        self.assertIsNone(parsed("setup", "--asr", "ru")[3])
 
 
 class DispatchTest(unittest.TestCase):
-    def test_every_command_has_handler(self):
-        """Новая команда в build_parser без обработчика упала бы KeyError только при запуске (#219)."""
-        import argparse
+    def test_same_names_in_helper_and_python(self):
+        """Имена, которые знают обе стороны, пока команды не перенесены (#236)."""
+        cases = (("agents", "--install-mcp", mcpsetup.AGENTS), ("setup", "--voice", (*models.VOICES, *models.SILERO_VOICES)),
+                 ("chat", "--asr", models.ASR), ("chat", "--mic-gain", handlers.MIC_GAIN))
+        for command, option, names in cases:
+            for name in names:
+                with self.subTest(command=command, option=option, name=name):
+                    self.assertEqual(parsed(command, option, name)[0], command)
+        for field in report.BUG_FIELDS:
+            self.assertEqual(parsed("report", f"--{field}", "x")[1][field], "x")
+        for field in report.IDEA_FIELDS:
+            self.assertEqual(parsed("report", "--idea", f"--{field}", "x")[1][field], "x")
 
-        parser = cli.build_parser()
-        sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-        self.assertEqual(set(sub.choices) - {"help", "man", "update"}, set(cli.COMMANDS))
+    def test_every_handler_is_command(self):
+        arguments = {"transcribe": ["a.ogg"], "speakers": ["a.txt"], "name": ["a.txt", "А=Б"]}
+        for name in handlers.COMMANDS:
+            self.assertEqual(parsed(name, *arguments.get(name, []))[0], name)
+
+    def test_entry_waits_for_helper(self):
+        """Ctrl+C в Windows получают все процессы окна: точка входа ждёт, пока помощник закончит."""
+        process = mock.Mock(wait=mock.Mock(side_effect=[KeyboardInterrupt, KeyboardInterrupt, 7]))
+        self.assertEqual(cli._wait(process), 7)
+
+    def test_unexpected_error_is_recorded_by_handler(self):
+        request = '{"values": {}, "recorded": "bormo devices"}'
+        with mock.patch.object(sys, "argv", ["handlers", "devices", request]), \
+                mock.patch.object(handlers, "run", side_effect=ValueError("сбой")), \
+                mock.patch("traceback.print_exc"), \
+                mock.patch("bormotograf.commands.report.record_error", return_value=None) as record, \
+                mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit_:
+            handlers.main()
+        self.assertEqual(exit_.exception.code, 1)
+        self.assertEqual(record.call_args.args[0], "bormo devices")
 
 
 if __name__ == "__main__":

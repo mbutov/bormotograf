@@ -1935,8 +1935,12 @@ uv sync
 Помощник выходит вместе с bormo той же версии, только когда менялся,
 следующие выпуски bormo закрепляют его, пока он не изменится снова.
 
-* [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
-  команды и параметры.
+* [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli) -
+  команды и ключи, справка, `man`: командную строку разбирает помощник.
+  [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
+  точка входа, она его запускает.
+* [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) -
+  команды, которые ещё на Python: их запускает помощник.
 * [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
   распознавание, нарезка потока на фразы.
 * [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
@@ -2088,8 +2092,8 @@ openspec init --scope global --tools claude
 функций.
 Слои сверху вниз:
 
-* верх `bormotograf` - вход: `cli` (команды), `mcp` (MCP-сервер),
-  `clihelp`;
+* верх `bormotograf` - вход: `cli` (точка входа), `handlers` (команды),
+  `mcp` (MCP-сервер);
 * `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
   `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
 * `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`,

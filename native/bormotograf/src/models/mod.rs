@@ -12,7 +12,7 @@
 //! Отказ - `{"failed": "причина", "download": true}` и код 1; download - виновата сеть или диск,
 //! а не просьба. Ход загрузки - в stderr.
 
-mod catalog;
+pub mod catalog;
 mod piper;
 mod place;
 mod store;
