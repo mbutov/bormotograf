@@ -7,6 +7,7 @@
 import json
 import os
 import signal
+import sys
 import threading
 import time
 import unittest
@@ -353,6 +354,7 @@ class FailuresTest(unittest.TestCase):
         for refused in found:
             self.assertFalse(refused["ok"])
             self.assertIn("устройство mic не открылось", refused["error"])
+            self.assertEqual("macOS спрашивает разрешение" in refused["error"], sys.platform == "darwin")  # (#276)
         until(lambda: serve.call("ping")["listening"] == 0, 5)
         self.assertEqual(serve.journal(), [])
 

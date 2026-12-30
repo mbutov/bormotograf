@@ -7,5 +7,5 @@
 - [x] 1.3 Удалить замещённое на Python; проверка - import-linter, все тесты
 - [x] 1.4 docs/index.md, docs/changes.md, docs/sources.md, llms.txt; проверка -
   сборка сайта
-- [ ] 1.5 Проверка в Linux, macOS и Windows: озвучка в файл, расшифровка,
+- [x] 1.5 Проверка в Linux, macOS и Windows: озвучка в файл, расшифровка,
   звонок и микрофон через клиент MCP

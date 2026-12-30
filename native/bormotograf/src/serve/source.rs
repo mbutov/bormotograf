@@ -25,6 +25,13 @@ use crate::microphone::marks;
 
 /// Проверять, открылось ли устройство.
 const OPENING_STEP: Duration = Duration::from_millis(30);
+/// Пока на запрос разрешения не ответили, macOS держит устройство неоткрытым.
+const PERMISSION: &str = match cfg!(target_os = "macos") {
+    true => {
+        "; если macOS спрашивает разрешение для приложения \"Бормотограф\" - ответить и запустить снова"
+    }
+    false => "",
+};
 /// Проверять захват и разбор и менять, что нужно от источника, - с такой паузой.
 const CONTROL: Duration = Duration::from_millis(100);
 /// Жив ли захват - не чаще: у сторожа это соединение и запрос.
@@ -210,7 +217,7 @@ impl Source {
             if !self.open_within(limit * 2)? {
                 let twice = seconds * 2.0;
                 return Err(format!(
-                    "устройство {kind} не открылось за {seconds} + {twice} с"
+                    "устройство {kind} не открылось за {seconds} + {twice} с{PERMISSION}"
                 ));
             }
         }

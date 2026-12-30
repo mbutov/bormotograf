@@ -15,8 +15,9 @@ use crate::stream::now;
 use crate::{clock, personal, text};
 
 const SPEED_MAX: f64 = 10.0;
-/// Столько ждать, пока live загрузит модель и назовёт устройства.
-const LIVE_START: Duration = Duration::from_secs(30);
+/// Столько ждать, пока live загрузит модель и назовёт устройства. Дольше двух попыток открыть устройство
+/// (Limits.open в serve/mod.rs), иначе вместо их ошибки агент услышал бы "расшифровка запущена" (#276).
+const LIVE_START: Duration = Duration::from_secs(45);
 
 impl Server {
     pub fn say(&self, call: &Call, given: &Arguments) -> Result<String, Refusal> {
@@ -139,8 +140,7 @@ impl Server {
         if live.stream.is_stopped() {
             return Err(live.stream.failure().into());
         }
-        let started = format!("расшифровка идёт, файл {}", live.target.display());
-        Ok(with_notes(started, devices))
+        Ok(started(&live.target, devices, labels.len()))
     }
 
     /// Запустить live. Он сразу в состоянии сервера: второй live_start и listen его видят.
@@ -215,6 +215,19 @@ fn with_notes(first: String, notes: Vec<String>) -> String {
     [vec![first], notes].concat().join("\n")
 }
 
+/// Ответ live_start; expected - сколько строк об устройствах должно быть.
+fn started(target: &Path, devices: Vec<String>, expected: usize) -> String {
+    let is_open = devices.len() == expected;
+    let first = match is_open {
+        true => format!("расшифровка идёт, файл {}", target.display()),
+        false => format!(
+            "расшифровка запущена, файл {}, но устройства ещё не открылись: проверить - live_read",
+            target.display()
+        ),
+    };
+    with_notes(first, devices)
+}
+
 /// Срок из аргумента: отрицательный - нисколько, непомерный - без срока.
 fn seconds(given: f64) -> Duration {
     Duration::try_from_secs_f64(given.max(0.0)).unwrap_or(Duration::MAX)
@@ -242,6 +255,19 @@ fn is_writable(path: &Path) -> bool {
 mod tests {
     use super::*;
     use crate::disk::tests::temp_dir;
+
+    #[test]
+    fn live_start_does_not_promise_devices_that_are_not_open() {
+        let answer = |devices: &[&str]| {
+            let devices = devices.iter().map(|&line| line.into()).collect();
+            started(Path::new("звонок.txt"), devices, 2)
+        };
+        let open = answer(&["# собеседник: Динамики", "# я: Гарнитура"]);
+        assert!(open.starts_with("расшифровка идёт, файл звонок.txt\n# собеседник"));
+        let waiting = answer(&["# собеседник: Динамики"]);
+        assert!(waiting.contains("ещё не открылись"), "{waiting}");
+        assert!(waiting.ends_with("# собеседник: Динамики"));
+    }
 
     #[test]
     fn terms_from_arguments() {
