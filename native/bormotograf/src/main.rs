@@ -13,6 +13,10 @@
 //!   микрофона с подавителем эха, перечень устройств, воспроизведение кусками
 //!   (play) и захват с отметками времени (listen)
 //! * `bormotograf devices` - выходы и входы звука, JSON (devices.rs, #232)
+//! * `bormotograf device speaker|mic|loopback [ЧАСТЬ]` - какое из них взять (choose.rs, #235)
+//! * `bormotograf answer --rate N --samples N ...` - сыграть ответ агента здесь или по ssh, с
+//!   отметками для отсева его эха (answer/mod.rs, #235)
+//! * `bormotograf deliver МАШИНА` - помощник на другой машине для `--ssh` (deliver.rs, #235)
 //! * `bormotograf tap [--rate N] [--exclude-pid PID]...` - звук выхода
 //!   (macOS 14.2+: Core Audio process tap, без BlackHole)
 //! * `bormotograf mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]]` -
@@ -55,7 +59,10 @@
 //! `BORMOTOGRAF_FAKE_DEVICES=КАТАЛОГ` - подменённые устройства для тестов
 //! (fake.rs): `devices`, `mic` и `play` работают с файлами, а не со звуком.
 
+mod answer;
 mod capture;
+mod choose;
+mod deliver;
 mod devices;
 mod disk;
 mod ear;
@@ -63,7 +70,9 @@ mod fake;
 mod fetch;
 mod journal;
 mod models;
+mod process;
 mod remote;
+mod ssh;
 mod stream;
 mod supervise;
 
@@ -134,7 +143,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--patience С] | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -301,12 +310,12 @@ fn play_here(options: &PlayOptions) -> Result<(), String> {
     play::play(input, &mut std::io::stdout(), sink.as_mut(), options.rate).map(|_| ())
 }
 
-fn list_devices() -> Result<(), String> {
-    let found = match fake::dir() {
-        Some(dir) => fake::devices(&dir)?,
-        None => system::devices()?,
-    };
-    devices::print(&found)
+/// Устройства этой машины или подменённые.
+fn listed_devices() -> Result<devices::Devices, String> {
+    match fake::dir() {
+        Some(dir) => fake::devices(&dir),
+        None => system::devices(),
+    }
 }
 
 /// Вход этой машины (или подменённый) - в out: stdout или журнал.
@@ -343,7 +352,10 @@ fn run(args: &[String]) -> Result<(), String> {
             Some(false) => Err(String::new()),
             None => Err(USAGE.into()),
         },
-        Some("devices") => list_devices(),
+        Some("devices") => devices::print(&listed_devices()?),
+        Some("device") => choose::run(&args[1..]),
+        Some("answer") => answer::run(&args[1..]),
+        Some("deliver") => deliver::run(&args[1..]),
         Some("tap") => system::tap(&parse_tap(&args[1..])?, &mut stream::stdout()),
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
         Some("mic") => capture_mic(&parse_mic(&args[1..])?, &mut stream::stdout()),

@@ -23,7 +23,6 @@ mod captures;
 mod control;
 mod journals;
 mod mics;
-mod process;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -36,7 +35,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
-use crate::{USAGE, number};
+use crate::{USAGE, number, process};
 use captures::Captures;
 use mics::Mics;
 

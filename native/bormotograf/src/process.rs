@@ -1,13 +1,13 @@
-//! Процессы, которые запускает сторож: без окон консоли, со сроком ожидания, снятие с потомками.
+//! Другие программы: без окон консоли, со сроком ожидания, снятие с потомками.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 const STEP: Duration = Duration::from_millis(20);
-/// Столько ждать текст ошибки от вышедшей команды: её потомок мог оставить stderr открытым.
-const STDERR_WAIT: Duration = Duration::from_secs(1);
+/// Столько ждать вывод вышедшей команды: её потомок мог оставить stdout и stderr открытыми.
+pub const PIPE_WAIT: Duration = Duration::from_secs(1);
 
 /// Команда из строк; в Windows - без своего окна консоли.
 pub fn command(line: &[String]) -> Result<Command, String> {
@@ -61,33 +61,34 @@ pub fn code(status: ExitStatus) -> i32 {
     status.code().unwrap_or(-1)
 }
 
-/// Выполнить команду не дольше timeout; Err - что пошло не так.
-pub fn run(line: &[String], timeout: Duration) -> Result<(), String> {
+/// Чем закончилась команда.
+pub struct Output {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    /// Последняя непустая строка stderr: в ней причина отказа.
+    pub reason: String,
+}
+
+/// Выполнить команду с input на входе не дольше timeout; Err - не запустилась или не закончила.
+pub fn output(line: &[String], input: Vec<u8>, timeout: Duration) -> Result<Output, String> {
     let mut child = command(line)?
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{}: {e}", line[0]))?;
-    let (sender, stderr) = mpsc::channel();
-    if let Some(mut pipe) = child.stderr.take() {
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            let _ = pipe.read_to_end(&mut text);
-            let _ = sender.send(text);
-        });
+    if let Some(mut pipe) = child.stdin.take() {
+        std::thread::spawn(move || pipe.write_all(&input)); // не дочитала - скажет её код
     }
+    let (stdout, stderr) = (gather(child.stdout.take()), gather(child.stderr.take()));
     match wait(&mut child, timeout) {
-        Ok(Some(status)) if status.success() => Ok(()),
         Ok(Some(status)) => {
-            let text = stderr.recv_timeout(STDERR_WAIT).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            let reason = text.trim().lines().last().map(|l| format!(": {l}"));
-            Err(format!(
-                "код {}{}",
-                code(status),
-                reason.unwrap_or_default()
-            ))
+            let stderr = stderr.recv_timeout(PIPE_WAIT).unwrap_or_default();
+            Ok(Output {
+                code: code(status),
+                stdout: stdout.recv_timeout(PIPE_WAIT).unwrap_or_default(),
+                reason: last_line(&stderr),
+            })
         }
         Ok(None) => {
             let _ = child.kill();
@@ -95,6 +96,34 @@ pub fn run(line: &[String], timeout: Duration) -> Result<(), String> {
             Err(format!("нет ответа за {} с", timeout.as_secs()))
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Прочитать поток до конца в своём потоке.
+pub fn gather(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (sender, received) = mpsc::channel();
+    if let Some(mut pipe) = pipe {
+        std::thread::spawn(move || {
+            let mut data = Vec::new();
+            let _ = pipe.read_to_end(&mut data);
+            let _ = sender.send(data);
+        });
+    }
+    received
+}
+
+/// Последняя непустая строка текста.
+pub fn last_line(text: &[u8]) -> String {
+    let text = String::from_utf8_lossy(text);
+    text.trim().lines().last().unwrap_or_default().to_string()
+}
+
+/// Выполнить команду не дольше timeout; Err - что пошло не так.
+pub fn run(line: &[String], timeout: Duration) -> Result<(), String> {
+    match output(line, Vec::new(), timeout)? {
+        Output { code: 0, .. } => Ok(()),
+        Output { code, reason, .. } if reason.is_empty() => Err(format!("код {code}")),
+        Output { code, reason, .. } => Err(format!("код {code}: {reason}")),
     }
 }
 

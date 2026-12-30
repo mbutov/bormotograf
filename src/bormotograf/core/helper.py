@@ -1,6 +1,8 @@
 """Где лежит помощник bormotograf (пакет bormotograf-native); что он умеет - в system/native.py."""
 
+import json
 import os
+import subprocess
 from pathlib import Path
 
 NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит, не играет "
@@ -36,3 +38,20 @@ def error(stderr, code):
     if not lines:
         return f"помощник bormotograf вышел с кодом {code}"
     return lines[-1].removeprefix("помощник: ")
+
+
+def ask(*args, timeout):
+    """Ответ команды помощника, которая ничего не скачивает; отказ - SystemExit."""
+    result = subprocess.run([str(required()), *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                            check=False)
+    return answer(result.stdout, result.returncode, result.stderr)
+
+
+def answer(stdout, code, stderr=b""):
+    """Ответ команды строкой JSON; отказ - OSError, если виновата сеть или диск, иначе SystemExit."""
+    if not stdout:
+        raise SystemExit(error(stderr, code))
+    found = json.loads(stdout)
+    if code:
+        raise (OSError if found["download"] else SystemExit)(found["failed"])
+    return found

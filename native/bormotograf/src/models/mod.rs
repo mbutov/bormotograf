@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub use catalog::HubModel;
-pub use place::hub_cache;
+pub use place::{home, hub_cache, offline};
 
 use catalog::{Catalog, Packed, Voice};
 use store::Store;

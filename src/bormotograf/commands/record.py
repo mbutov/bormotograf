@@ -268,7 +268,7 @@ def setup(previous):
     print("Настройка записи. Enter - вариант в скобках.")
     settings = dict(previous)
     found = audio.devices()
-    auto_mic = audio.microphone(found=found)
+    auto_mic = audio.microphone()
     settings["mic"] = choose(
         "Ваш микрофон:",
         [(AUTO, f"как в bormo: вход гарнитуры (сейчас - {auto_mic.name})")]
@@ -278,7 +278,7 @@ def setup(previous):
     )
     settings["speaker"] = choose(
         "Звук собеседников - то, что играет на выходе:",
-        [(AUTO, f"выход по умолчанию (сейчас - {audio.speaker(found=found).name})")]
+        [(AUTO, f"выход по умолчанию (сейчас - {audio.speaker().name})")]
         + [(s.id, s.name) for s in found.outputs]
         + [(None, "не записывать")],
         previous["speaker"],

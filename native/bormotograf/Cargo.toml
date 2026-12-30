@@ -40,6 +40,7 @@ sha1 = "0.11.0"
 # архивы моделей с GitHub: tar.bz2, распаковка на чистом Rust
 bzip2 = "0.6.1"
 tar = { version = "0.4.47", default-features = false }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # звук (#224, #232): протокол PulseAudio на Rust, без libpulse - пакет manylinux2014 работает на

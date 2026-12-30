@@ -32,6 +32,11 @@ impl Hash {
         }
     }
 
+    /// Сумма sha256 содержимого data.
+    pub fn of(data: &[u8]) -> Self {
+        Self::Sha256(hex(&sha2::Sha256::digest(data)))
+    }
+
     pub fn text(&self) -> &str {
         match self {
             Self::Sha256(text) | Self::GitBlob(text) => text,
@@ -63,11 +68,11 @@ fn digest(mut hasher: impl Digest, mut file: File, meter: &Meter) -> std::io::Re
         hasher.update(&block[..read]);
         meter.beat();
     }
-    Ok(hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
+    Ok(hex(&hasher.finalize()))
+}
+
+fn hex(sum: &[u8]) -> String {
+    sum.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 #[cfg(test)]

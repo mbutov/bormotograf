@@ -100,34 +100,10 @@ class HelperTest(unittest.TestCase):
 
 
 class LoopbackTest(unittest.TestCase):
-    """audio.loopback в macOS: выход на BlackHole - с него, иначе - помощник, без него - подсказка."""
-
-    def setUp(self):
-        self.speakers = audio.Device("77", "Mac mini Speakers")
-        self.blackhole = audio.Device("90", "BlackHole 2ch")
-        found = audio.Devices(outputs=(self.speakers, self.blackhole), inputs=(self.blackhole,),
-                              default_output="77", default_input="90")
-        for patcher in (mock.patch.object(audio, "devices", return_value=found),
-                        mock.patch.object(sys, "platform", "darwin"),
-                        mock.patch.dict(os.environ, {}, clear=False)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        os.environ.pop("BORMO_SPEAKER", None)
-        os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp()  # без запомненных устройств владельца машины
-
     def test_tap_when_supported(self):
-        with mock.patch.object(native, "tap_supported", return_value=True):
+        """macOS 14.2+: звук выхода пишет process tap, устройства у него нет."""
+        with mock.patch.object(audio.helper, "ask", return_value={"tap": True}):
             self.assertIsInstance(audio.loopback(), native.TapDevice)
-
-    def test_blackhole_output_kept(self):
-        with mock.patch.object(native, "tap_supported", return_value=True):
-            self.assertEqual(audio.loopback("BlackHole"), self.blackhole)
-
-    def test_hint_without_helper(self):
-        with mock.patch.object(native, "tap_supported", return_value=False), self.assertRaises(SystemExit) as caught:
-            audio.loopback()
-        self.assertIn("BlackHole", str(caught.exception))
-
 
 
 @unittest.skipIf(sys.platform == "win32", "приложение - только macOS, блокировка через fcntl")

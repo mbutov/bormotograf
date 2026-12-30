@@ -5,8 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use super::process;
 use crate::disk;
+use crate::process;
 
 /// Живой захват пишет в журнал каждые сотые доли секунды.
 const FRESH: Duration = Duration::from_secs(60);

@@ -19,13 +19,13 @@ def model(kind, *name):
     """Ответ команды `model`: файлы модели, недостающие - скачаны; None - взять неоткуда.
 
     OSError - не вышло скачать, SystemExit - просьбу не выполнить."""
-    return _run("model", "--timeout", str(STALL_S), kind, *name)
+    return ask("model", "--timeout", str(STALL_S), kind, *name)
 
 
 def file(url, target, sha256=None, timeout=STALL_S):
     """Скачать url в target; sha256 - сверить. OSError - не вышло."""
-    _run("fetch", "--url", url, "--to", str(target), "--timeout", str(timeout),
-         *(("--sha256", sha256) if sha256 else ()))
+    ask("fetch", "--url", url, "--to", str(target), "--timeout", str(timeout),
+        *(("--sha256", sha256) if sha256 else ()))
 
 
 def json_from(url, timeout):
@@ -46,7 +46,7 @@ def _environment():
     return env
 
 
-def _run(*args):
+def ask(*args):
     """Ответ команды помощника, скачивающей что-нибудь."""
     sys.stderr.flush()  # помощник пишет в тот же поток
     with subprocess.Popen([str(helper.required()), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -56,9 +56,4 @@ def _run(*args):
         except BaseException:  # прервана команда: помощник не должен скачивать дальше
             process.kill()
             raise
-    if not answer:  # причина, если она есть, уже в stderr
-        raise SystemExit(helper.error(b"", process.returncode))
-    answer = json.loads(answer)
-    if process.returncode:
-        raise (OSError if answer["download"] else SystemExit)(answer["failed"])
-    return answer
+    return helper.answer(answer, process.returncode)  # причина сбоя, если она есть, уже в stderr

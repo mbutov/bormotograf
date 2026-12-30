@@ -1,151 +1,22 @@
-"""Ответ на другой машине (#224): нарезка по паузам, частота для сети, доставка помощника."""
+"""Другая машина (`--ssh`, #224): доставка помощника, часы двух машин, кадры её микрофона."""
 
-import contextlib
 import hashlib
 import io
+import json
 import os
 import sys
 import tempfile
-import threading
 import unittest
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from hubserver import HubServer
 
+from bormotograf.core import fetch, helper
 from bormotograf.system import remote
-
-
-def speech_with_pauses(rate, phrases_s, pause_s=0.3):
-    """Тон фразами заданной длины с тишиной между ними; [(начало паузы, конец паузы)] в сэмплах."""
-    parts, pauses, at = [], [], 0
-    for length in phrases_s:
-        tone = (np.sin(np.arange(int(length * rate)) / 3) * 8000).astype(np.int16)
-        parts += [tone, np.zeros(int(pause_s * rate), np.int16)]
-        at += len(tone)
-        pauses.append((at, at + int(pause_s * rate)))
-        at += int(pause_s * rate)
-    return np.concatenate(parts), pauses
-
-
-class StartWaitTest(unittest.TestCase):
-    """Звук не начинается - в stderr один раз причина ожидания (#255)."""
-
-    PLAYER = ("import sys, time; time.sleep({before}); print('start', flush=True); "
-              "time.sleep({after}); print('end', flush=True); sys.stdin.read()")
-
-    def play(self, before, after, waiting="# жду", stop_s=None):
-        command = [sys.executable, "-c", self.PLAYER.format(before=before, after=after)]
-        stop = threading.Event()
-        if stop_s:
-            threading.Timer(stop_s, stop.set).start()
-        err = io.StringIO()
-        with mock.patch.object(remote, "START_WAIT_S", 0.7), contextlib.redirect_stderr(err):
-            stopped = remote.play_with(command, np.zeros(160, np.int16), 16000, "выход", stop, waiting=waiting)
-        return stopped, err.getvalue()
-
-    def test_said_once_and_then_played(self):
-        self.assertEqual(self.play(before=1.5, after=0.1), (False, "# жду\n"))
-
-    def test_started_sound_is_not_waiting(self):
-        """Длинный ответ звучит дольше START_WAIT_S - это не ожидание."""
-        self.assertEqual(self.play(before=0, after=1.2), (False, ""))
-
-    def test_unknown_reason_is_silent(self):
-        self.assertEqual(self.play(before=1.0, after=0, waiting=None), (False, ""))
-
-    def test_interrupted_while_waiting(self):
-        self.assertEqual(self.play(before=30, after=0, stop_s=1.0), (True, "# жду\n"))
-
-
-class PiecesTest(unittest.TestCase):
-    def test_cut_in_pauses_first_short(self):
-        rate = 16000
-        samples, pauses = speech_with_pauses(rate, [1.5, 2.0, 2.5, 1.0, 3.0, 2.0])
-        pieces = remote.pieces(samples, rate)
-        np.testing.assert_array_equal(np.concatenate(pieces), samples)  # ничего не потеряно
-        self.assertLessEqual(len(pieces[0]), remote.FIRST_PIECE_S[1] * rate)
-        self.assertGreater(len(pieces), 2)
-        cut = 0
-        for piece in pieces[:-1]:
-            cut += len(piece)
-            self.assertTrue(any(a <= cut <= b for a, b in pauses), f"разрез на {cut / rate:.2f} с - не в паузе")
-
-    def test_short_answer_is_one_piece(self):
-        samples = np.ones(16000, np.int16)
-        self.assertEqual(len(remote.pieces(samples, 16000)), 1)
-
-
-class TransportTest(unittest.TestCase):
-    def test_high_rate_halved(self):
-        samples, rate = remote.to_transport(np.zeros(48000, np.float32), 48000)
-        self.assertEqual((len(samples), rate, samples.dtype), (24000, 24000, np.int16))
-
-    def test_piper_rate_kept(self):
-        tone = np.sin(np.arange(22050) / 10).astype(np.float32) * 0.5
-        samples, rate = remote.to_transport(tone, 22050)
-        self.assertEqual((len(samples), rate), (22050, 22050))
-        self.assertAlmostEqual(int(samples.max()), int(0.5 * 32767), delta=40)
-
-
-class DeliverTest(unittest.TestCase):
-    """Помощник на той машине: свой bormo с тем же помощником, уже скопированный или копия."""
-
-    def setUp(self):
-        self.binary = b"helper-binary"
-        self.digest = hashlib.sha256(self.binary).hexdigest()
-        self.calls = []
-        patches = [
-            mock.patch.object(remote, "_remote_platform", return_value=("Linux", "x86_64")),
-            mock.patch.object(remote, "_binary_for", return_value=self.binary),
-        ]
-        for patcher in patches:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def ssh(self, listing):
-        def run(host, script, data=None):
-            self.calls.append((script, data))
-            if "sha256sum" in script and data is None:
-                return listing
-            return "/home/u/.cache/bormotograf/helper/bormotograf-x\n"
-        return mock.patch.object(remote, "_ssh", side_effect=run)
-
-    def test_installed_bormo_helper_used(self):
-        installed = "/home/u/.local/share/uv/tools/bormotograf/lib/python3.13/site-packages/bormotograf_native/bormotograf"
-        with self.ssh(f"{self.digest}  {installed}\n"):
-            self.assertEqual(remote._deliver("laptop"), installed)
-        self.assertEqual(len(self.calls), 1)  # ничего не копировали
-
-    def test_other_version_copied(self):
-        with self.ssh(f"{'0' * 64}  /old/bormotograf\n"):
-            path = remote._deliver("laptop")
-        self.assertEqual(path, "/home/u/.cache/bormotograf/helper/bormotograf-x")
-        script, data = self.calls[-1]
-        self.assertEqual(data, self.binary)
-        self.assertIn(f"bormotograf-{self.digest[:16]}", script)
-
-
-class PlatformTest(unittest.TestCase):
-    def test_unknown_platform_reported(self):
-        with mock.patch("bormotograf.system.native.path", return_value=None), self.assertRaises(SystemExit) as e:
-            remote._binary_for("Darwin", "arm64")
-        self.assertIn("Darwin", str(e.exception.code))
-
-    def test_wheel_binary_of_installed_version(self):
-        with mock.patch.object(remote, "version", return_value="0.13.0"), \
-                mock.patch.object(remote, "_download_wheel_binary") as download, \
-                mock.patch("bormotograf.core.models.home") as home:
-            import tempfile
-            from pathlib import Path
-
-            with tempfile.TemporaryDirectory() as tmp:
-                home.return_value = Path(tmp)
-                target = Path(tmp) / "helpers" / "0.13.0-manylinux2014_aarch64" / "bormotograf"
-                download.side_effect = lambda v, tag, path: (path.parent.mkdir(parents=True), path.write_bytes(b"x"))
-                self.assertEqual(remote._binary_for("Linux", "aarch64"), b"x")
-                download.assert_called_once_with("0.13.0", "manylinux2014_aarch64", target)
 
 
 class ClockTest(unittest.TestCase):
@@ -183,19 +54,126 @@ class RechunkTest(unittest.TestCase):
         self.assertEqual(out[0][1], 5.0 - 480 / 16000)
 
 
-@unittest.skipIf(sys.platform == "win32", "машина для --ssh - Linux")
-class DeliverTogetherTest(unittest.TestCase):
-    def test_two_copies_at_once(self):
-        """Два процесса bormo копируют помощник на одну машину разом: оба доезжают целыми."""
-        binary = os.urandom(1 << 20) * 8
-        shell = ["sh", "-c", 'eval "$2"', "ssh"]  # вместо ssh - эта же машина: $1 - host, $2 - команда
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {"HOME": tmp, "XDG_CACHE_HOME": f"{tmp}/cache", "XDG_DATA_HOME": f"{tmp}/data"}
-            with mock.patch.dict(os.environ, env), mock.patch.object(remote, "SSH", shell), \
-                    mock.patch.object(remote, "_remote_platform", return_value=("Linux", "x86_64")), \
-                    mock.patch.object(remote, "_binary_for", return_value=binary):
-                with ThreadPoolExecutor(4) as pool:
-                    paths = set(pool.map(remote._deliver, ["laptop"] * 4))
-                self.assertEqual(len(paths), 1)
-                self.assertEqual(Path(paths.pop()).read_bytes(), binary)
-            self.assertEqual(len(list(Path(tmp, "cache/bormotograf/helper").iterdir())), 1)
+# Вместо ssh - эта же машина: последний параметр - команда; UNAME - какой системой назваться
+SSH = """#!/bin/sh
+for last; do :; done
+case "$last" in *uname*) [ -z "$UNAME" ] || { echo "$UNAME"; exit; };; esac
+eval "$last"
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux") and helper.path(), "подменный ssh - скрипт sh")
+class DeliverTest(unittest.TestCase):
+    """Помощник на той машине: у её bormo, скопированный раньше или копия (`bormotograf deliver`)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.binary = helper.required().read_bytes()
+        self.ssh(SSH)
+        patcher = mock.patch.dict(os.environ, {
+            "PATH": f"{tmp.name}{os.pathsep}{os.environ['PATH']}", "BORMO_MODELS": f"{tmp.name}/models",
+            "XDG_CACHE_HOME": f"{tmp.name}/cache", "XDG_DATA_HOME": f"{tmp.name}/data", "UNAME": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("HF_HUB_OFFLINE", None)
+        self.folder = self.root / "cache/bormotograf/helper"
+
+    def ssh(self, script):
+        path = self.root / "ssh"
+        path.write_text(script, encoding="utf-8")
+        path.chmod(0o755)
+
+    def deliver(self):
+        return Path(fetch.ask("deliver", "laptop")["helper"])
+
+    def test_copied_once(self):
+        path = self.deliver()
+        self.assertEqual(path, self.folder / f"bormotograf-{hashlib.sha256(self.binary).hexdigest()[:16]}")
+        self.assertEqual(path.read_bytes(), self.binary)
+        self.assertTrue(os.access(path, os.X_OK))
+        written = path.stat().st_mtime_ns
+        self.assertEqual((self.deliver(), path.stat().st_mtime_ns), (path, written))
+
+    def test_installed_bormo_helper_used(self):
+        """Другая версия у bormo той машины - копия, та же - она."""
+        installed = (self.root / "data/uv/tools/bormotograf/lib/python3.13/site-packages/bormotograf_native"
+                     / "bormotograf")
+        installed.parent.mkdir(parents=True)
+        for content, expected in ((b"old", self.folder), (self.binary, installed.parent)):
+            installed.write_bytes(content)
+            installed.chmod(0o755)
+            for copied in self.folder.glob("*"):
+                copied.unlink()
+            self.assertEqual(self.deliver().parent, expected)
+
+    def test_previous_version_removed(self):
+        self.folder.mkdir(parents=True)
+        (self.folder / "bormotograf-0123456789abcdef").write_bytes(b"old")
+        path = self.deliver()
+        self.assertEqual(list(self.folder.iterdir()), [path])
+
+    def test_copies_at_once(self):
+        """Несколько процессов bormo копируют помощник на одну машину разом: доезжает целым."""
+        with ThreadPoolExecutor(4) as pool:
+            paths = set(pool.map(lambda _: self.deliver(), range(4)))
+        self.assertEqual(len(paths), 1)
+        self.assertEqual(paths.pop().read_bytes(), self.binary)
+        self.assertEqual(len(list(self.folder.iterdir())), 1)
+
+    def test_asked_once_per_process(self):
+        with mock.patch.object(remote, "_helpers", {}), \
+                mock.patch.object(remote.fetch, "ask", return_value={"helper": "/h"}) as ask:
+            self.assertEqual([remote.helper("laptop"), remote.helper("laptop")], ["/h", "/h"])
+        ask.assert_called_once_with("deliver", "laptop")
+
+    def test_unreachable_machine(self):
+        self.ssh("#!/bin/sh\necho 'ssh: connect to host laptop port 22: No route to host' >&2\nexit 255\n")
+        with self.assertRaises(SystemExit) as e:
+            self.deliver()
+        self.assertEqual(str(e.exception),
+                         "--ssh laptop: ssh: connect to host laptop port 22: No route to host (код 255)")
+
+    def test_unknown_system(self):
+        os.environ["UNAME"] = "Darwin arm64"
+        with self.assertRaises(SystemExit) as e:
+            self.deliver()
+        self.assertIn("Darwin arm64", str(e.exception))
+
+    def test_other_processor_from_pypi(self):
+        """На той машине другой процессор: помощник этой же версии - из пакета с PyPI, скачанного один раз."""
+        os.environ["UNAME"] = "Linux aarch64"
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as wheel:
+            wheel.writestr("bormotograf_native/bormotograf", b"arm" * 1000)
+        files, version = {"arm.whl": packed.getvalue()}, helper_version()
+        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}):
+            files[f"pypi/bormotograf-native/{version}/json"] = json.dumps({"urls": [
+                {"filename": f"x-{tag}.whl", "url": f"{server.url}/{name}",
+                 "digests": {"sha256": hashlib.sha256(files["arm.whl"]).hexdigest()}}
+                for tag, name in (("win_amd64", "none"), ("manylinux2014_aarch64", "arm.whl"))]}).encode()
+            self.assertEqual(self.deliver().read_bytes(), b"arm" * 1000)
+            self.deliver()
+            self.assertEqual(server.requests.count("arm.whl"), 1)
+        cached = self.root / "models/helpers"
+        self.assertEqual([p.name for p in cached.rglob("*") if p.is_file()], ["bormotograf"])
+
+    def test_no_such_package(self):
+        os.environ["UNAME"] = "Linux aarch64"
+        files = {f"pypi/bormotograf-native/{helper_version()}/json": b'{"urls": []}'}
+        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}), \
+                self.assertRaises(SystemExit) as e:
+            self.deliver()
+        self.assertIn("на PyPI нет помощника", str(e.exception))
+
+
+def helper_version():
+    import subprocess
+
+    return subprocess.run([str(helper.required()), "--version"], capture_output=True, text=True,
+                          check=True).stdout.split()[1]
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -19,7 +19,7 @@ mod mp3;
 mod mp4;
 mod opus;
 mod read;
-mod resample;
+pub mod resample;
 mod write;
 
 use std::io::Write;

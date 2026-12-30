@@ -1954,11 +1954,15 @@ uv sync
 * [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
   ударения RUAccent для Silero.
 * [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
-  выбор устройств; перечень, запись и воспроизведение - помощник
-  (`bormotograf devices`, `mic`, `play`).
+  устройства, запись и ответ агента; делает всё это помощник: перечень -
+  `bormotograf devices`, какое взять - `device`
+  ([choose.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/choose.rs)),
+  запись - `mic`, ответ с отметками для отсева эха - `answer`
+  ([answer](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/answer)).
 * [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
-  звук другой машины (`--ssh`): доставка помощника, ответ кусками,
-  микрофон с отметками её времени.
+  звук другой машины (`--ssh`): микрофон с отметками её времени; помощника
+  туда кладёт `bormotograf deliver`
+  ([deliver.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/deliver.rs)).
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) -
   фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
   [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - он же изнутри: очереди озвучки и
@@ -1982,8 +1986,8 @@ uv sync
   эхо: сыгранное агентом и его слова в микрофоне, эхо собеседника на дорожках
   записи.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
-  отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
-  записи выбрасывает подсказки агента.
+  отметки воспроизведения ответов, их ставит `bormotograf answer`: по ним
+  отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
 * [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
   журнал звука: чтение того, что пишет процесс захвата, для записи звонка.
 * [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/mute.py),

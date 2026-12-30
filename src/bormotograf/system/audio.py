@@ -12,26 +12,25 @@ PulseAudio/PipeWire в Linux, WASAPI в Windows, Core Audio в macOS. Переч
 "Расшифровка звонка" - macOS).
 
 Устройства задаются частью имени или id: --mic/BORMO_MIC, --speaker/BORMO_SPEAKER.
-На Linux по умолчанию берётся вход, парный выходу по умолчанию (гарнитура),
-а не системный микрофон по умолчанию: им часто оказывается веб-камера.
+Какое взять, решает помощник (`bormotograf device`, native/.../choose.rs).
 """
 
+import contextlib
 import json
-import os
 import subprocess
 import sys
 import threading
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
-from ..core.helper import error as helper_error
+from ..core import helper
 from ..core.pcm import FRAME, RATE
 
 MACOS_DOC = "https://mbutov.github.io/bormotograf/#live-macos"
-# начало строки знает client.server.Relay: из журнала фонового процесса она попадает в терминал
-MIC_PROMPT = "# macOS ждёт ответа на запрос доступа к микрофону"
 DEVICES_TIMEOUT_S = 15
+NO_ANSWER = f"звуковая система не ответила за {DEVICES_TIMEOUT_S} с"
+STOP_POLL_S = 0.05
 PLAY_BUFFER_S = 0.2  # перебили: звук на этой машине смолкает не позже (буфер устройства выбрасывается)
 
 
@@ -77,16 +76,13 @@ class Devices:
 
 def devices():
     """Перечень устройств от помощника; нет звукового сервера и т.п. - SystemExit с его причиной."""
-    from . import native
-
-    helper = native.required()
     try:
-        result = subprocess.run([str(helper), "devices"], capture_output=True, timeout=DEVICES_TIMEOUT_S,
+        result = subprocess.run([str(helper.required()), "devices"], capture_output=True, timeout=DEVICES_TIMEOUT_S,
                                 check=False)
     except subprocess.TimeoutExpired:
-        raise SystemExit(f"звуковая система не ответила за {DEVICES_TIMEOUT_S} с") from None
+        raise SystemExit(NO_ANSWER) from None
     if result.returncode:
-        raise SystemExit(helper_error(result.stderr, result.returncode))
+        raise SystemExit(helper.error(result.stderr, result.returncode))
     return parse_devices(result.stdout)
 
 
@@ -99,15 +95,6 @@ def parse_devices(text):
         default_output=data.get("default_output"),
         default_input=data.get("default_input"),
     )
-
-
-def _match(found, spec, kind):
-    spec = spec.lower()
-    for device in found:
-        if spec in device.id.lower() or spec in device.name.lower():
-            return device
-    names = "\n  ".join(f"{d.name} ({d.id})" for d in found)
-    raise SystemExit(f"нет устройства '{spec}' среди {kind}:\n  {names}")
 
 
 def remembered():
@@ -141,45 +128,24 @@ def remember(mic=None, speaker_=None, reset=False):
     return lines
 
 
-def _speaker_spec(spec):
-    """Выход, выбранный явно: ключом, BORMO_SPEAKER или запомненный; None - по умолчанию."""
-    return spec or os.environ.get("BORMO_SPEAKER") or remembered().get("speaker")
+def _chosen(kind, spec):
+    """Ответ `bormotograf device`: какое устройство взять (native/.../choose.rs)."""
+    try:
+        return helper.ask("device", kind, *([spec] if spec else ()), timeout=DEVICES_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise SystemExit(NO_ANSWER) from None
 
 
-def speaker(spec=None, found=None):
+def speaker(spec=None):
     """Выход по части имени или id, иначе - из BORMO_SPEAKER, запомненный, по умолчанию."""
-    found = found or devices()
-    spec = _speaker_spec(spec)
-    if spec:
-        return _match(found.outputs, spec, "выходов")
-    if not found.outputs:
-        raise SystemExit("нет выхода звука: подключите наушники или колонки (bormo devices - список выходов)")
-    return next((d for d in found.outputs if d.id == found.default_output), found.outputs[0])
+    found = _chosen("speaker", spec)
+    return Device(found["id"], found["name"])
 
 
-def microphone(spec=None, found=None):
+def microphone(spec=None):
     """Микрофон по части имени или id, иначе - из BORMO_MIC, запомненный, по умолчанию."""
-    found = found or devices()
-    spec = spec or os.environ.get("BORMO_MIC") or remembered().get("mic")
-    mics = found.microphones
-    if spec:
-        # сначала настоящие входы: PulseAudio отдаёт монитор выхода раньше входа той же карты,
-        # и "--mic Built-in" выбирал звук выхода вместо микрофона (#129); монитор - только по
-        # имени, которое есть лишь у него
-        try:
-            return _match(mics, spec, "входов")
-        except SystemExit:
-            return _match(found.inputs, spec, "входов")
-    if not mics:
-        raise SystemExit("нет микрофона: подключите микрофон или гарнитуру (bormo devices - список входов)")
-    out = found.default_output or ""
-    if out.startswith("alsa_output."):
-        pair = out.replace("alsa_output.", "alsa_input.", 1)
-        for mic in mics:
-            if mic.id == pair:
-                return mic
-    # macOS без входа по умолчанию - первый вход
-    return next((d for d in mics if d.id == found.default_input), mics[0])
+    found = _chosen("mic", spec)
+    return Device(found["id"], found["name"], found["loopback"])
 
 
 def loopback(spec=None):
@@ -188,26 +154,12 @@ def loopback(spec=None):
     Linux: выход не выбран явно - запись идёт за выходом по умолчанию (подключили гарнитуру
     посреди звонка); выбран - остаётся на нём.
     """
-    found = devices()
-    out = speaker(spec, found)
-    if sys.platform == "darwin":
+    found = _chosen("loopback", spec)
+    if found.get("tap"):  # macOS 14.2+: весь звук выхода, без BlackHole
         from . import native
 
-        # у виртуального устройства (BlackHole) вход - то же устройство: если звук выведен на него - с него
-        for mic in found.inputs:
-            if mic.id == out.id:
-                return mic
-        if native.tap_supported():  # macOS 14.2+: весь звук выхода, без BlackHole
-            return native.TapDevice()
-    for mic in found.inputs:
-        # Linux: <выход>.monitor; Windows: тот же id, что у выхода
-        if mic.isloopback and mic.id in (out.id, out.id + ".monitor"):
-            follow = sys.platform.startswith("linux") and not _speaker_spec(spec)
-            return replace(mic, follow_default=follow)
-    raise SystemExit(
-        f"у выхода '{out.name}' нет loopback-записи; на macOS старше 14.2 поставьте BlackHole "
-        f"и выведите звук звонка через него: {MACOS_DOC}"
-    )
+        return native.TapDevice()
+    return Device(found["id"], found["name"], found["loopback"], found["follow_default"])
 
 
 def frames(device, stop, rate=RATE, block=FRAME, raw=False):
@@ -242,39 +194,52 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         yield frame
 
 
-def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
-    """Проигрывает float32-звук здесь или на другой машине по ssh.
+def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=False):
+    """Проигрывает float32-звук здесь или на другой машине по ssh: `bormotograf answer`
+    (native/.../answer/mod.rs).
 
     stop - событие: выставлено - замолчать (пользователь перебил агента).
     True - замолчал по stop, не доиграв.
     on_start(t) - один раз: когда (по часам этой машины) звук начинает звучать.
+    marked - отметить, что ответ звучит: по отметкам отсеивается его эхо (playback.py).
     """
     from . import remote
 
-    if host:  # ответ кусками через помощника на той машине (#224)
-        return remote.play(audio, rate, host, stop, on_start)
-    from . import native
+    sound = np.asarray(audio, dtype="<f4")
+    command = [str(helper.required()), "answer", "--rate", str(int(rate)), "--samples", str(len(sound))]
+    if host:
+        command += ["--ssh", host, "--helper", remote.helper(host)]
+    elif spec:
+        command += ["--speaker", spec]
+    if marked:
+        command.append("--marked")
+    answer, done = {}, threading.Event()
+    # stderr - общий: в нём помощник скажет, чего ждёт звук, который не начинается (#255)
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+        feeder = threading.Thread(target=_feed, args=(process.stdin, sound.tobytes(), stop, done), daemon=True)
+        feeder.start()
+        try:
+            for line in process.stdout:
+                answer = json.loads(line)
+                if "start" in answer and on_start:
+                    on_start(answer["start"])
+        finally:
+            done.set()
+            feeder.join()
+    if "played" in answer:
+        return not answer["played"]
+    raise SystemExit(answer.get("failed") or helper.error(b"", process.returncode))
 
-    helper = native.required()
-    found = devices()
-    out = speaker(spec, found)
-    samples = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
-    command = [str(helper), "play", "--rate", str(int(rate)), "--device", out.id]
-    return remote.play_with(command, samples, int(rate), f"выход {out.name}", stop or threading.Event(), on_start,
-                            waiting=_mic_prompt(out, found))
 
-
-
-def _mic_prompt(out, found):
-    """Чего ждёт воспроизведение, если звук не начинается; None - причина неизвестна.
-
-    macOS: на устройстве, у которого есть и вход (USB-гарнитура, BlackHole), система спрашивает доступ
-    к микрофону и у того, кто только играет, и до ответа держит открытие выхода (#255).
-    """
-    if sys.platform != "darwin" or all(d.id != out.id for d in found.microphones):
-        return None
-    return (f"{MIC_PROMPT}: у выхода '{out.name}' есть микрофон. Ответьте в окне запроса на экране, "
-            "без ответа звук не начнётся")
+def _feed(stdin, sound, stop, done):
+    """Звук - помощнику; stdin закрыть, когда он закончил (done) или пора замолчать (stop)."""
+    with contextlib.suppress(OSError):  # помощник вышел раньше: почему - скажет его ответ
+        stdin.write(sound)
+        stdin.flush()
+        while not done.wait(STOP_POLL_S) and not (stop and stop.is_set()):
+            pass
+    with contextlib.suppress(OSError):
+        stdin.close()
 
 
 def list_devices():
@@ -287,8 +252,8 @@ def list_devices():
         print(f"  {d.name}  [{d.id}]")
     if not found.microphones:
         print("  нет")
-    mic = f"'{microphone(found=found).name}'" if found.microphones else "- нет"
-    print(f"По умолчанию: выход '{speaker(found=found).name}', вход {mic}")
+    mic = f"'{microphone().name}'" if found.microphones else "- нет"
+    print(f"По умолчанию: выход '{speaker().name}', вход {mic}")
     saved = remembered()
     if saved:
         print("Запомнено (bormo devices --mic/--speaker, забыть - --reset): "
