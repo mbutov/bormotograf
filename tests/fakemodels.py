@@ -68,6 +68,7 @@ def answer(kind, request, data):
 
 def main():
     kind, name = sys.argv[1:]
+    sys.stderr.reconfigure(encoding="utf-8")
     if os.environ.get(LOG):
         with open(os.environ[LOG], "a", encoding="utf-8") as log:
             log.write(f"{kind} {name}\n")

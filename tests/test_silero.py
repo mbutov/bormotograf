@@ -2,12 +2,14 @@
 
 import os
 import random
+import subprocess
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from bormotograf.core import programs
 from bormotograf.voice import engine, silero
 
 # голос "говорит" по 480 отсчётов на букву; print - как у настоящих torch и ruaccent, которые пишут в stdout
@@ -68,6 +70,14 @@ class ProcessTest(unittest.TestCase):
         voice = engine.Voice(silero.command(name))
         self.addCleanup(voice.engine.close)
         return voice
+
+    def test_failure_told_in_utf8(self):
+        """Причину сбоя помощник читает в UTF-8, какой бы ни была кодировка консоли."""
+        line = programs.python(silero.__name__, "--model", "нет-модели.pt", "--voice", "xenia")
+        with mock.patch.dict(os.environ, PYTHONIOENCODING="cp1251"):
+            done = subprocess.run(line, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("нет-модели.pt", done.stderr.decode("utf-8"))
 
     def test_reads_aloud(self):
         voice = self.voice()

@@ -130,6 +130,7 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--voice", choices=models.SILERO_VOICES)
     args = parser.parse_args()
+    sys.stderr.reconfigure(encoding="utf-8")  # причину сбоя читает помощник, а не консоль Windows
     warnings.simplefilter("ignore")  # иначе причиной сбоя назовётся предупреждение torch из stderr
     # ответы - в свой дескриптор: что напечатают uv, torch и ruaccent, уйдёт в stderr, а не в звук
     answers = os.fdopen(os.dup(1), "wb")
