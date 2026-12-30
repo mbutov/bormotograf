@@ -8,5 +8,6 @@
   tests/test_engine.py
 - [x] 1.4 Настоящий Silero в Linux: звук, время и память до и после - в
   design.md
-- [ ] 1.5 Настоящий Silero в Windows и macOS
+- [x] 1.5 Настоящий Silero в Windows и macOS: фраза в файл, снятый процесс,
+  остановка без лишних процессов
 - [x] 1.6 docs/index.md, docs/changes.md, llms.txt; проверка - сборка сайта
