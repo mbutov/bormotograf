@@ -134,7 +134,7 @@ class BuildTest(ReportCase):
             self.assertNotIn(leak, section)
 
     def test_service_variables_not_even_named(self):
-        self.assertEqual(self.variables({"BORMO_SUPERVISOR": "1:k"}), f"* BORMO_MODELS={self.home}\n")
+        self.assertEqual(self.variables({"BORMO_SUPERVISOR": "1:k"}), f"* BORMO_MODELS={report.redact(str(self.home))}\n")
 
     def test_run_writes_file_and_prints_form(self):
         out = io.StringIO()

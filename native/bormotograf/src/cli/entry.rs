@@ -23,13 +23,21 @@ pub struct Entry {
     pub program: PathBuf,
     /// Python с пакетом bormotograf.
     python: PathBuf,
+    /// Процесс точки входа: в Windows команда живёт не дольше него.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pid: Option<u32>,
 }
 
 impl Entry {
     pub fn load() -> Result<Self, String> {
         let text = std::env::var(VARIABLE)
             .map_err(|_| format!("помощника запускает команда bormo: нет {VARIABLE}"))?;
-        serde_json::from_str(&text).map_err(|e| format!("{VARIABLE}: {e}"))
+        let entry: Self = serde_json::from_str(&text).map_err(|e| format!("{VARIABLE}: {e}"))?;
+        #[cfg(windows)]
+        if let Some(pid) = entry.pid {
+            super::leash::exit_with(pid);
+        }
+        Ok(entry)
     }
 
     /// Выполнить команду на Python; в Linux и macOS - вместо этого процесса.
@@ -62,7 +70,9 @@ fn run(python: &mut std::process::Command) -> std::io::Result<ExitCode> {
 #[cfg(windows)]
 fn run(python: &mut std::process::Command) -> std::io::Result<ExitCode> {
     super::terminal::leave_interrupt_to_child();
-    let code = python.status()?.code().unwrap_or(1);
+    let mut child = python.spawn()?;
+    let _leash = super::leash::hold(&child); // не вышло - команда работает и без этого
+    let code = child.wait()?.code().unwrap_or(1);
     // код завершения Windows - 32 бита: аварийный (0xC0000005) не должен стать нулём
     std::process::exit(code)
 }

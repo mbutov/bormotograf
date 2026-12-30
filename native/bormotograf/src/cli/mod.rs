@@ -7,6 +7,8 @@
 mod commands;
 mod entry;
 mod help;
+#[cfg(windows)]
+mod leash;
 mod man;
 mod parse;
 mod recorded;

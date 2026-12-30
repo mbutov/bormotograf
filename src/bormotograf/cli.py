@@ -18,7 +18,8 @@ ENTRY = "BORMO_ENTRY"  # для помощника: версия и програ
 def main():
     command = ["bormo", *sys.argv[1:]]
     program = str(helper.required())
-    entry = {"version": installed_version(), "program": os.path.abspath(sys.argv[0]), "python": sys.executable}
+    entry = {"version": installed_version(), "program": os.path.abspath(sys.argv[0]), "python": sys.executable,
+             "pid": os.getpid()}
     env = {**os.environ, ENTRY: json.dumps(entry)}
     if sys.platform != "win32":  # помощник - вместо этого процесса: тот же номер, сигналы - прямо ему
         os.execve(program, command, env)
