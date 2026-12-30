@@ -115,21 +115,30 @@ pub fn detached(entry: &Entry, idle: Option<f64>) -> Result<(), String> {
     process::detach(&mut command);
     let started = command.spawn();
     let mut launcher = started.map_err(|e| format!("фоновый процесс не запустился: {e}"))?;
-    if cfg!(unix) {
-        let _ = launcher.wait(); // это sh, он уже вышел
-    }
+    let _ = launcher.wait(); // посредник: он уже вышел
     Ok(())
 }
 
-/// Сторож - не потомок команды: промежуточный sh запускает его в фоне и сразу выходит. Иначе
-/// убийство дерева процессов команды (так останавливает фоновые задачи Claude Code) уносило
-/// сторожа и обрывало звучащий ответ (#225).
+/// Сторож - не потомок команды: посредник запускает его в фоне и сразу выходит. Иначе убийство
+/// дерева процессов команды (так останавливает фоновые задачи Claude Code) уносило сторожа и
+/// обрывало звучащий ответ (#225, #271).
 fn outliving(line: Vec<String>) -> Vec<String> {
-    if !cfg!(unix) {
-        return line;
-    }
-    let shell = ["/bin/sh", "-c", "\"$@\" &", "sh"].map(str::to_owned);
-    shell.into_iter().chain(line).collect()
+    let mut mediator = own::line(&["launch", "--"]);
+    mediator.extend(line);
+    mediator
+}
+
+/// Команда `launch -- КОМАНДА...`: запустить её отдельно от терминала и не ждать; вывод - туда же,
+/// куда у этого процесса.
+pub fn launch(args: &[String]) -> Result<(), String> {
+    let line = match args.split_first() {
+        Some((first, line)) if first == "--" && !line.is_empty() => line,
+        _ => return Err("launch: нужно -- КОМАНДА...".into()),
+    };
+    let mut command = process::command(line)?;
+    process::detach(&mut command);
+    let started = command.stdin(Stdio::null()).spawn();
+    started.map(drop).map_err(|e| format!("{}: {e}", line[0]))
 }
 
 /// Каталог bormo: он нужен раньше, чем его создаст фоновый процесс.

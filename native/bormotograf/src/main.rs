@@ -57,6 +57,8 @@
 //! * `bormotograf echo` - микрофон без звука динамиков: оба - в stdin, в voice/echo.rs (#234)
 //! * `bormotograf model ЧТО [ИМЯ]` - файлы модели, недостающее - скачать, в models/mod.rs (#235)
 //! * `bormotograf daemon connect|stop|status` - фоновый процесс для команд на Python, в client/mod.rs (#236)
+//! * `bormotograf launch -- КОМАНДА...` - запустить отдельно от этого процесса: так команда
+//!   запускает фоновый процесс, в client/launch.rs (#271)
 //! * `bormotograf app` - macOS: программа приложения Бормотограф.app, собрав его, если нужно
 //! * `bormotograf latest` - узнать последнюю версию bormo, в command/notice.rs (#236)
 //! * `bormotograf fetch --url URL --to ФАЙЛ` - скачать файл, в fetch/mod.rs (#235)
@@ -162,7 +164,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | app | latest | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -397,6 +399,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("voiceprint") => voice::voiceprint::run(&args[1..]),
         Some("echo") => voice::echo::run(&args[1..]),
         Some("daemon") => client::run(&args[1..]),
+        Some("launch") => client::launch::launch(&args[1..]),
         Some("app") => {
             print_app();
             Ok(())

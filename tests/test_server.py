@@ -43,7 +43,7 @@ class RequestTest(unittest.TestCase):
         paths, connection = server.hold(sources=["mic", "out"])
         with connection:
             self.assertEqual({kind: Path(path).is_dir() for kind, path in paths.items()}, {"mic": True, "out": True})
-        until(lambda: not any(" capture " in line for line in self.bormo.helpers()), 15, self.bormo.helpers)
+        until(lambda: not self.bormo.helpers("capture"), 15, self.bormo.helpers)
 
     def test_no_daemon_wanted(self):
         with mock.patch.dict(os.environ, {"BORMO_NO_SERVER": "1"}):

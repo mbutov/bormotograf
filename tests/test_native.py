@@ -101,7 +101,8 @@ class AppTest(unittest.TestCase):
 
     def hosted(self, answer, platform="darwin"):
         done = mock.Mock(stdout=answer)
-        with mock.patch.object(native.sys, "platform", platform), mock.patch.object(helper, "run", return_value=done):
+        with mock.patch.object(native.sys, "platform", platform), mock.patch.object(helper, "run", return_value=done), \
+                mock.patch.object(native, "path", return_value="помощник"):
             return native.hosted(["ffmpeg", "-i", "x"])
 
     def test_hosted(self):
