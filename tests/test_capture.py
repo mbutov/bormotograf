@@ -145,8 +145,10 @@ class CaptureTest(unittest.TestCase):
 class CommandTest(unittest.TestCase):
     """Команда захвата: что за устройство и от чьего имени."""
 
+    HELPER = Path("/x/bormotograf")
+
     def command(self, *args, **kwargs):
-        with mock.patch.object(native, "path", return_value=Path("/x/bormotograf")), \
+        with mock.patch.object(native, "path", return_value=self.HELPER), \
                 mock.patch.object(native, "hosted", lambda cmd: ["host", *cmd]):
             return hub.capture_command(*args, **kwargs)
 
@@ -156,7 +158,7 @@ class CommandTest(unittest.TestCase):
         device = audio.Device("a.monitor", "Monitor of A", True, True)
         with mock.patch.object(audio, "loopback", return_value=device):
             self.assertEqual(self.command("out", None, None, "/j", ("raw",)),
-                             ["host", "/x/bormotograf", "capture", "--journal", "/j", "--name", "Monitor of A", "mic",
+                             ["host", str(self.HELPER), "capture", "--journal", "/j", "--name", "Monitor of A", "mic",
                               "--device", "a.monitor", "--rate", "48000", "--loopback", "--follow-default"])
 
     def test_process_tap(self):
@@ -176,7 +178,7 @@ class CommandTest(unittest.TestCase):
         """Звук другой машины не требует разрешений этой: приложение macOS не нужно."""
         with mock.patch.object(remote, "helper", return_value="/h/bormotograf"):
             command = self.command("out", None, "u@h", "/j")
-        self.assertEqual(command[0], "/x/bormotograf")
+        self.assertEqual(command[0], str(self.HELPER))
         self.assertEqual(command[5:7], ["u@h: выход", "remote"])
         self.assertEqual(command[command.index("--") + 1], "ssh")
         self.assertTrue(command[-1].endswith("listen --rate 16000 --output"))
