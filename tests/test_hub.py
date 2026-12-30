@@ -636,6 +636,7 @@ class HubTest(unittest.TestCase):
             self.until(lambda: source.ear)
             source.ear.proc.kill()
             events = self.wait_count(1, 10)
+        source.thread.join(5)  # ошибка приходит клиентам раньше, чем закрыт источник
         self.assertIn("разбор звука завершился", events[0]["error"])
         self.assertTrue(FakeCapture.opened[0].closed)
 
