@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::lock;
+use crate::connection::Connection;
 
 /// Событий в очереди; больше - клиент давно не читает.
 const CAPACITY: usize = 1000;
@@ -21,7 +22,7 @@ const CAPACITY: usize = 1000;
 const STEP: Duration = Duration::from_secs(1);
 
 pub struct Subscriber {
-    connection: TcpStream,
+    connection: Connection,
     state: Mutex<State>,
     dropped: AtomicBool,
 }
@@ -34,7 +35,7 @@ enum State {
 }
 
 impl Subscriber {
-    pub fn new(connection: TcpStream) -> Self {
+    pub fn new(connection: Connection) -> Self {
         Self {
             connection,
             state: Mutex::new(State::Held(Vec::new())),
@@ -80,12 +81,12 @@ impl Subscriber {
 
     /// Отказать в подписке.
     pub fn refuse(&self, answer: &Value) {
-        let _ = (&self.connection).write_all(format!("{answer}\n").as_bytes());
+        let _ = self.connection.tell(answer);
     }
 
     /// Ждать, пока клиент не закроет соединение или не перестанет читать.
     pub fn wait(&self) {
-        let mut connection = &self.connection;
+        let mut connection: &TcpStream = &self.connection;
         let _ = connection.set_read_timeout(Some(STEP));
         while !self.dropped.load(SeqCst) {
             match connection.read(&mut [0; 256]) {
@@ -95,7 +96,6 @@ impl Subscriber {
             }
         }
         *lock(&self.state) = State::Closed;
-        let _ = self.connection.shutdown(Shutdown::Both);
     }
 
     fn drop_client(&self) {
@@ -133,7 +133,8 @@ mod tests {
     fn connected() -> (Subscriber, TcpStream) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        (Subscriber::new(listener.accept().unwrap().0), client)
+        let accepted = Connection::new(listener.accept().unwrap().0).unwrap();
+        (Subscriber::new(accepted), client)
     }
 
     fn phrase(t: f64, size: usize) -> Value {

@@ -5,7 +5,7 @@
 //! "mic"|"out", "text": ...}`, предупреждения `{"note": ...}`, ошибка источника `{"error": ...}` и,
 //! если просили, `{"speech": true|false}`.
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -24,7 +24,8 @@ use super::source::{Key, Kind};
 use super::speaking::Speaking;
 use super::subscriber::Subscriber;
 use super::{log, wait_until};
-use crate::{models, process};
+use crate::connection::Connection;
+use crate::models;
 
 /// Столько даётся клиенту на отправку запроса: молчащее соединение не держит остальные и ping
 /// сторожа.
@@ -94,7 +95,7 @@ impl Server {
         self.wake_when_idle(self.port()?);
         let mut is_stopped = false;
         for connection in self.listener.incoming() {
-            match connection.and_then(process::not_inherited) {
+            match connection.and_then(Connection::new) {
                 Ok(connection) => is_stopped = self.handle(connection),
                 Err(_) => std::thread::sleep(Duration::from_millis(100)), // кончились описатели
             }
@@ -136,12 +137,12 @@ impl Server {
     }
 
     /// Выполнить один запрос; true - это команда остановиться.
-    fn handle(&self, mut connection: TcpStream) -> bool {
-        let Some(message) = read(&mut connection) else {
+    fn handle(&self, connection: Connection) -> bool {
+        let Some(message) = read(&connection) else {
             return false;
         };
-        let mut tell = |answer: Value| {
-            let _ = connection.write_all(format!("{answer}\n").as_bytes());
+        let tell = |answer: Value| {
+            let _ = connection.tell(&answer); // не дождался
         };
         if message["key"].as_str() != Some(&self.key) {
             tell(json!({"ok": false, "error": "wrong key"}));
@@ -191,7 +192,7 @@ impl Server {
     }
 
     /// Подписка: пока клиент слушает, процесс не выходит по простою.
-    fn listen(&self, connection: TcpStream, message: Value) {
+    fn listen(&self, connection: Connection, message: Value) {
         let (hub, work) = (Arc::clone(&self.hub), self.activity.begin(true));
         std::thread::spawn(move || {
             let client = Arc::new(Subscriber::new(connection));
@@ -264,7 +265,7 @@ fn asr(name: Option<String>) -> Result<Option<String>, String> {
 }
 
 /// Запрос - объект JSON одной строкой; None - не пришёл в срок или не по форме.
-fn read(connection: &mut TcpStream) -> Option<Value> {
+fn read(mut connection: &TcpStream) -> Option<Value> {
     let deadline = Instant::now() + REQUEST; // на весь запрос, а не на каждый кусок
     let mut data = Vec::new();
     let mut chunk = vec![0; 1 << 16];

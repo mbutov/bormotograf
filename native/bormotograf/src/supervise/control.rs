@@ -10,8 +10,8 @@
 //! * `stop` - остановить рабочий процесс, который не отвечает;
 //! * `ping`.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -19,8 +19,8 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::Shared;
+use crate::connection::Connection;
 use crate::microphone::marks;
-use crate::process;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Команда не бывает длиннее: столько от чужой программы не копить.
@@ -29,7 +29,7 @@ const MAX_MESSAGE: u64 = 1 << 20;
 /// Принимать команды, каждое соединение - в своём потоке.
 pub fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
     for connection in listener.incoming() {
-        let Ok(connection) = connection.and_then(process::not_inherited) else {
+        let Ok(connection) = connection.and_then(Connection::new) else {
             std::thread::sleep(Duration::from_millis(100)); // кончились описатели - подождать
             continue;
         };
@@ -40,11 +40,11 @@ pub fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
     }
 }
 
-fn handle(connection: &TcpStream, shared: &Shared) -> std::io::Result<()> {
+fn handle(connection: &Connection, shared: &Shared) -> std::io::Result<()> {
     connection.set_read_timeout(Some(TIMEOUT))?;
     connection.set_write_timeout(Some(TIMEOUT))?;
     let mut line = String::new();
-    BufReader::new(connection.take(MAX_MESSAGE)).read_line(&mut line)?;
+    BufReader::new((&**connection).take(MAX_MESSAGE)).read_line(&mut line)?;
     let answer = match serde_json::from_str::<Value>(&line) {
         Ok(message) => answer(&message, shared),
         Err(_) => return Ok(()),
@@ -57,8 +57,7 @@ fn handle(connection: &TcpStream, shared: &Shared) -> std::io::Result<()> {
         Ok(value) => json!({"ok": true, "value": value}),
         Err(error) => json!({"ok": false, "error": error}),
     };
-    let mut connection = connection;
-    connection.write_all(format!("{answer}\n").as_bytes())
+    connection.tell(&answer)
 }
 
 /// Ответ на команду: объект - поля ответа, остальное - его value.

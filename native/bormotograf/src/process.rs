@@ -1,7 +1,6 @@
 //! Другие программы: без окон консоли, со сроком ожидания, снятие с потомками.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -176,17 +175,6 @@ pub fn alive(pid: u32) -> bool {
     }
 }
 
-/// Принятое соединение - так, чтобы оно не досталось дочерним процессам.
-///
-/// В Windows они наследуют его: модель, запущенная при подписке, держала бы её открытой и после
-/// того, как подписка кончилась, и клиент не узнал бы об этом. У копии соединения этого нет.
-pub fn not_inherited(connection: TcpStream) -> std::io::Result<TcpStream> {
-    match cfg!(windows) {
-        true => connection.try_clone(),
-        false => Ok(connection),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,23 +205,5 @@ mod tests {
         let started = Instant::now();
         assert!(run(&shell("exec sleep 30"), second).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
-    }
-
-    #[test]
-    fn child_does_not_hold_connection() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let connection = not_inherited(listener.accept().unwrap().0).unwrap();
-        let line = if cfg!(windows) { "findstr x" } else { "cat" };
-        let line: Vec<String> = line.split(' ').map(str::to_owned).collect();
-        let mut child = command(&line).unwrap();
-        let mut child = child.stdin(Stdio::piped()).spawn().unwrap();
-        drop(connection);
-        client
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
-        assert_eq!(client.read(&mut [0]).unwrap(), 0);
-        drop(child.stdin.take());
-        child.wait().unwrap();
     }
 }

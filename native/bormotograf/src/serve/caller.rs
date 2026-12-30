@@ -1,13 +1,13 @@
 //! Клиент, который ждёт ответа на запрос, и учёт работы: пока она есть, процесс не выходит.
 
-use std::io::{ErrorKind, Write};
-use std::net::TcpStream;
+use std::io::ErrorKind;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::lock;
+use crate::connection::Connection;
 
 /// Сколько запросов в работе и сколько клиентов слушают.
 pub struct Activity(Mutex<Counts>);
@@ -76,12 +76,12 @@ impl Drop for Work {
 
 pub struct Caller {
     /// None - ему уже ответили, осталась сама работа.
-    connection: Option<TcpStream>,
+    connection: Option<Connection>,
     _work: Work,
 }
 
 impl Caller {
-    pub fn new(connection: Option<TcpStream>, work: Work) -> Self {
+    pub fn new(connection: Option<Connection>, work: Work) -> Self {
         Self {
             connection,
             _work: work,
@@ -103,9 +103,9 @@ impl Caller {
         self.send(&json!({"ok": false, "local": true}));
     }
 
-    fn send(mut self, answer: &Value) {
-        if let Some(connection) = &mut self.connection {
-            let _ = connection.write_all(format!("{answer}\n").as_bytes()); // не дождался
+    fn send(self, answer: &Value) {
+        if let Some(connection) = &self.connection {
+            let _ = connection.tell(answer); // не дождался
         }
     }
 
@@ -129,7 +129,7 @@ impl Caller {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
 
     #[test]
     fn work_counted_until_dropped() {
@@ -149,7 +149,7 @@ mod tests {
     fn gone_caller_noticed() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let connection = listener.accept().unwrap().0;
+        let connection = Connection::new(listener.accept().unwrap().0).unwrap();
         let caller = Caller::new(Some(connection), Activity::new().begin(false));
         assert!(!caller.is_gone());
         drop(client);

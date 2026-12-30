@@ -65,6 +65,7 @@
 mod answer;
 mod capture;
 mod choose;
+mod connection;
 mod deliver;
 mod devices;
 mod disk;
