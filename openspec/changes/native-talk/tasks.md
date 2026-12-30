@@ -11,6 +11,6 @@
 - [x] 1.6 Сообщение о новой версии, журнал ошибок; проверка -
   tests/test_notice.py
 - [x] 1.7 Удалить замещённое на Python; проверка - import-linter, все тесты
-- [ ] 1.8 Проверка в Linux, macOS и Windows: тесты, Ctrl+C, снятая команда,
+- [x] 1.8 Проверка в Linux, macOS и Windows: тесты, Ctrl+C, снятая команда,
   команды без фонового процесса
 - [x] 1.9 docs/index.md, docs/changes.md, llms.txt; проверка - сборка сайта
