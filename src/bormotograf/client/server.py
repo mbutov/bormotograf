@@ -26,7 +26,7 @@
 
 Здесь - клиентская часть (request, stop, status) и запуск процесса: она не
 загружает numpy и модели, на этом и держится быстрый запуск `say`. Сам
-процесс - в daemon.py.
+процесс - в помощнике (native/bormotograf/src/serve, #235).
 """
 
 import contextlib
@@ -40,14 +40,14 @@ import sys
 import time
 from pathlib import Path
 
-from ..core import models, programs
+from ..core import fetch, models, programs
 
-IDLE_MIN = 30
 START_TIMEOUT_S = 120  # первый запуск с медленного диска бывает долгим
+IDLE_MIN = 30
 MAX_FILE_S = 300  # длинные файлы распознаёт сам transcribe: не занимать очередь надолго
 STOP_WAIT_S = 15  # serve --stop: столько ждать, пока процесс доиграет принятое, потом - остановить
 RELAY_S = 0.5  # пока ждёт ответа, клиент так часто смотрит журнал процесса
-# столько фоновый процесс может открывать одно устройство: hub.START_TIMEOUT_S, закрытие захвата
+# столько фоновый процесс может открывать одно устройство: Limits.open в serve/mod.rs, закрытие захвата
 # (до 5 с) и вторая попытка вдвое дольше; клиент ждёт первую строку дольше, иначе ошибка
 # "устройство не открылось" до него не доходит (#133)
 OPEN_WAIT_S = 60
@@ -184,21 +184,41 @@ def trim(path, limit=LOG_MAX, keep=LOG_KEEP):
         pass
 
 
-def asr_key(asr):
-    """Модель подписки: None - модель по умолчанию, в том числе названная явно (`--asr ru-en`).
-    Иначе фраза распознавалась бы дважды, под ключами None и "ru-en"."""
-    return None if asr in (None, "", models.DEFAULT_ASR) else asr
-
-
 def supervisor_command(idle_min=None):
     """Команда сторожа: он запустит рабочий процесс и будет за ним следить."""
     from ..system import native
 
-    worker = programs.python("bormotograf.cli", "serve", "--foreground")
-    if idle_min:
-        worker += ["--idle", f"{idle_min:g}"]
     return [str(native.required()), "supervise", "--home", str(models.home()),
-            "--journals", str(models.journals()), "--", *worker]
+            "--journals", str(models.journals()), "--", *worker_command(idle_min)]
+
+
+def idle_minutes(idle_min=None):
+    """Через сколько минут без работы выйти: --idle, BORMO_SERVE_IDLE или IDLE_MIN."""
+    return idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
+
+
+def worker_command(idle_min=None):
+    """Команда самого фонового процесса."""
+    from ..system import native
+
+    silero = json.dumps(programs.python("bormotograf.voice.silero"))
+    return [str(native.required()), "serve", "--version", runtime_version(), "--library", str(native.library()),
+            "--silero", silero, "--journals", str(models.journals()), "--idle", f"{idle_minutes(idle_min):g}"]
+
+
+def foreground(idle_min=None):
+    """bormo serve --foreground: фоновый процесс в этом терминале, до Ctrl+C."""
+    from ..system import native
+
+    command = native.hosted(worker_command(idle_min))
+    with subprocess.Popen(command, stdin=subprocess.PIPE, env=fetch.environment()) as process:
+        try:
+            return process.wait()
+        except KeyboardInterrupt:  # обычная остановка, без стектрейса
+            process.stdin.close()
+            process.wait()
+            print("# фоновый процесс остановлен", file=sys.stderr)
+            return 0
 
 
 def _spawn(idle_min=None):
@@ -207,7 +227,7 @@ def _spawn(idle_min=None):
     trim(log_path())
     # в macOS микрофон и звук выхода - с разрешения Бормотограф.app, а не терминала (#110)
     cmd = native.hosted(supervisor_command(idle_min))
-    env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
+    env = {**fetch.environment(), "BORMO_NO_UPDATE_CHECK": "1"}
     # устройства и модель распознавания каждая команда называет сама: иначе `chat --asr ru`,
     # запустивший фоновый процесс, сменил бы модель по умолчанию всем следующим клиентам
     for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR"):
@@ -637,7 +657,7 @@ def start(idle_min=None):
         print(_why.lstrip("# ") + "; заменить его - bormo serve --stop, потом bormo serve" if _why
               else f"фоновый процесс не запустился, журнал: {log_path()}", file=sys.stderr)
         return 1
-    idle = idle_min or float(os.environ.get("BORMO_SERVE_IDLE") or IDLE_MIN)
-    print(f"фоновый процесс {info['pid']} запущен, порт {info['port']}, выход после {idle:g} мин простоя; "
+    print(f"фоновый процесс {info['pid']} запущен, порт {info['port']}, выход после "
+          f"{idle_minutes(idle_min):g} мин простоя; "
           f"остановить - bormo serve --stop", file=sys.stderr)
     return 0

@@ -41,12 +41,6 @@ def listen_command(host, output=False):
             + (" --output" if output else "")]
 
 
-def source_args(host, output, rate):
-    """Звук машины host для захвата фонового процесса (native.capture_command)."""
-    return ["remote", "--rate", str(rate), "--source-rate", str(LISTEN_RATE), "--host", host, "--",
-            *listen_command(host, output)]
-
-
 def frames(host, stop, output=False, rate=LISTEN_RATE, block=None):
     """(кадр float32 в rate по block сэмплов, время конца кадра по часам этой машины) с микрофона
     машины host или, с output, с её выхода; связь оборвалась - SystemExit с причиной."""

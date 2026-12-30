@@ -19,7 +19,7 @@ macOS - ffmpeg с avfoundation. Экраны в macOS пишутся по одн
 получает от bormo сырым потоком по локальному TCP (в macOS без ffmpeg -
 напрямую):
 
-* обычно - из журналов фонового процесса (hub.py): тот же захват, что у
+* обычно - из журналов фонового процесса (journal.py): тот же захват, что у
   `bormo live`, одни часы для микрофона и собеседника; захват переживает
   перезапуск рабочего процесса, а пропал журнал - запись переключается на
   своё устройство и заполняет разрыв тишиной;
@@ -493,13 +493,13 @@ class JournalFeeder:
             with conn:
                 sent = 0  # сэмплов отдано
                 for _ in range(100):  # отметка времени появится через доли секунды
-                    reader._read_clock()
-                    if reader.marks and reader._rate():
+                    reader.refresh()
+                    if reader.marks and reader.opened():
                         break
                     time.sleep(0.05)
-                if reader.marks and reader._rate():
+                if reader.marks and reader.opened():
                     base_i, base_t = min(reader.marks, key=lambda m: abs(m[1] - t0))
-                    first = base_i + int(round((t0 - base_t) * reader.native))
+                    first = base_i + int(round((t0 - base_t) * reader.rate))
                     if first < 0:  # журнал начался позже: тишина до его начала
                         conn.sendall(bytes(4 * -first))
                         sent += -first
@@ -507,7 +507,7 @@ class JournalFeeder:
                 while not self.stop.is_set():
                     for note in reader.notes():
                         print(f"# {note}", file=sys.stderr, flush=True)
-                    data = reader._read_native(RATE // 10) if reader._rate() else []
+                    data = reader.read(RATE // 10)
                     if len(data):
                         conn.sendall(data.astype("<f4").tobytes())
                         sent += len(data)

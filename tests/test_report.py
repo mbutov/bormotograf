@@ -130,7 +130,7 @@ class BuildTest(ReportCase):
             "BORMO_ASR": "ru", "BORMO_MIC_GAIN": "auto", "BORMO_THREADS": "2", "BORMO_NO_SERVER": "1",
             "BORMO_MODELS": str(Path.home() / "модели"), "HF_HUB_OFFLINE": "1",
             "HF_ENDPOINT": "https://ivan:pa55word@mirror.example.org",
-            "BORMO_SUPERVISOR": "40123:ключ-сторожа", "BORMO_WORKER_ID": "abc", "BORMO_TEST_AUDIO": "1",
+            "BORMO_SUPERVISOR": "40123:ключ-сторожа", "BORMO_WORKER_ID": "abc", "BORMO_TEST_MODELS": "1",
             "BORMO_API_TOKEN": "t0ken", "BORMO_SECRET": "s3cret", "HF_TOKEN": "hf_x",
             "BORMO_NEW_SETTING": "/личный/путь",
         })

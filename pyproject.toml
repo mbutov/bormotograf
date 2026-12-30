@@ -110,9 +110,7 @@ layers = [
     "cli",
     "mcp : clihelp",
     "commands",
-    # фоновый процесс изнутри
-    "service",
-    # обработка: распознавание, голоса, синтез, эхо, громкость микрофона
+    # обработка: распознавание, голоса, синтез, отметки ответов, громкость микрофона
     "voice",
     # клиент фонового процесса и сторож
     "client",
@@ -128,7 +126,7 @@ type = "layers"
 containers = ["bormotograf.voice"]
 layers = [
     "transcribe",
-    "speakers : tts : playback : echo : micvolume",
+    "speakers : tts : playback : micvolume",
     "stt : speech : piper",
     "audiofile : engine",
 ]

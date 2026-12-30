@@ -14,7 +14,7 @@
 //! * --mute-mic - микрофон --mic той же машины выключен, пока ответ звучит (microphone/muted.rs);
 //! * --patience - звук не начался за столько секунд - сказать, чего он ждёт (#255).
 
-mod marks;
+pub mod marks;
 mod pieces;
 mod session;
 

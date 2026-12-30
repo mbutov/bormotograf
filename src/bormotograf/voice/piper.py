@@ -6,4 +6,4 @@ from . import engine
 
 def command(voice):
     """Команда помощника с файлами голоса voice и настройками, с которыми он обучен (Piper 1.5 - свои)."""
-    return engine.command("synth", **models.voice(voice), threads=engine.threads())
+    return engine.command("synth", voice, lambda: models.voice(voice))

@@ -108,6 +108,7 @@ dependencies = [
 name = "bormotograf"
 version = "0.23.0"
 dependencies = [
+ "base64",
  "block2",
  "bzip2",
  "cc",

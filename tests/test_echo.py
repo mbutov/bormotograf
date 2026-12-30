@@ -8,7 +8,7 @@ import numpy as np
 
 from bormotograf.voice import stt
 from tests.canceller import recording
-from tests.test_hub import voiced
+from tests.signals import voiced
 
 
 class CancelEchoTest(unittest.TestCase):

@@ -26,6 +26,7 @@ BORMO_NATIVE - путь к помощнику (разработка), BORMO_NATI
 
 import functools
 import hashlib
+import importlib.util
 import os
 import plistlib
 import shutil
@@ -41,6 +42,8 @@ from .. import PACKAGE_DIR
 from ..core import helper
 
 NAME = "bormotograf"
+LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
+LINUX_LIBRARY = "libsherpa-onnx-c-api.so"
 TAP_NAME = "звук выхода (process tap)"
 APP = "Бормотограф.app"
 APP_ID = "io.github.mbutov.bormotograf"
@@ -52,6 +55,17 @@ ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
 def path():
     """Путь к помощнику или None."""
     return helper.path()
+
+
+def library():
+    """Файл библиотеки sherpa-onnx из пакета sherpa-onnx-core: модели помощник считает ею."""
+    name = LIBRARIES.get(sys.platform, LINUX_LIBRARY)
+    spec = importlib.util.find_spec("sherpa_onnx")
+    for folder in spec.submodule_search_locations if spec else ():
+        found = Path(folder) / "lib" / name
+        if found.is_file():
+            return found
+    raise SystemExit(f"нет библиотеки {name} (пакет sherpa-onnx-core): переустановите bormotograf")
 
 
 def required():
@@ -315,12 +329,6 @@ def mic_recorder(device, rate, raw=False):
     recorder = StreamRecorder(hosted([str(required()), *source_args(device, rate, raw)]))
     recorder.what = f"звука {device.name}"
     return recorder
-
-
-def capture_command(journal, name, source):
-    """Команда помощника: источник source (source_args или remote.source_args) - в журнал звука (#235)."""
-    command = [str(required()), "capture", "--journal", str(journal), "--name", name, *source]
-    return command if source[0] == "remote" else hosted(command)  # разрешения нужны только своим устройствам
 
 
 class TapDevice:

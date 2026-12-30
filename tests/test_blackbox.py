@@ -11,7 +11,7 @@ tests/golden/audio/; сценарии с распознаванием и син�
 
 Звуковые устройства (AudioDevicesTest, спецификация audio-devices, #232) - на
 подменённых устройствах помощника (fakedevices.py) и подменённых моделях
-(BORMO_TEST_MODELS): без железа и без скачивания моделей.
+(fakemodels.py): без железа и без скачивания моделей.
 
 Команды и ключи, переменные из справки и инструменты MCP - то, что обещает
 совместимость с 1.0 (docs/index.md): пропавшее из эталона - несовместимое
@@ -34,6 +34,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import fakedevices
+import fakemodels
 import golden
 import numpy as np
 
@@ -257,7 +258,7 @@ HEADSET = ("headset", "Гарнитура")
 HDMI = ("hdmi", "HDMI")
 MONITOR = ("headset.monitor", "Monitor of Гарнитура", {"loopback": True})
 DEVICE_TIMEOUT_S = 60
-SAY_RATE = 16000  # подменённый синтез (BORMO_TEST_MODELS): тишина по 0.05 с на букву, 16 кГц
+SAY_RATE = 16000  # подменённый синтез (fakemodels.py): тишина по 0.05 с на букву, 16 кГц
 SAY_S_PER_LETTER = 0.05
 OPEN_DEVICE_S = 0.5  # спецификация: на открытие устройства
 CLIENT_START_S = 1.0  # запуск процесса bormo на машине CI: в спецификацию не входит
@@ -277,7 +278,7 @@ class AudioDevicesTest(unittest.TestCase):
         # помощника этой сборки, и macOS заново спросила бы разрешения у установленного bormo
         self.env = {**os.environ, "HOME": str(self.tmp / "user"), "BORMO_MODELS": str(self.tmp / "home"),
                     "XDG_RUNTIME_DIR": str(self.tmp / "run"),
-                    "XDG_CONFIG_HOME": str(self.tmp / "config"), "BORMO_TEST_MODELS": "1",
+                    "XDG_CONFIG_HOME": str(self.tmp / "config"), **fakemodels.env(),
                     "BORMO_NO_UPDATE_CHECK": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_NO_SERVER", "BORMO_ASR"):
             self.env.pop(name, None)

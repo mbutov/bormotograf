@@ -1,27 +1,19 @@
 """Сторож: перезапуск рабочего процесса, захваты переживают его падение."""
 
 import json
-import tempfile
-import threading
 import time
 import unittest
-from pathlib import Path
-from unittest import mock
 
-from bormotograf.client import supervisor
 from bormotograf.core import models
-from bormotograf.service import hub
 from bormotograf.system import native
-from bormotograf.voice import stt
-from tests import journalwriter
+from tests import supervisorclient as supervisor
 from tests.supervised import Supervised
-from tests.test_hub import bursts
 
 # рабочий: первый запуск падает (код 1), второй - заказывает захват и выходит сам (код 0)
 WORKER = r"""
 import json, os, sys, time
 from pathlib import Path
-from bormotograf.client import supervisor
+from tests import supervisorclient as supervisor
 runs = Path(sys.argv[1]); n = int(runs.read_text()) + 1 if runs.exists() else 1; runs.write_text(str(n))
 if n == 1:
     capture = "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); sys.stdin.read()"
@@ -39,7 +31,7 @@ sys.exit(0)
 LAUNCHED_WORKER = r"""
 import json, os, socket, sys, threading, time
 from pathlib import Path
-from bormotograf.client import supervisor
+from tests import supervisorclient as supervisor
 srv = socket.create_server(("127.0.0.1", 0))
 def answer():
     while True:
@@ -60,7 +52,7 @@ LAUNCHER = "import subprocess, sys; sys.exit(subprocess.call([sys.executable] + 
 LEAVING_WORKER = r"""
 import sys, time
 from pathlib import Path
-from bormotograf.client import supervisor
+from tests import supervisorclient as supervisor
 runs = Path(sys.argv[1]); runs.write_text(str(int(runs.read_text()) + 1 if runs.exists() else 1))
 supervisor.call({"cmd": "leaving"})
 time.sleep(1.5)
@@ -78,22 +70,11 @@ time.sleep(60 if n == 1 else 0)
 WATCHING_WORKER = r"""
 import os, sys, time
 from pathlib import Path
-from bormotograf.client import supervisor
+from tests import supervisorclient as supervisor
 supervisor.watch_stdin()
 Path(sys.argv[1]).write_text(str(os.getpid()))
 time.sleep(60)
 """
-
-
-def remembered(h, count, timeout=20):
-    """Ждать, пока источник подхваченного захвата запомнит count фраз (вместо паузы, #164)."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        sources = list(h.sources.values())
-        if sources and len(sources[0].recent) >= count:
-            return
-        time.sleep(0.05)
-    raise AssertionError(f"не запомнено {count} фраз за {timeout} с")
 
 
 @unittest.skipUnless(native.path(), "нет помощника bormotograf")
@@ -180,85 +161,6 @@ class SupervisorTest(unittest.TestCase):
         while models.pid_alive(pid) and time.time() < deadline:
             time.sleep(0.05)
         self.assertFalse(models.pid_alive(pid))
-
-
-class FakeAdopted:
-    """Захват у сторожа, подхваченный после перезапуска."""
-
-    def __init__(self, *args, adopt=False):
-        self.closed = False
-
-    def alive(self):
-        return True
-
-    def close(self):
-        self.closed = True
-
-
-class AdoptTest(unittest.TestCase):
-    def test_backlog_recognized_and_replayed_after_restart(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "mic-adopted"
-            writer = journalwriter.Writer(path, "микрофон")
-            signal = bursts([0.4, 1.9], 3.2)
-            for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
-                writer.write(signal[i:i + stt.FRAME])  # упавший рабочий не успел это прочитать
-            (path / "state.json").write_text(json.dumps({"position": 0}))
-            with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
-                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=None,
-                            adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
-                self.addCleanup(h.close)
-                remembered(h, 2)  # журнал дочитан без подписчиков: фразы запомнены
-                got = []
-                h.subscribe([("mic", None, None)], got.append, since=0)
-                self.assertEqual([e["who"] for e in got], ["mic", "mic"])
-                got.clear()
-                h.subscribe([("mic", None, None)], got.append, since=10 ** 10)  # уже получены
-                self.assertEqual(got, [])
-            writer.close()
-
-    def test_reconnecting_client_gets_answer_then_missed_phrases(self):
-        """По соединению первой строкой идёт ответ на подписку, за ним предупреждение и пропущенные фразы.
-
-        Раньше они уходили раньше ответа: клиент принимал первую фразу за отказ и после перезапуска
-        рабочего процесса не мог переподключиться именно тогда, когда было что досылать."""
-        from bormotograf.client import server
-        from bormotograf.service import daemon
-
-        def no_device(*args, **kwargs):
-            raise AssertionError("новое устройство открываться не должно")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "mic-adopted"
-            writer = journalwriter.Writer(path, "микрофон")
-            signal = bursts([0.4, 1.9], 3.2)
-            for i in range(0, len(signal) - stt.FRAME + 1, stt.FRAME):
-                writer.write(signal[i:i + stt.FRAME])
-            (path / "state.json").write_text(json.dumps({"position": 0}))
-            with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
-                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=no_device,
-                            adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
-                srv = daemon.Server(lambda *a: ("", 1), lambda *a: False, lambda *a: None, hub=h)
-                thread = threading.Thread(target=srv.run, daemon=True)
-                thread.start()
-                self.addCleanup(thread.join, 10)
-                self.addCleanup(srv.stopping.set)
-                remembered(h, 2)  # журнал дочитан без подписчиков: фразы запомнены
-                h.source_note(next(iter(h.sources.values())), "внимание: проверка")
-                with mock.patch.object(server, "_connect", return_value={"port": srv.port, "key": srv.key}):
-                    stream = server.listen(sources=["mic"], since=0.0)
-                self.assertIsNotNone(stream)  # None - клиент принял первую фразу за отказ
-                names, events = stream
-                self.assertEqual(names, {"mic": "микрофон"})
-                got = []
-                threading.Thread(target=lambda: got.extend(events), daemon=True).start()
-                deadline = time.time() + 10
-                while len(got) < 3 and time.time() < deadline:
-                    time.sleep(0.05)
-                self.assertEqual(got[0], {"note": "внимание: проверка"})
-                self.assertEqual([e.get("text") for e in got[1:]], ["фраза", "фраза"])
-                self.assertLess(got[1]["t"], got[2]["t"])
-            writer.close()
 
 
 if __name__ == "__main__":

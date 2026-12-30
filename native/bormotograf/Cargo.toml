@@ -37,6 +37,8 @@ ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-pro
 rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
 sha2 = "0.11.3"
 sha1 = "0.11.0"
+# звук фразы в запросе к фоновому процессу (#235)
+base64 = "0.23.1"
 # архивы моделей с GitHub: tar.bz2, распаковка на чистом Rust
 bzip2 = "0.6.1"
 tar = { version = "0.4.47", default-features = false }

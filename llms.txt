@@ -322,13 +322,12 @@ devices` - какие устройства по умолчанию, при не�
   `chat` и `say`, очередь ответов.
 - [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py):
   фоновый процесс `bormo serve` снаружи: запуск, запросы, остановка;
-  [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - изнутри: очереди озвучки и распознавания.
+  [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) - изнутри: очереди озвучки и распознавания,
+  подписки `chat` и `live`, рассылка фраз, отсев слов агента и собеседника из микрофона.
 - [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise):
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
-- [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py):
-  звук в фоновом процессе: подписки `chat` и `live`, рассылка фраз;
-  [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear) - нарезка на фразы, подавитель эха, перебивание,
-  [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) - слова агента и собеседника в микрофоне,
+- [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear):
+  живой звук в фоновом процессе: нарезка на фразы, подавитель эха, перебивание;
   [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) - отметки воспроизведения ответов.
 - [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py):
   MCP-сервер `bormo mcp`.

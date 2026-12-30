@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
 use crate::microphone::marks::Restorer;
-use crate::{USAGE, number, process};
+use crate::{USAGE, number, process, random_hex};
 use captures::Captures;
 
 const PING_S: f64 = 2.0;
@@ -132,13 +132,6 @@ fn parse(args: &[String]) -> Result<Options, String> {
             "supervise: нужны --home, --journals и команда после --\n{USAGE}"
         )),
     }
-}
-
-/// Случайная строка: ключ доступа, метка запуска.
-fn random_hex(bytes: usize) -> Result<String, String> {
-    let mut random = vec![0; bytes];
-    getrandom::fill(&mut random).map_err(|e| format!("случайные числа: {e}"))?;
-    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 struct Supervisor {

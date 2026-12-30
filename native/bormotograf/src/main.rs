@@ -31,6 +31,8 @@
 //!   журнал фонового процесса bormo, формат - в journal.rs, источники - в capture.rs (#235)
 //! * `bormotograf ear --journal КАТАЛОГ ...` - звук этого журнала фразами: без эха, с
 //!   отметками времени; команды - в stdin, фразы - в stdout (ear/mod.rs, #235)
+//! * `bormotograf serve --version ВЕРСИЯ ...` - фоновый процесс bormo: загруженные модели,
+//!   очередь ответов, фразы с микрофона и выхода (serve/mod.rs, #235)
 //! * `bormotograf supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА...` - сторож
 //!   фонового процесса bormo: запускает и перезапускает рабочий процесс (команду), держит
 //!   захваты звука (supervise/mod.rs, #235)
@@ -73,6 +75,7 @@ mod journal;
 mod models;
 mod process;
 mod remote;
+mod serve;
 mod ssh;
 mod stream;
 mod supervise;
@@ -145,13 +148,20 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
     value
         .parse()
         .map_err(|_| format!("{name}: не число {value:?}"))
+}
+
+/// Случайная строка: ключ доступа, метка запуска.
+fn random_hex(bytes: usize) -> Result<String, String> {
+    let mut random = vec![0; bytes];
+    getrandom::fill(&mut random).map_err(|e| format!("случайные числа: {e}"))?;
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn parse_mic(args: &[String]) -> Result<MicOptions, String> {
@@ -364,6 +374,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("mic") => capture_mic(&parse_mic(&args[1..])?, &mut stream::stdout()),
         Some("capture") => capture::run(&args[1..]),
         Some("ear") => ear::run(&args[1..]),
+        Some("serve") => serve::run(&args[1..]),
         Some("supervise") => supervise::run(&args[1..]),
         Some("play") => play_here(&parse_play(&args[1..])?),
         Some("speakable") => text::run(&args[1..]),

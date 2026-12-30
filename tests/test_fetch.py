@@ -287,10 +287,10 @@ class EnvironmentTest(unittest.TestCase):
         """Прокси, заданный в настройках Windows или macOS, помощник получает переменной."""
         with mock.patch.dict(os.environ, {}, clear=True), \
                 mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128", "ftp": "http://f"}):
-            self.assertEqual(fetch._environment(), {"https_proxy": "http://p:3128"})
+            self.assertEqual(fetch.environment(), {"https_proxy": "http://p:3128"})
         with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://own:1"}, clear=True), \
                 mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128"}):
-            self.assertEqual(fetch._environment(), {"HTTPS_PROXY": "http://own:1"})
+            self.assertEqual(fetch.environment(), {"HTTPS_PROXY": "http://own:1"})
 
 
 if __name__ == "__main__":

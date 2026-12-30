@@ -1,7 +1,7 @@
 """Связка целиком: настоящие сторож, рабочий процесс, процессы захвата и клиенты chat и say.
 
-Устройства и модели подменены (fakedevices.py, bormotograf.core.testing): микрофон - файл
-со вспышками речи, распознавание - "фраза N", воспроизведение - без звука. Главные ошибки
+Устройства и модели подменены (fakedevices.py, fakemodels.py): микрофон - файл
+со вспышками речи, распознавание - "фраза N", воспроизведение - в файл. Главные ошибки
 ревью (#2, #3, #4, #6) сидели на стыках процессов, которые модульные тесты обходят.
 """
 
@@ -22,10 +22,9 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf.core import models
 from bormotograf.system import native, procs
-from tests import fakedevices
-from tests.test_hub import bursts
+from tests import fakedevices, fakemodels
+from tests.signals import bursts
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")
 
@@ -38,16 +37,14 @@ class ChainTest(unittest.TestCase):
         home, runtime, sound = self.tmp / "home", self.tmp / "run", self.tmp / "audio"
         for path in (home, runtime, sound):
             path.mkdir()
-        shutil.copy(models.vad(), home)  # детектор речи настоящий, без новой загрузки
         # микрофон: вспышка "речи" каждые 2 с, 60 с, в частоте захвата 48 кГц
         signal_16k = bursts(list(np.arange(1.0, 59.0, 2.0)), 60.0)
         self.devices = fakedevices.FakeDevices([("out", "Динамики")], [("mic", "Гарнитура")], directory=sound)
         self.devices.sound("mic", np.repeat(signal_16k, 3))
-        self.sound = sound
         self.env = {**os.environ, "BORMO_MODELS": str(home), "XDG_RUNTIME_DIR": str(runtime),
                     "TMPDIR": str(self.tmp), "TEMP": str(self.tmp), "TMP": str(self.tmp),
-                    "BORMO_TEST_AUDIO": str(sound), **self.devices.env, "XDG_CONFIG_HOME": str(home),
-                    "BORMO_TEST_MODELS": "1", "BORMO_NO_UPDATE_CHECK": "1",
+                    **self.devices.env, **fakemodels.env(), "XDG_CONFIG_HOME": str(home),
+                    "BORMO_NO_UPDATE_CHECK": "1",
                     "PYTHONPATH": os.pathsep.join(sys.path)}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_NO_SERVER"):
             self.env.pop(name, None)
@@ -136,10 +133,6 @@ class ChainTest(unittest.TestCase):
         self.assertGreaterEqual(len(first), 2, "chat не получил фраз с подменного микрофона")
         self.assertTrue(all(LINE.match(x)[2].startswith("фраза ") for x in first), first)
 
-        answer = self.bormo("say", "проверка связки")
-        self.assertEqual(answer.returncode, 0, answer.stderr)
-        self.assertIn("проверка связки", (self.sound / "played.txt").read_text(encoding="utf-8"))
-
         # рабочий процесс упал: сторож поднимает новый, chat переподключается без потерь и повторов
         old = self.worker_pid()
         os.kill(old, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
@@ -153,6 +146,11 @@ class ChainTest(unittest.TestCase):
         seconds = [int(h) * 3600 + int(m) * 60 + int(s) for h, m, s in (x.split(":") for x in stamps)]
         gaps = [b - a for a, b in itertools.pairwise(seconds)]
         self.assertLessEqual(max(gaps), 3, f"фраза потерялась: {first + after}")
+
+        # после проверки фраз: пришедшаяся на ответ отсеивается как его эхо
+        answer = self.bormo("say", "проверка связки")
+        self.assertEqual(answer.returncode, 0, answer.stderr)
+        self.assertGreater(len(self.devices.played("out")), 0)
 
         stopped = self.bormo("serve", "--stop")
         self.assertEqual(stopped.returncode, 0, stopped.stderr)

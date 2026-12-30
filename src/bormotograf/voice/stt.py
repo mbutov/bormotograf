@@ -37,9 +37,9 @@ class Recognizer:
     """
 
     def __init__(self, model=None):
-        self.engine = engine.Engine(
-            engine.command("recognize", **models.gigaam(model), vad=models.vad(), threads=engine.threads()),
-            "распознавание", engine.PHRASE_BYTE_S)
+        model = model or os.environ.get("BORMO_ASR") or models.DEFAULT_ASR
+        command = engine.command("recognize", model, lambda: {**models.gigaam(model), "vad": models.vad()})
+        self.engine = engine.Engine(command, "распознавание", engine.PHRASE_BYTE_S)
 
     def __call__(self, audio):
         return self.engine.text(*engine.phrase(audio))
@@ -58,10 +58,8 @@ class Recognizer:
 
 
 def local_recognizer(model=None):
-    """Модель распознавания в этом процессе; с BORMO_TEST_MODELS - подмена без модели (core/testing.py)."""
-    from ..core import testing
-
-    return testing.Recognizer(model) if testing.models_faked() else Recognizer(model=model)
+    """Модель распознавания для этой команды, без фонового процесса."""
+    return Recognizer(model)
 
 
 def recognizer(asr=None):

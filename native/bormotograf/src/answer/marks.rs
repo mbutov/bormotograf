@@ -1,5 +1,5 @@
 //! Отметки воспроизведения ответов: по ним отсеивается их эхо в микрофоне, а расшифровка записи
-//! выбрасывает подсказки агента (#144). Читает их voice/playback.py.
+//! выбрасывает подсказки агента (#144). Читают их is_echo здесь и voice/playback.py.
 //!
 //! Каталог playing в каталоге bormo: пока ответ звучит, в нём файл `now.*` - начало и срок, до
 //! которого отметка действует, сыгранное дописывается в журнал `log` - начало и конец. У ответа на
@@ -88,6 +88,56 @@ impl Drop for Mark {
     }
 }
 
+/// Звук начинает играть с задержкой.
+const LEAD_S: f64 = 0.3;
+/// И доигрывает из буфера после конца передачи.
+const TAIL_S: f64 = 1.0;
+/// Столько последних ответов журнала смотреть.
+const RECENT: usize = 20;
+/// И не больше стольких байтов: читать журнал в мегабайт на каждую фразу незачем.
+const RECENT_BYTES: i64 = 8 << 10;
+
+/// Фраза start..end больше чем наполовину пришлась на ответы, звучавшие на машине host.
+pub fn is_echo(home: &Path, start: f64, end: f64, host: Option<&str>) -> bool {
+    let folder = home.join("playing");
+    let played = recent(&folder.join("log")).unwrap_or_default();
+    let played = played.lines().rev().take(RECENT);
+    let mut answers: Vec<_> = played.filter_map(|line| interval(line, host)).collect();
+    for file in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
+        if !file.file_name().to_string_lossy().starts_with("now.") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file.path()).unwrap_or_default();
+        match interval(&text, host) {
+            Some((_, until)) if until < now() => {
+                let _ = std::fs::remove_file(file.path()); // процесс упал посреди ответа
+            }
+            Some((started, _)) => answers.push((started, f64::INFINITY)),
+            None => {}
+        }
+    }
+    let overlap =
+        |(from, to): &(f64, f64)| ((to + TAIL_S).min(end) - (from + LEAD_S).max(start)).max(0.0);
+    answers.iter().map(overlap).sum::<f64>() > (end - start) / 2.0
+}
+
+/// Конец журнала; первая его строка может быть обрезана.
+fn recent(path: &Path) -> std::io::Result<String> {
+    let mut log = std::fs::File::open(path)?;
+    let size = log.metadata()?.len().cast_signed();
+    log.seek(SeekFrom::End(-size.min(RECENT_BYTES)))?;
+    let mut tail = Vec::new();
+    log.read_to_end(&mut tail)?;
+    Ok(String::from_utf8_lossy(&tail).into_owned())
+}
+
+/// Начало и конец из отметки ответа на машине host.
+fn interval(text: &str, host: Option<&str>) -> Option<(f64, f64)> {
+    let mut parts = text.split_whitespace();
+    let numbers = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    (parts.next() == host).then_some(numbers)
+}
+
 /// Новый текст отметки: читатель `now.*` не увидит недописанную.
 fn replace(file: &Path, text: &str) -> std::io::Result<()> {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -157,6 +207,31 @@ mod tests {
         assert!(lines[1].ends_with(" laptop"));
         let interval = numbers(lines[0]);
         assert!(interval[0] <= interval[1]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn echo_by_time_and_place() {
+        let home = temp_dir("echo");
+        let is_echo = |start, end, host| is_echo(&home, start, end, host);
+        assert!(!is_echo(0.0, 1.0, None)); // ещё ничего не играли
+        std::fs::create_dir(home.join("playing")).unwrap();
+        let log = "мусор\n100 104\n200 204 laptop\n300";
+        std::fs::write(home.join("playing/log"), log).unwrap();
+        assert!(is_echo(101.0, 103.0, None));
+        assert!(is_echo(104.0, 105.5, None)); // доигрывает из буфера
+        assert!(!is_echo(104.5, 106.5, None));
+        assert!(!is_echo(201.0, 203.0, None)); // на другой машине
+        assert!(is_echo(201.0, 203.0, Some("laptop")));
+        let t = now();
+        let mark = Mark::new(&home, 10.0, None).unwrap();
+        assert!(is_echo(t + 1.0, t + 2.0, None)); // ещё звучит
+        assert!(!is_echo(t + 1.0, t + 2.0, Some("laptop")));
+        drop(mark);
+        let stale = home.join("playing/now.1");
+        std::fs::write(&stale, format!("{} {}", t - 60.0, t - 50.0)).unwrap();
+        assert!(!is_echo(t + 5.0, t + 6.0, None));
+        assert!(!stale.exists());
         std::fs::remove_dir_all(home).unwrap();
     }
 

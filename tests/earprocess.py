@@ -13,7 +13,7 @@ import time
 
 import numpy as np
 
-from ..system import native
+from bormotograf.system import native
 
 CLOSE_S = 2
 

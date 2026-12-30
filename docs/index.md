@@ -1041,8 +1041,8 @@ bormo serve --stop       # остановить
 Устройство:
 
 * Модель распознавания загружается при первом запросе на распознавание:
-  процесс только с голосом занимает около 160 МБ памяти,
-  с распознаванием - около 560 МБ.
+  процесс только с голосом занимает около 140 МБ памяти,
+  с распознаванием - около 530 МБ.
 * Озвучка и распознавание идут в разных очередях и не ждут друг друга.
 * Ответы `say` играют по очереди вызовов, следующий синтезируется,
   пока играет предыдущий.
@@ -1065,7 +1065,8 @@ bormo serve --stop       # остановить
   раз в 2 секунды проверяет, что тот отвечает,
   и перезапускает при падении или зависании
   (больше пяти падений за минуту - сдаётся);
-* рабочий процесс - очереди озвучки и распознавания, ответы командам;
+* рабочий процесс - тоже помощник `bormotograf` (около 2 МБ):
+  очереди озвучки и распознавания, ответы командам, подписки `chat` и `live`;
   модели считают отдельные процессы, по одному на модель,
   и сбой модели остальных не задевает;
 * процессы захвата звука - по одному на устройство,
@@ -1966,26 +1967,19 @@ uv sync
   туда кладёт `bormotograf deliver`
   ([deliver.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/deliver.rs)).
 * [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) -
-  фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
-  [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - он же изнутри: очереди озвучки и
-  распознавания, подписки.
+  фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка.
+* [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) -
+  он же изнутри: очереди озвучки и распознавания, подписки `chat` и `live`,
+  рассылка фраз, отсев слов агента и собеседника из микрофона.
 * [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise) -
   сторож фонового процесса: перезапуск рабочего, процессы захвата,
-  возврат микрофонов после сбоя;
-  [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/supervisor.py) -
-  как к нему обращается рабочий процесс.
+  возврат микрофонов после сбоя.
 * [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/stopall.py) -
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
   [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/procs.py) - как узнать процесс bormo.
-* [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py) -
-  звук в фоновом процессе: подписки `chat` и `live`, рассылка фраз.
 * [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear) -
   живой звук - фразами: нарезка по паузам, подавитель эха WebRTC AEC3,
-  перебивание агента;
-  [ear.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/ear.py) -
-  как к нему обращается рабочий процесс.
-* [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) -
-  эхо ответа агента: что и когда он сыграл, его слова в микрофоне.
+  перебивание агента.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов, их ставит `bormotograf answer`: по ним
   отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
@@ -2043,10 +2037,9 @@ uv sync
   линтер - `uvx ruff@0.17.6 check .` (настройки в `pyproject.toml`),
   слои и циклы модулей -
   `PYTHONPATH=src uvx --from import-linter==2.18 lint-imports` (см. ниже).
-  `test_chain.py` - связка целиком: настоящие сторож, рабочий процесс и
-  клиенты с подменными устройствами и моделями
-  ([testing.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/testing.py),
-  переменные `BORMO_TEST_AUDIO`, `BORMO_TEST_MODELS`).
+  `test_serve.py` и `test_hub.py` - настоящий фоновый процесс с подменными
+  устройствами (`fakedevices.py`) и моделями (`fakemodels.py`),
+  `test_chain.py` - связка целиком: сторож, рабочий процесс и клиенты.
   Тесты не требуют звуковых устройств и не зависят от системы:
   доступ к устройствам проверяется на подменах, а обработка звука -
   на смоделированном звуке.
@@ -2099,14 +2092,12 @@ openspec init --scope global --tools claude
   `clihelp`;
 * `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
   `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
-* `service` - фоновый процесс изнутри: `daemon`, `hub`;
-* `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
+* `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`,
   `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
-* `client` - клиент фонового процесса и связь со сторожем: `server`,
-  `supervisor`;
+* `client` - клиент фонового процесса: `server`;
 * `system` - устройства и система: `audio`, `remote`, `native`, `journal`,
   `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
-* `core` - основа: `models`, `config`, `pcm`, `programs`, `testing`.
+* `core` - основа: `models`, `config`, `pcm`, `programs`.
 
 Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
 сверху вниз.

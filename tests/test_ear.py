@@ -10,11 +10,11 @@ import unittest
 
 import numpy as np
 
-from bormotograf.service.ear import Ear
 from bormotograf.voice import stt
 from tests import journalwriter
+from tests.earprocess import Ear
 from tests.room import Room
-from tests.test_hub import bursts
+from tests.signals import bursts
 
 R = stt.RATE
 

@@ -75,6 +75,15 @@ impl Mark {
     }
 }
 
+/// Микрофон выключен нами на время ответа или не включён после сбоя.
+pub fn is_muted(home: &Path) -> bool {
+    let marks = std::fs::read_dir(home.join(FOLDER)).into_iter().flatten();
+    marks.flatten().any(|mark| {
+        let name = mark.file_name().to_string_lossy().into_owned();
+        name.starts_with("mute-") && name.ends_with(".json")
+    })
+}
+
 /// Возвращает то, что не вернули упавшие.
 pub struct Restorer {
     folder: PathBuf,

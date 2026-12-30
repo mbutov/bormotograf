@@ -42,6 +42,11 @@ struct Request {
     timeout: Duration,
 }
 
+/// Названия моделей распознавания.
+pub fn recognizers() -> Result<Vec<String>, String> {
+    Ok(Catalog::load()?.asr.into_keys().collect())
+}
+
 /// Команда `model`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let request = parse(args)?;

@@ -6,21 +6,18 @@ sherpa-onnx-core, в сам помощник она не входит. Silero т
 """
 
 import contextlib
-import importlib.util
+import json
 import os
 import subprocess
-import sys
 import tempfile
 import threading
-from pathlib import Path
 
 import numpy as np
 
 from ..core.helper import error as helper_error
 from ..system import native
 
-LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
-LINUX_LIBRARY = "libsherpa-onnx-c-api.so"
+FAKE = "BORMO_TEST_MODELS"  # проверки без моделей (tests/fakemodels.py)
 CLOSE_S = 5
 ANSWER_S = 120.0  # столько модель может загружаться или думать над самым коротким запросом (#264)
 SAMPLE_BYTES = 4
@@ -30,22 +27,19 @@ def threads():
     return int(os.environ.get("BORMO_THREADS", "4"))
 
 
-def library():
-    """Файл библиотеки sherpa-onnx из пакета sherpa-onnx-core."""
-    name = LIBRARIES.get(sys.platform, LINUX_LIBRARY)
-    spec = importlib.util.find_spec("sherpa_onnx")
-    for folder in spec.submodule_search_locations if spec else ():
-        path = Path(folder) / "lib" / name
-        if path.is_file():
-            return path
-    raise SystemExit(f"нет библиотеки {name} (пакет sherpa-onnx-core): переустановите bormotograf")
+def faked(name, variant):
+    """Команда подменной модели (BORMO_TEST_MODELS - начало команды списком JSON) или None: модели настоящие."""
+    fake = os.environ.get(FAKE)
+    return [*json.loads(fake), name, variant] if fake else None
 
 
-def command(name, **options):
-    """Команда помощника name с библиотекой и параметрами: noise_w=1 - это --noise-w 1."""
-    helper = native.required()
-    cmd = [str(helper), name, "--library", str(library())]
-    for key, value in options.items():
+def command(name, variant, files):
+    """Команда помощника name с моделью variant; files() - её файлы и настройки: noise_w=1 - это --noise-w 1."""
+    fake = faked(name, variant)
+    if fake:
+        return fake
+    cmd = [str(native.required()), name, "--library", str(native.library()), "--threads", str(threads())]
+    for key, value in files().items():
         cmd += [f"--{key.replace('_', '-')}", str(value)]
     return cmd
 

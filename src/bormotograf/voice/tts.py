@@ -52,11 +52,7 @@ def voice_key(name="piper", voice=None):
 
 
 def engine(name="piper", voice=None):
-    """Синтез голосом voice движка name; с BORMO_TEST_MODELS - подмена без модели (core/testing.py)."""
-    from ..core import testing
-
-    if testing.models_faked():
-        return testing.Synth()
+    """Синтез голосом voice движка name."""
     name, voice = voice_key(name, voice)
     return Voice((silero if name == "silero" else piper).command(voice))
 

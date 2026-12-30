@@ -1,16 +1,18 @@
 """Голоса Silero: синтез в своём процессе Python (#235).
 
+    python -m bormotograf.voice.silero --prepare
     python -m bormotograf.voice.silero --model ФАЙЛ --voice ИМЯ
 
 Обмен - тот же, что у голоса Piper в помощнике (native/bormotograf/src/voice/synth.rs): `ready ЧАСТОТА`,
 на запрос `say СКОРОСТЬ N` и N байт текста - `audio N` и отсчёты float32 или `error ПРИЧИНА`; stdin
 закрыт - конец. torch - только здесь: ни его память, ни его сбой фоновый процесс не задевают.
 
-Пакеты и модели ставит и скачивает тот, кто запускает (prepare): у него терминал, а первая
+Первая команда ставит пакеты и скачивает модели: `{"model": ФАЙЛ}`. Она отдельно, потому что первая
 установка torch дольше срока ответа модели.
 """
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -20,7 +22,7 @@ import numpy as np
 
 from ..core import models
 from ..core.programs import python
-from .engine import threads
+from .engine import faked, threads
 from .speech import speakable
 from .stress import Accentor
 
@@ -43,7 +45,7 @@ def prepare():
 
 def command(voice):
     """Команда процесса с голосом voice."""
-    return python(__name__, "--model", str(prepare()), "--voice", voice)
+    return faked("silero", voice) or python(__name__, "--model", str(prepare()), "--voice", voice)
 
 
 def _words(text, limit):
@@ -124,13 +126,18 @@ def serve(synthesize, source, sink):
 
 def main():
     parser = argparse.ArgumentParser(prog="silero")
-    parser.add_argument("--model", required=True)
-    parser.add_argument("--voice", required=True, choices=models.SILERO_VOICES)
+    parser.add_argument("--prepare", action="store_true")
+    parser.add_argument("--model")
+    parser.add_argument("--voice", choices=models.SILERO_VOICES)
     args = parser.parse_args()
     warnings.simplefilter("ignore")  # иначе причиной сбоя назовётся предупреждение torch из stderr
-    # ответы - в свой дескриптор: что напечатают torch и ruaccent, уйдёт в stderr, а не в звук
+    # ответы - в свой дескриптор: что напечатают uv, torch и ruaccent, уйдёт в stderr, а не в звук
     answers = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
+    if args.prepare:
+        with answers:
+            answers.write(json.dumps({"model": str(prepare())}).encode())
+        return
     serve(Silero(args.model, args.voice), sys.stdin.buffer, answers)
 
 

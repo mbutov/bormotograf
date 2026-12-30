@@ -186,14 +186,14 @@ class LibraryTest(unittest.TestCase):
     def test_helper_opens_installed_library(self):
         """Библиотека загружается, версия подходит: помощник доходит до модели, а модели нет."""
         wrong = str(Path(__file__))  # не модель и не каталог espeak
-        cmd = engine.command("synth", model=wrong, tokens=wrong, espeak=wrong)
+        cmd = engine.command("synth", "", lambda: {"model": wrong, "tokens": wrong, "espeak": wrong})
         with self.assertRaises(SystemExit) as stop:
             engine.Engine(cmd, "синтез", 0)
         self.assertIn("голос не загрузился", str(stop.exception))
 
     def test_no_helper(self):
         with mock.patch.object(helper, "path", return_value=None), self.assertRaises(SystemExit) as stop:
-            engine.command("synth")
+            engine.command("synth", "", dict)
         self.assertIn("переустановите", str(stop.exception))
 
 

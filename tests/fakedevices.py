@@ -42,8 +42,12 @@ class FakeDevices:
     """Каталог подменённых устройств.
 
     outputs - [(id, имя)], inputs - [(id, имя)] или [(id, имя, {"loopback": ..., "fail_after": ...,
-    "raw": ...})]; звук входа - sound(id, отсчёты 48 кГц).
+    "raw": ..., "hangs": ..., "stall": ...})]; звук входа - sound(id, отсчёты 48 кГц).
+    start - когда звук начался для всех входов (время Unix): общие часы, как в комнате.
     """
+
+    start = None
+    plays_at = None  # выход открывается не раньше: ответ звучит в известный момент
 
     def __init__(self, outputs, inputs, default_output=None, default_input=None, directory=None):
         self._tmp = None if directory else tempfile.TemporaryDirectory()
@@ -69,7 +73,8 @@ class FakeDevices:
 
     def write(self):
         data = {"outputs": self.outputs, "inputs": self.inputs, "default_output": self.default_output,
-                "default_input": self.default_input}
+                "default_input": self.default_input, "start": self.start,
+                "plays_at": self.plays_at}
         (self.path / "devices.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         return self
 

@@ -8,7 +8,14 @@
 //! * `fail_after` - через столько секунд `mic` выходит с ошибкой "устройство
 //!   отказало" (выдернули гарнитуру); отказ запоминается (`failed-<id>` в
 //!   каталоге): следующий `mic` с этого входа отказывает сразу;
+//! * `hangs` - столько первых открытий зависает: звука нет, пока вход не закроют;
+//! * `stall` - `[секунда звука, на сколько]`: запись замирает, потом отдаёт накопленное разом;
 //! * `raw: false` - драйвер без режима RAW: `mic --raw` пишет об этом.
+//!
+//! `start` в `devices.json` - когда звук начался для всех входов, время Unix: вход, открытый позже,
+//! не слышит того, что было до него, открытый раньше - пишет тишину. Без него звук входа
+//! начинается, когда вход открыт. `plays_at` - выход открывается не раньше этого времени: ответ звучит
+//! в известный момент.
 //!
 //! Выключатель и громкость входа (`input`) - в `КАТАЛОГ/input-<id>.json`: `muted`, `volume` и
 //! `done` - что с ними делали; `fail` - какие из этих действий по одному разу не выйдут.
@@ -30,7 +37,7 @@ use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
 use crate::microphone::Controls;
 use crate::play::Sink;
-use crate::stream::{Outlet, Resampler, watch_stdin};
+use crate::stream::{Outlet, Resampler, now, watch_stdin};
 
 const ENV: &str = "BORMOTOGRAF_FAKE_DEVICES";
 /// Вместо подавителя эха в `ear` - тише на столько дБ: комната, в которой он не сходится.
@@ -64,6 +71,9 @@ struct FakeInput {
     file: Option<String>,
     fail_after: Option<f64>,
     raw: Option<bool>,
+    #[serde(default)]
+    hangs: usize,
+    stall: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,6 +84,8 @@ struct Setup {
     inputs: Vec<FakeInput>,
     default_output: Option<String>,
     default_input: Option<String>,
+    start: Option<f64>,
+    plays_at: Option<f64>,
 }
 
 fn load(dir: &Path) -> Result<Setup, String> {
@@ -138,6 +150,12 @@ pub fn mic(dir: &Path, options: &MicOptions, output: &mut dyn Outlet) -> Result<
     if failed.exists() {
         return Err(failure(&input.name));
     }
+    if hangs(dir, input)? {
+        while !closed.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        return Ok(());
+    }
     if options.raw && input.raw == Some(false) {
         eprintln!("{RAW_UNSUPPORTED}");
     }
@@ -148,12 +166,31 @@ pub fn mic(dir: &Path, options: &MicOptions, output: &mut dyn Outlet) -> Result<
     let rate = options.rate.map_or(FILE_RATE, f64::from);
     let mut sound = Vec::new();
     Resampler::new(FILE_RATE, rate).process(&samples, &mut sound);
-    let result = stream_paced(&sound, rate, input.fail_after, &input.name, &closed, output);
+    let late_s = setup.start.map_or(0.0, |start| now() - start);
+    let playing = Playing {
+        sound: &sound,
+        rate,
+        late: (late_s * rate) as i64,
+    };
+    let result = stream_paced(&playing, input, &closed, output);
     if result.is_err() {
         // выдернутая гарнитура не возвращается, пока её не вставят
         let _ = std::fs::write(&failed, b"");
     }
     result
+}
+
+/// Это открытие входа зависает.
+fn hangs(dir: &Path, input: &FakeInput) -> Result<bool, String> {
+    if input.hangs == 0 {
+        return Ok(false);
+    }
+    let path = dir.join(format!("opened-{}", file_safe(&input.id)));
+    let opened = std::fs::read(&path).map_or(0, |opened| opened.len());
+    let file = OpenOptions::new().create(true).append(true).open(&path);
+    file.and_then(|mut file| file.write_all(b"+"))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(opened < input.hangs)
 }
 
 fn failure(name: &str) -> String {
@@ -173,26 +210,45 @@ fn file_safe(id: &str) -> String {
         .collect()
 }
 
-/// sound, затем нули - в out кусками BLOCK_S по часам, пока не закрыт stdin или out.
-fn stream_paced(
-    sound: &[f32],
+/// Звук входа, часть которого прошла до открытия.
+struct Playing<'a> {
+    sound: &'a [f32],
     rate: f64,
-    fail_after: Option<f64>,
-    name: &str,
+    /// Столько отсчётов уже прошло; меньше нуля - звук ещё не начался.
+    late: i64,
+}
+
+impl Playing<'_> {
+    fn sample(&self, index: usize) -> f32 {
+        let at = usize::try_from(index as i64 + self.late).ok();
+        at.and_then(|at| self.sound.get(at)).copied().unwrap_or(0.0)
+    }
+}
+
+/// Звук входа, затем нули - в out кусками BLOCK_S по часам, пока не закрыт stdin или out.
+fn stream_paced(
+    playing: &Playing<'_>,
+    input: &FakeInput,
     closed: &AtomicBool,
     out: &mut dyn Outlet,
 ) -> Result<(), String> {
+    let rate = playing.rate;
+    let mut stall = input.stall;
     let block = ((rate * BLOCK_S) as usize).max(1);
     let start = Instant::now();
     let mut emitted = 0usize;
     let mut samples = Vec::with_capacity(block);
     while !closed.load(Ordering::SeqCst) {
         let at = emitted as f64 / rate;
-        if fail_after.is_some_and(|limit| at >= limit) {
-            return Err(failure(name));
+        if input.fail_after.is_some_and(|limit| at >= limit) {
+            return Err(failure(&input.name));
+        }
+        let heard = at + playing.late as f64 / rate;
+        if let Some((_, stall_s)) = stall.take_if(|(stall_at, _)| heard >= *stall_at) {
+            std::thread::sleep(Duration::from_secs_f64(stall_s));
         }
         samples.clear();
-        samples.extend((emitted..emitted + block).map(|i| sound.get(i).copied().unwrap_or(0.0)));
+        samples.extend((emitted..emitted + block).map(|i| playing.sample(i)));
         if !out.write(&samples) {
             return Ok(());
         }
@@ -312,6 +368,8 @@ impl FakeSink {
     pub fn open(dir: &Path, rate: u32, device: Option<&str>) -> Result<Self, String> {
         let setup = load(dir)?;
         let id = find_output(&setup, device)?;
+        let wait_s = setup.plays_at.map_or(0.0, |at| at - now());
+        std::thread::sleep(Duration::from_secs_f64(wait_s.max(0.0)));
         let safe = file_safe(&id);
         let path = dir.join(format!("played-{safe}.f32"));
         let file = OpenOptions::new()
@@ -413,16 +471,65 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    fn input(fail_after: Option<f64>, stall: Option<(f64, f64)>) -> FakeInput {
+        FakeInput {
+            id: "mic".into(),
+            name: "Гарнитура".into(),
+            loopback: false,
+            file: None,
+            fail_after,
+            raw: None,
+            hangs: 1,
+            stall,
+        }
+    }
+
+    fn playing(sound: &[f32], late: i64) -> Playing<'_> {
+        Playing {
+            sound,
+            rate: 16000.0,
+            late,
+        }
+    }
+
+    #[test]
+    fn sound_by_common_clock_catches_up_after_stall() {
+        let sound: Vec<f32> = (0..3200).map(|i| i as f32).collect();
+        for (late, first) in [(-160, 0.0), (0, 0.0), (160, 160.0)] {
+            assert_eq!(playing(&sound, late).sample(0), first);
+        }
+        assert_eq!(playing(&sound, -160).sample(161), 1.0);
+        let (mut out, started) = (Vec::new(), Instant::now());
+        let input = input(Some(0.2), Some((0.02, 0.1)));
+        let closed = AtomicBool::new(false);
+        let _ = stream_paced(
+            &playing(&sound, 0),
+            &input,
+            &closed,
+            &mut Raw::new(&mut out),
+        );
+        assert_eq!(out.len(), 3200 * 4); // замер, но ничего не потерял
+        assert!(started.elapsed() < Duration::from_millis(290)); // и догнал
+    }
+
+    #[test]
+    fn first_open_hangs() {
+        let dir = temp_dir("hangs");
+        let input = input(None, None);
+        assert!(hangs(&dir, &input).unwrap());
+        assert!(!hangs(&dir, &input).unwrap());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn mic_streams_sound_then_silence_then_fails() {
         let sound = [0.5f32; 160];
         let mut out = Vec::new();
         let started = Instant::now();
+        let input = input(Some(0.1), None);
         let result = stream_paced(
-            &sound,
-            16000.0,
-            Some(0.1),
-            "Гарнитура",
+            &playing(&sound, 0),
+            &input,
             &AtomicBool::new(false),
             &mut Raw::new(&mut out),
         );

@@ -60,7 +60,7 @@ class Extractor:
     """Модель отпечатков голоса (CAM++) в помощнике; dim - чисел в отпечатке."""
 
     def __init__(self):
-        cmd = engine.command("voiceprint", model=models.embedding(), threads=engine.threads())
+        cmd = engine.command("voiceprint", "", lambda: {"model": models.embedding()})
         self.engine = engine.Engine(cmd, "отпечаток голоса", engine.PHRASE_BYTE_S)
         self.dim = self.engine.value
 

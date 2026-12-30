@@ -473,9 +473,7 @@ def _serve(parser, args):
     if args.status:
         return server.status()
     if args.foreground:
-        from .service.daemon import serve
-
-        return serve(args.idle)
+        return server.foreground(args.idle)
     return server.start(args.idle)
 
 

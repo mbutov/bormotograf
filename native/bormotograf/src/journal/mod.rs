@@ -5,6 +5,7 @@
 //! `info.json`, `notes`, `error` и `end`.
 
 pub mod reader;
+pub mod status;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;

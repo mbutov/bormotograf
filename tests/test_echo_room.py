@@ -12,12 +12,12 @@ import unittest
 
 import numpy as np
 
-from bormotograf.service.ear import Ear
 from bormotograf.voice import stt
 from tests import journalwriter
 from tests.canceller import cancelled, recording
+from tests.earprocess import Ear
 from tests.room import ROOMS, Room
-from tests.test_hub import voiced
+from tests.signals import voiced
 
 R = stt.RATE
 AGENT_S = 8.0
@@ -51,7 +51,7 @@ def kept_db(out, near, a_b, max_lag_s=0.03):
 
 
 def barge_in(raw, ref):
-    """Когда разбор звука (service/ear.py) заметил бы перебивание, если агент звучит с начала raw.
+    """Когда разбор звука (native/bormotograf/src/ear) заметил бы перебивание, если агент звучит с начала raw.
     Время от начала или None."""
     begin = time.time() - len(raw) / R
     barges = []

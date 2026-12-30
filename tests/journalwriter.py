@@ -1,9 +1,10 @@
-"""Писатель журнала звука для тестов, где захват подменён (настоящий - помощник, journal.rs).
+"""Писатель журнала звука для тестов, где захват подменён (настоящий - помощник, src/journal).
 
 Формат - в bormotograf/system/journal.py; что помощник пишет такой же, проверяет test_capture.py.
 """
 
 import os
+import statistics
 import time
 from pathlib import Path
 
@@ -63,10 +64,6 @@ class Writer:
         with open(self.path / "notes", "a", encoding="utf-8", newline="\n") as f:
             f.write(text + "\n")
 
-    def fail(self, error):
-        self.clock.close()
-        fail(self.path, error)
-
     def close(self):
         if self.file:
             self.file.close()
@@ -74,7 +71,11 @@ class Writer:
         (self.path / "end").touch()
 
 
-def fail(path, error):
-    """Ошибка устройства: процесс захвата не начал писать."""
-    Path(path).mkdir(parents=True, exist_ok=True)
-    (Path(path) / "error").write_text(error, encoding="utf-8")
+def time_of(path, index):
+    """Время сэмпла index журнала path: по середине отметок рядом, как у помощника (journal/reader.rs)."""
+    reader = journal.Reader(path)
+    reader.refresh()
+    if not reader.opened() or not reader.marks:
+        return 0.0
+    near = sorted(reader.marks, key=lambda mark: abs(mark[0] - index))[:40]
+    return statistics.median(t - i / reader.rate for i, t in near) + index / reader.rate

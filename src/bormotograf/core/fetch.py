@@ -36,8 +36,8 @@ def json_from(url, timeout):
         return json.loads(target.read_text(encoding="utf-8"))
 
 
-def _environment():
-    """Окружение помощника: прокси из настроек Windows и macOS - переменными, сам он их не читает."""
+def environment():
+    """Окружение помощника, который скачивает: прокси из настроек Windows и macOS - переменными, сам он их не читает."""
     env = dict(os.environ)
     for scheme, proxy in urllib.request.getproxies().items():
         name = f"{scheme}_proxy"
@@ -50,7 +50,7 @@ def ask(*args):
     """Ответ команды помощника, скачивающей что-нибудь."""
     sys.stderr.flush()  # помощник пишет в тот же поток
     with subprocess.Popen([str(helper.required()), *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env=_environment()) as process:
+                          env=environment()) as process:
         try:
             answer = process.stdout.read()
         except BaseException:  # прервана команда: помощник не должен скачивать дальше
