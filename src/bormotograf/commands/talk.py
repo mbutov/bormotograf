@@ -49,14 +49,9 @@ def say(text, engine="piper", voice=None, speed=1.0, speaker=None, host=None, ou
             return
         while any(t.name < ticket.name and _waiting(t) for t in playback.state_dir().glob("queue.*")):
             time.sleep(0.1)
-        if mute_mic:
-            from ..system import mute
-
-            with mute.Muted(mic, host) as muted:
-                playback.play_marked(samples, synth.rate, speaker, host)
-            return muted.problem  # агент должен знать, что подсказку слышали собеседники (#141)
-        else:
-            playback.play_marked(samples, synth.rate, speaker, host)
+        notes = []  # агент должен знать, что подсказку слышали собеседники (#141)
+        playback.play_marked(samples, synth.rate, speaker, host, mute_mic=mute_mic, mic=mic, on_note=notes.append)
+        return "; ".join(notes) or None
     finally:
         ticket.unlink(missing_ok=True)
 

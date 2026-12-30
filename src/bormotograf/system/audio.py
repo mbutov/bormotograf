@@ -194,7 +194,8 @@ def ssh_frames(host, stop, output=False, rate=RATE, block=FRAME):
         yield frame
 
 
-def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=False):
+def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=False, mute_mic=False, mic=None,
+         on_note=None):
     """Проигрывает float32-звук здесь или на другой машине по ssh: `bormotograf answer`
     (native/.../answer/mod.rs).
 
@@ -202,6 +203,8 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=Fal
     True - замолчал по stop, не доиграв.
     on_start(t) - один раз: когда (по часам этой машины) звук начинает звучать.
     marked - отметить, что ответ звучит: по отметкам отсеивается его эхо (playback.py).
+    mute_mic - пока звучит, микрофон mic той же машины выключен в системе; не вышло - причина
+    в on_note(text), а звук играет.
     """
     from . import remote
 
@@ -213,6 +216,8 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=Fal
         command += ["--speaker", spec]
     if marked:
         command.append("--marked")
+    if mute_mic:
+        command += ["--mute-mic", *(["--mic", mic] if mic else [])]
     answer, done = {}, threading.Event()
     # stderr - общий: в нём помощник скажет, чего ждёт звук, который не начинается (#255)
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
@@ -223,6 +228,8 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None, marked=Fal
                 answer = json.loads(line)
                 if "start" in answer and on_start:
                     on_start(answer["start"])
+                if "note" in answer and on_note:
+                    on_note(answer["note"])
         finally:
             done.set()
             feeder.join()

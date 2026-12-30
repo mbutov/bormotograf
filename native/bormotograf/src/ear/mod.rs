@@ -52,7 +52,7 @@ const RATE: usize = 16000;
 /// Кадр нарезчика, 30 мс.
 const FRAME: usize = 480;
 /// Громкие кадры речи после усиления.
-const GAIN_TARGET_DB: f64 = -26.0;
+pub const GAIN_TARGET_DB: f64 = -26.0;
 const GAIN_MAX_DB: f64 = 30.0;
 /// Подавитель срезал больше - остался только вычтенный звук.
 const REMOVED_DB: f64 = 10.0;

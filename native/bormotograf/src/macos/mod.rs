@@ -1,6 +1,7 @@
 //! macOS: Core Audio (устройства, микрофон, звук выхода, воспроизведение), ScreenCaptureKit.
 
 mod host;
+mod input;
 mod ioproc;
 mod mic;
 mod output;
@@ -27,6 +28,11 @@ pub use output::devices;
 /// Выход для `play`: device или выход по умолчанию.
 pub fn sink(rate: u32, device: Option<&str>) -> Result<Box<dyn crate::play::Sink>, String> {
     Ok(Box::new(output::Playback::open(rate, device)?))
+}
+
+/// Выключатель и громкость входа id.
+pub fn input_controls(id: &str) -> Result<Box<dyn crate::microphone::Controls>, String> {
+    Ok(Box::new(input::InputControls::open(id)?))
 }
 
 pub fn listen_source(_rate: u32, _output: bool) -> Result<Box<dyn crate::listen::Source>, String> {

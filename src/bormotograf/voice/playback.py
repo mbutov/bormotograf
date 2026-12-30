@@ -26,13 +26,20 @@ def state_dir():
     return path
 
 
-def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None):
+def play_marked(samples, rate, speaker=None, host=None, stop=None, on_start=None, **mute):
     """Играть с отметкой "сейчас играет": по ней `chat` отбрасывает эхо ответа.
 
     Ставит её и пишет журнал сыгранного помощник (native/.../answer/marks.rs).
     stop - замолчать по событию (пользователь перебил); True - замолчал.
+    mute - выключить микрофон на это время: mute_mic, mic и on_note из audio.play.
     """
-    return audio.play(samples, rate, speaker, host, stop, on_start, marked=True)
+    return audio.play(samples, rate, speaker, host, stop, on_start, marked=True, **mute)
+
+
+def mic_muted():
+    """Микрофон выключен нами (say --mute-mic) или не включён после сбоя: отметки ставит помощник
+    (native/.../microphone/marks.rs)."""
+    return any((models.home() / "muted").glob("mute-*.json"))
 
 
 ANY_HOST = object()

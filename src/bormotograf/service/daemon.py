@@ -119,17 +119,14 @@ class Server:
             try:
                 self.stop_playing.clear()
                 self.playing_host = msg.get("ssh")
-                args = (samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"), self.stop_playing)
-                answer = {"ok": True}
+                notes, mute = [], {}
                 if msg.get("mute_mic"):  # подсказка на звонке без наушников: собеседники её не услышат
-                    from ..system import mute
-
-                    with mute.Muted(msg.get("mic"), msg.get("ssh"), notify=_tell_supervisor) as muted:
-                        interrupted = self.play(*args)
-                    if muted.problem:  # микрофон не выключился: агент должен узнать, а не думать, что обошлось
-                        answer["note"] = muted.problem
-                else:
-                    interrupted = self.play(*args)
+                    mute = {"mute_mic": True, "mic": msg.get("mic"), "on_note": notes.append}
+                interrupted = self.play(samples, rate, msg.get("speaker"), msg.get("ssh"), msg.get("text"),
+                                        self.stop_playing, **mute)
+                answer = {"ok": True}
+                if notes:  # микрофон не выключился: агент должен узнать, а не думать, что обошлось
+                    answer["note"] = "; ".join(notes)
                 if interrupted:
                     self.cut[msg.get("ssh")] = time.time()
                     if self.hub:  # образец голоса агента - до момента, когда звук смолк
@@ -312,17 +309,6 @@ class Server:
         self.jobs.put(None)  # доиграть принятое и выйти
         for w in workers:
             w.join(timeout=600)
-
-
-def _tell_supervisor(key, command):
-    """Сторожу: микрофон выключен (command вернёт его) или уже включён (None)."""
-    from ..client import supervisor
-
-    if supervisor.address():
-        try:
-            supervisor.call({"cmd": "muted", "mic": key, "command": command})
-        except OSError:
-            pass
 
 
 class _Subscriber:
@@ -514,7 +500,7 @@ class _Player:
     def __init__(self, hub):
         self.hub = hub
 
-    def play(self, samples, rate, speaker=None, host=None, text="", stop=None):
+    def play(self, samples, rate, speaker=None, host=None, text="", stop=None, **mute):
         from ..core import testing
         from ..voice import playback
 
@@ -528,7 +514,7 @@ class _Player:
         if os.environ.get(testing.AUDIO):  # проверка связки целиком: без устройства
             started(time.time())
             return testing.play(samples, rate, text, stop)
-        return playback.play_marked(samples, rate, speaker, host, stop, started)
+        return playback.play_marked(samples, rate, speaker, host, stop, started, **mute)
 
 
 def _adopt_captures():

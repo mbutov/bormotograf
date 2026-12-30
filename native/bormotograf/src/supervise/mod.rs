@@ -22,7 +22,6 @@
 mod captures;
 mod control;
 mod journals;
-mod mics;
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -35,9 +34,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
+use crate::microphone::marks::Restorer;
 use crate::{USAGE, number, process};
 use captures::Captures;
-use mics::Mics;
 
 const PING_S: f64 = 2.0;
 /// Столько неответов подряд - завис.
@@ -47,6 +46,8 @@ const START_S: f64 = 120.0;
 const MAX_RESTARTS: usize = 5;
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(5);
+/// Как часто смотреть, не остался ли микрофон выключенным за упавшим процессом.
+const MICS_STEP: Duration = Duration::from_secs(1);
 /// Как часто смотреть, не вышел ли рабочий процесс.
 const STEP: Duration = Duration::from_millis(100);
 
@@ -63,12 +64,24 @@ struct Options {
 struct Shared {
     key: String,
     captures: Captures,
-    mics: Mics,
+    mics: Restorer,
     /// Рабочий процесс выходит сам или остановлен: не проверять и не перезапускать.
     leaving: AtomicBool,
     /// Снять рабочий процесс.
     halt: AtomicBool,
     restarts: AtomicUsize,
+}
+
+impl Shared {
+    /// Включить микрофоны и вернуть громкость входа за упавшими процессами bormo.
+    fn restore_microphones(&self) {
+        let restored = self.mics.sweep(log);
+        if restored > 0 {
+            log(&format!(
+                "после сбоя возвращено микрофонов (включены или с прежней громкостью): {restored}"
+            ));
+        }
+    }
 }
 
 struct Worker {
@@ -195,7 +208,6 @@ impl Supervisor {
             let mut worker = self.start_worker()?;
             let status = self.watch(&mut worker);
             drop(worker);
-            self.shared.mics.restore();
             let status = status.map_err(|e| format!("ожидание рабочего процесса: {e}"))?;
             if status.success() || self.shared.leaving.load(SeqCst) {
                 return Ok(());
@@ -241,13 +253,7 @@ fn forget(own: &Path) {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let options = parse(args)?;
-    let mics = Mics::new(&options.home);
-    let restored = mics.restore_marked();
-    if restored > 0 {
-        log(&format!(
-            "после прошлого сбоя возвращено микрофонов (включены или с прежней громкостью): {restored}"
-        ));
-    }
+    let mics = Restorer::new(&options.home);
     let stale = journals::remove_stale(&options.journals);
     if stale > 0 {
         log(&format!("удалено журналов звука прошлых запусков: {stale}"));
@@ -270,6 +276,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", own.display()))?;
     let served = Arc::clone(&shared);
     std::thread::spawn(move || control::serve(&listener, &served));
+    let watched = Arc::clone(&shared);
+    std::thread::spawn(move || {
+        loop {
+            watched.restore_microphones();
+            std::thread::sleep(MICS_STEP);
+        }
+    });
 
     let supervisor = Supervisor {
         options,
@@ -281,6 +294,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         log(problem);
     }
     supervisor.shared.captures.close();
+    supervisor.shared.restore_microphones();
     forget(&own);
     result.map_err(|_| String::new())
 }

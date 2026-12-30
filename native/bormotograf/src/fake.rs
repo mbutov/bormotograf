@@ -10,6 +10,9 @@
 //!   каталоге): следующий `mic` с этого входа отказывает сразу;
 //! * `raw: false` - драйвер без режима RAW: `mic --raw` пишет об этом.
 //!
+//! Выключатель и громкость входа (`input`) - в `КАТАЛОГ/input-<id>.json`: `muted`, `volume` и
+//! `done` - что с ними делали; `fail` - какие из этих действий по одному разу не выйдут.
+//!
 //! `play` пишет сыгранное в `КАТАЛОГ/played-<id>.f32` (float32, моно, частота
 //! `--rate`, дописывает) в темпе реального времени; оборванное - до места
 //! обрыва. Тесты чёрного ящика идут через настоящий протокол bormo и
@@ -21,10 +24,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::MicOptions;
 use crate::devices::{Devices, Input, Output};
+use crate::microphone::Controls;
 use crate::play::Sink;
 use crate::stream::{Outlet, Resampler, watch_stdin};
 
@@ -199,6 +203,85 @@ fn stream_paced(
         }
     }
     Ok(())
+}
+
+/// Выключатель и громкость подменённого входа.
+pub struct FakeControls {
+    path: PathBuf,
+    state: InputState,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default)]
+struct InputState {
+    muted: bool,
+    volume: f64,
+    done: Vec<String>,
+    fail: Vec<String>,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        Self {
+            muted: false,
+            volume: 1.0,
+            done: Vec::new(),
+            fail: Vec::new(),
+        }
+    }
+}
+
+impl FakeControls {
+    pub fn open(dir: &Path, id: &str) -> Result<Self, String> {
+        let setup = load(dir)?;
+        let safe = file_safe(&find_input(&setup, Some(id), false)?.id);
+        let path = dir.join(format!("input-{safe}.json"));
+        let state = std::fs::read_to_string(&path).ok();
+        let state = state.map_or_else(
+            || Ok(InputState::default()),
+            |text| serde_json::from_str(&text),
+        );
+        let state = state.map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self { path, state })
+    }
+
+    /// Сделать action, change меняет состояние; назначен отказ - отказать.
+    fn act(&mut self, action: &str, change: impl FnOnce(&mut InputState)) -> Result<(), String> {
+        let failing = self.state.fail.iter().position(|name| name == action);
+        match failing {
+            Some(at) => drop(self.state.fail.remove(at)),
+            None => {
+                self.state.done.push(action.into());
+                change(&mut self.state);
+            }
+        }
+        let text = serde_json::to_string(&self.state).map_err(|e| e.to_string())?;
+        std::fs::write(&self.path, text).map_err(|e| e.to_string())?;
+        match failing {
+            Some(_) => Err(format!("подменённый вход: {action} не вышло")),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Controls for FakeControls {
+    fn muted(&mut self) -> Result<bool, String> {
+        self.act("muted", |_| {}).map(|()| self.state.muted)
+    }
+
+    fn mute(&mut self, muted: bool) -> Result<(), String> {
+        let action = if muted { "mute" } else { "unmute" };
+        self.act(action, |state| state.muted = muted)
+    }
+
+    fn volume(&mut self) -> Result<f64, String> {
+        self.act("volume", |_| {}).map(|()| self.state.volume)
+    }
+
+    fn set_volume(&mut self, volume: f64) -> Result<(), String> {
+        let action = format!("volume {volume}");
+        self.act(&action, |state| state.volume = volume)
+    }
 }
 
 /// id выхода для `play`: заданный или по умолчанию; такого выхода нет - ошибка.

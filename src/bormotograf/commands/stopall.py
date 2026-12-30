@@ -3,20 +3,23 @@
 По порядку: идущую запись - как `record --stop` (файл закрывается правильно),
 фоновый процесс со сторожем - как `serve --stop`, потом оставшиеся процессы bormo
 этого пользователя и их потомков (ffmpeg записи и т.п.): TERM, через GRACE_S - KILL.
-Как узнать процесс bormo - procs.py. Не трогает себя, своих предков (оболочку,
+Микрофон, который они не успели включить (say --mute-mic), и громкость входа
+возвращаются. Как узнать процесс bormo - procs.py. Не трогает себя, своих предков (оболочку,
 лаунчер) и `bormo mcp`: его запускает и держит клиент, без него у агента
 пропадут инструменты.
 """
 
 import os
 import signal
+import subprocess
 import sys
 import time
 
-from ..core import models
+from ..core import helper, models
 from ..system import procs
 
 GRACE_S = 5
+RESTORE_S = 60  # вернуть микрофоны: по ssh к выключенной машине - долгий отказ
 
 
 def targets(table, me, spare=()):
@@ -46,6 +49,18 @@ def targets(table, me, spare=()):
         found.append(pid)
         queue.extend(children.get(pid, []))
     return found
+
+
+def _restore_microphones():
+    """Включить микрофоны и вернуть громкость входа за остановленными процессами."""
+    if not any((models.home() / "muted").glob("*.json")):
+        return
+    try:
+        restored = helper.ask("input", "restore", timeout=RESTORE_S)["restored"]
+    except (OSError, SystemExit, subprocess.TimeoutExpired) as e:
+        print(f"микрофон не вернулся, вернёт следующий запуск bormo: {e}", file=sys.stderr)
+    else:
+        print(f"возвращено микрофонов (включены или с прежней громкостью): {restored}", file=sys.stderr)
 
 
 def stop_all():
@@ -81,4 +96,5 @@ def stop_all():
             pass
     if not pids:
         print("других процессов bormo нет", file=sys.stderr)
+    _restore_microphones()
     return 0

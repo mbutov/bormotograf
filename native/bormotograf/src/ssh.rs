@@ -46,7 +46,7 @@ pub fn script(host: &str, script: &str, input: Vec<u8>) -> Result<String, String
 }
 
 /// Строка одним словом для sh.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r#"'"'"'"#))
 }
 

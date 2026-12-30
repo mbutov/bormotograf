@@ -6,7 +6,6 @@
 //! * `capture` - запустить захват звука (command) в журнал path;
 //! * `release` - закончить захват, журнал удалить;
 //! * `captures` - какие захваты идут;
-//! * `muted` - микрофон mic выключен (command вернёт его) или уже включён;
 //! * `leaving` - рабочий процесс выходит сам: не проверять и не перезапускать;
 //! * `stop` - остановить рабочий процесс, который не отвечает;
 //! * `ping`.
@@ -19,7 +18,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::{Shared, mics};
+use super::Shared;
+use crate::microphone::marks;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// Команда не бывает длиннее: столько от чужой программы не копить.
@@ -71,17 +71,13 @@ fn answer(message: &Value, shared: &Shared) -> Result<Value, String> {
     };
     match message["cmd"].as_str() {
         Some("capture") => {
-            let line = mics::words(&message["command"]);
+            let line = marks::words(&message["command"]);
             shared
                 .captures
                 .start(text("path")?, about(message), &line)?;
         }
         Some("release") => shared.captures.release(text("path")?),
         Some("captures") => return Ok(shared.captures.listing().into()),
-        Some("muted") => {
-            let line = Some(mics::words(&message["command"]));
-            shared.mics.set(text("mic")?, line);
-        }
         Some("leaving") => shared.leaving.store(true, SeqCst),
         Some("stop") => {
             shared.leaving.store(true, SeqCst);

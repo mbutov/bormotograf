@@ -139,10 +139,9 @@ name = "Слои устройств и системы"
 type = "layers"
 containers = ["bormotograf.system"]
 layers = [
-    "mute",
     "audio",
     "remote",
-    "native : journal : sysmute : wayland : procs : ssh : uvtool : ffinput",
+    "native : journal : wayland : procs : ssh : uvtool : ffinput",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

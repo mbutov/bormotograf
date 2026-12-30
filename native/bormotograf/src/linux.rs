@@ -2,6 +2,7 @@
 //! выхода, обычный вход; экран пишет ffmpeg, разрешения не нужны (other.rs).
 
 use crate::listen::Source;
+use crate::microphone::Controls;
 use crate::play::Sink;
 use crate::pulse;
 
@@ -18,6 +19,11 @@ pub const LISTEN_SUPPORTED: bool = true;
 /// Выход для `play`: device или выход по умолчанию.
 pub fn sink(rate: u32, device: Option<&str>) -> Result<Box<dyn Sink>, String> {
     Ok(Box::new(pulse::Playback::open(rate, device)?))
+}
+
+/// Выключатель и громкость входа id.
+pub fn input_controls(id: &str) -> Result<Box<dyn Controls>, String> {
+    Ok(Box::new(pulse::InputControls::open(id)?))
 }
 
 /// Источник для `listen`: микрофон по умолчанию или, с output, звук выхода по умолчанию.

@@ -5,8 +5,9 @@ use std::mem::{MaybeUninit, size_of};
 use std::ptr::NonNull;
 
 use objc2_core_audio::{
-    AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
-    AudioObjectPropertySelector, kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+    AudioObjectGetPropertyData, AudioObjectHasProperty, AudioObjectID, AudioObjectPropertyAddress,
+    AudioObjectPropertySelector, AudioObjectSetPropertyData, kAudioObjectPropertyElementMain,
+    kAudioObjectPropertyScopeGlobal,
 };
 
 /// Ошибка Core Audio: код четырьмя буквами, если он из букв ('!dev'), иначе числом.
@@ -38,6 +39,50 @@ pub unsafe fn get<T, Q>(
         mScope: kAudioObjectPropertyScopeGlobal,
         mElement: kAudioObjectPropertyElementMain,
     };
+    // SAFETY: T - по условию get.
+    unsafe { read(object, &address, qualifier, what) }
+}
+
+/// Есть ли у объекта свойство address.
+pub fn has(object: AudioObjectID, address: &AudioObjectPropertyAddress) -> bool {
+    // SAFETY: address живёт до конца вызова.
+    unsafe { AudioObjectHasProperty(object, NonNull::from(address)) }
+}
+
+/// Записать значение свойства address.
+///
+/// # Safety
+/// T - тип значения этого свойства по документации Core Audio.
+pub unsafe fn set<T>(
+    object: AudioObjectID,
+    address: &AudioObjectPropertyAddress,
+    value: &T,
+    what: &str,
+) -> Result<(), String> {
+    // SAFETY: address и value живут до конца вызова, размер - у T, уточнения нет.
+    let status = unsafe {
+        AudioObjectSetPropertyData(
+            object,
+            NonNull::from(address),
+            0,
+            std::ptr::null(),
+            size_of::<T>() as u32,
+            NonNull::from(value).cast(),
+        )
+    };
+    check(status, what)
+}
+
+/// Значение свойства address, как get.
+///
+/// # Safety
+/// T - тип значения этого свойства по документации Core Audio.
+pub unsafe fn read<T, Q>(
+    object: AudioObjectID,
+    address: &AudioObjectPropertyAddress,
+    qualifier: Option<&Q>,
+    what: &str,
+) -> Result<T, String> {
     let mut value = MaybeUninit::<T>::zeroed();
     let mut size = size_of::<T>() as u32;
     let (qualifier_size, qualifier_data) = match qualifier {
@@ -49,7 +94,7 @@ pub unsafe fn get<T, Q>(
     let status = unsafe {
         AudioObjectGetPropertyData(
             object,
-            NonNull::from(&address),
+            NonNull::from(address),
             qualifier_size,
             qualifier_data,
             NonNull::from(&mut size),
@@ -58,7 +103,7 @@ pub unsafe fn get<T, Q>(
     };
     check(status, what)?;
     // SAFETY: check выше: Core Audio вернул успех и записал значение свойства; T - его тип по
-    // документации (условие get).
+    // документации (условие read).
     Ok(unsafe { value.assume_init() })
 }
 

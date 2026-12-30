@@ -379,9 +379,9 @@ class Source:
             debug(f"mic: пользователь перебил агента, t={value:.2f}")
             self.hub.interrupt(self.key[2], value)
         elif kind == "silent":
-            from ..system import mute
+            from ..voice import playback
 
-            if not mute.active():  # выключили мы сами на время подсказки (say --mute-mic)
+            if not playback.mic_muted():  # выключили мы сами на время подсказки (say --mute-mic)
                 self.hub.source_note(self, silent_mic_note(self.name or self.kind))
 
     def _phrase(self, phrase, samples):

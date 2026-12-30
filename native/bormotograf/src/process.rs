@@ -127,6 +127,21 @@ pub fn run(line: &[String], timeout: Duration) -> Result<(), String> {
     }
 }
 
+/// Не выходить по Ctrl+C, как и запущенные отсюда программы: терминал шлёт его всем сразу, а
+/// прибрать за собой нужно, когда bormo закроет stdin.
+pub fn ignore_interrupt() {
+    #[cfg(unix)]
+    // SAFETY: SIG_IGN - готовый обработчик, своего кода в обработке сигнала нет.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_IGN);
+    }
+    #[cfg(windows)]
+    // SAFETY: без своего обработчика вызов только меняет признак процесса.
+    unsafe {
+        let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(None, true);
+    }
+}
+
 /// Процесс с таким номером существует (сам номер мог достаться другому процессу).
 #[cfg(unix)]
 pub fn alive(pid: u32) -> bool {

@@ -1,15 +1,17 @@
 //! `answer`: сыграть ответ агента здесь или на другой машине, с отметками для отсева его эха (#235).
 //!
 //! `bormotograf answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ]
-//! [--marked] [--patience С]`
+//! [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С]`
 //!
 //! stdin - samples отсчётов float32 little-endian, моно; закрыт раньше конца ответа - замолчать.
-//! stdout - строки JSON: `{"start": время}`, когда звук начался, и последней `{"played": true}`,
+//! stdout - строки JSON: `{"start": время}`, когда звук начался, `{"note": "..."}`, если микрофон
+//! не выключился или не включился, и последней `{"played": true}`,
 //! false - замолчал, не доиграв; отказ - `{"failed": "причина"}` и код 1.
 //!
 //! * --speaker - выход, как у `device speaker`;
 //! * --helper - помощник на той машине, его путь даёт `deliver`;
 //! * --marked - отметить, что ответ звучит (marks.rs);
+//! * --mute-mic - микрофон --mic той же машины выключен, пока ответ звучит (microphone/muted.rs);
 //! * --patience - звук не начался за столько секунд - сказать, чего он ждёт (#255).
 
 mod marks;
@@ -24,8 +26,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::fetch::{Failure, reply};
+use crate::microphone::{Remote, muted};
 use crate::stream::now;
-use crate::{choose, listed_devices, models, number, ssh};
+use crate::{choose, listed_devices, models, number, process, ssh};
 use marks::Mark;
 use session::{Event, Player};
 
@@ -36,14 +39,17 @@ struct Request {
     samples: usize,
     speaker: Option<String>,
     /// Другая машина и помощник на ней.
-    remote: Option<(String, String)>,
+    remote: Option<Remote>,
     marked: bool,
+    mute_mic: bool,
+    mic: Option<String>,
     patience: Duration,
 }
 
 /// Команда `answer`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let request = parse(args)?;
+    process::ignore_interrupt(); // Ctrl+C - дело bormo: он закроет stdin, и ответ смолкнет
     let mut bytes = vec![0; request.samples * 4];
     if std::io::stdin().read_exact(&mut bytes).is_err() {
         return reply(Ok(json!({"played": false}))); // прервали раньше, чем передали звук
@@ -51,17 +57,42 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let sound = bytes.as_chunks::<4>().0;
     let sound = sound.iter().map(|x| f32::from_le_bytes(*x)).collect();
     let stop = watch_owner();
-    reply(answer(&request, sound, &stop).map_err(Failure::Refused))
+    reply(unheard(&request, sound, &stop).map_err(Failure::Refused))
+}
+
+/// Ответ - с выключенным микрофоном, если так просили.
+fn unheard(request: &Request, sound: Vec<f32>, stop: &AtomicBool) -> Result<Value, String> {
+    let note = |problem: String| {
+        eprintln!("# {problem}");
+        println!("{}", json!({"note": problem}));
+    };
+    let mut off = None;
+    if request.mute_mic {
+        off = muted::mute(request.mic.as_deref(), request.remote.as_ref()).unwrap_or_else(|e| {
+            note(e);
+            None
+        });
+    }
+    let played = answer(request, sound, stop);
+    if let Some(Err(problem)) = off.map(muted::Muted::end) {
+        note(problem);
+    }
+    played
 }
 
 fn parse(args: &[String]) -> Result<Request, String> {
     let (mut rate, mut samples, mut speaker) = (0, None, None);
     let (mut host, mut helper) = (None, None);
     let (mut marked, mut patience) = (false, PATIENCE);
+    let (mut mute_mic, mut mic) = (false, None);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         if arg == "--marked" {
             marked = true;
+            continue;
+        }
+        if arg == "--mute-mic" {
+            mute_mic = true;
             continue;
         }
         let value = rest.next();
@@ -70,6 +101,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
             "--rate" => rate = number(arg, value)?,
             "--samples" => samples = Some(number(arg, value)?),
             "--speaker" => speaker = Some(text()?),
+            "--mic" => mic = Some(text()?),
             "--ssh" => host = Some(text()?),
             "--helper" => helper = Some(text()?),
             "--patience" => patience = Duration::from_secs_f64(number(arg, value)?),
@@ -88,6 +120,8 @@ fn parse(args: &[String]) -> Result<Request, String> {
         speaker,
         remote: host.zip(helper),
         marked,
+        mute_mic,
+        mic,
         patience,
     })
 }

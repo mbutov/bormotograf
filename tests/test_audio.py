@@ -16,7 +16,7 @@ import fakedevices
 import numpy as np
 
 from bormotograf.core import helper
-from bormotograf.system import audio, mute, native
+from bormotograf.system import audio, native
 from bormotograf.voice import playback
 
 
@@ -209,7 +209,6 @@ class SshFramesTest(unittest.TestCase):
                     self.assertRaises(SystemExit) as e:
                 list(audio.ssh_frames("-oProxyCommand=x", threading.Event()))
         self.assertIn(" -- -oProxyCommand=x", str(e.exception.code))
-        self.assertEqual(mute.target(host="-oProxyCommand=x")[0][-2:], ["--", "-oProxyCommand=x"])
 
     def test_timeouts(self):
         """Недоступная машина и оборванная связь - не минуты ожидания: сроки ssh заданы (#211)."""
@@ -222,7 +221,6 @@ class SshFramesTest(unittest.TestCase):
                 list(audio.ssh_frames("laptop", threading.Event()))
         for option in ("ConnectTimeout=", "ServerAliveInterval=", "ServerAliveCountMax="):
             self.assertIn(option, str(e.exception.code))
-            self.assertIn(option, " ".join(mute.target(host="laptop")[0]))
 
 
 # Подменный ssh: ведёт себя как `bormotograf play` на той машине (native/play.rs) - кадры

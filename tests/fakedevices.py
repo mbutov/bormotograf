@@ -82,6 +82,17 @@ class FakeDevices:
         path = self.path / f"played-{device_id}.f32"
         return np.fromfile(path, dtype="<f4") if path.exists() else np.zeros(0, np.float32)
 
+    def control(self, device_id, **state):
+        """Выключатель и громкость входа: muted, volume, fail - какие действия по разу не выйдут."""
+        self._controls(device_id).write_text(json.dumps(state), encoding="utf-8")
+
+    def controls(self, device_id):
+        """То же сейчас; done - что с ними делали."""
+        return json.loads(self._controls(device_id).read_text(encoding="utf-8"))
+
+    def _controls(self, device_id):
+        return self.path / f"input-{device_id}.json"
+
     def cleanup(self):
         if self._tmp:
             self._tmp.cleanup()

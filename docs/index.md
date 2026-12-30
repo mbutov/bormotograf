@@ -499,8 +499,9 @@ bormo chat --raw-mic                      # Windows: микрофон без о�
 * Громкость входа общая для всех программ, на время работы `chat` или `live`
   она меняется и у приложения звонка.
 * Когда микрофон перестают слушать, прежняя громкость возвращается.
-  Если фоновый процесс упал, её возвращает сторож.
-* Linux и `--ssh` - через `pactl`, Windows и macOS - через API системы.
+  Она вернётся, и если фоновый процесс упал.
+* Соотношение каналов (баланс) в Linux сохраняется.
+  `pactl` не нужен: помощник говорит с PulseAudio и PipeWire сам.
 
 <a id="live"></a>
 
@@ -822,7 +823,7 @@ Telegram).
 * `--mute-mic` на время фразы выключает микрофон в системе и потом
   возвращает как был: фразу из динамиков не услышат собеседники на звонке, но
   и вас в эти секунды тоже.
-  Если фоновый процесс упадёт посреди фразы, микрофон вернёт сторож.
+  Микрофон включится, и если фоновый процесс упадёт посреди фразы.
   Работает в Linux, Windows и macOS.
   В macOS выключатель есть не у каждого микрофона: без него bormo
   предупредит, и фраза прозвучит с включённым микрофоном.
@@ -1990,12 +1991,11 @@ uv sync
   отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
 * [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
   журнал звука: чтение того, что пишет процесс захвата, для записи звонка.
-* [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/mute.py),
-  [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/sysmute.py) -
-  `say --mute-mic`: микрофон выключен на время фразы;
-  sysmute.py - ещё и громкость входа в Windows и macOS.
-* [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/micvolume.py) -
-  `--mic-gain system`: подстройка громкости входа в системе.
+* [microphone](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/microphone) -
+  выключатель и громкость микрофона (`bormotograf input`): `say --mute-mic`,
+  `--mic-gain system` и возврат после сбоя;
+  [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/micvolume.py) -
+  как к подстройке громкости обращаются `chat` и `live`.
 * [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py) -
   `chat` и `say`, очередь ответов.
 * [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py) -
@@ -2102,8 +2102,8 @@ openspec init --scope global --tools claude
   `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
 * `client` - клиент фонового процесса и связь со сторожем: `server`,
   `supervisor`;
-* `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
-  `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
+* `system` - устройства и система: `audio`, `remote`, `native`, `journal`,
+  `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
 * `core` - основа: `models`, `config`, `pcm`, `programs`, `testing`.
 
 Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены

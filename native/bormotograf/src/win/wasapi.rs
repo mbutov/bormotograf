@@ -61,7 +61,7 @@ const CAPTURE_QUEUE_S: usize = 10;
 const STALL: Duration = Duration::from_secs(5);
 const RAW_UNSUPPORTED: &str = "# микрофон не поддерживает режим RAW, пишу как обычно";
 
-fn com() -> Result<(), String> {
+pub fn com() -> Result<(), String> {
     // SAFETY: инициализация COM в этом потоке, без указателей; повторная - S_FALSE, не ошибка.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
         .ok()
@@ -164,7 +164,7 @@ pub fn devices() -> Result<Devices, String> {
 }
 
 /// Конечная точка по id (без учёта регистра) или по умолчанию.
-fn find(flow: EDataFlow, id: Option<&str>) -> Result<IMMDevice, String> {
+pub fn find(flow: EDataFlow, id: Option<&str>) -> Result<IMMDevice, String> {
     let enumerator = enumerator()?;
     let Some(id) = id else {
         // SAFETY: enumerator - живой интерфейс.

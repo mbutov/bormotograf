@@ -35,7 +35,7 @@ fn choose(found: &Devices, kind: &str, part: Option<&str>) -> Result<Value, Stri
     match kind {
         "speaker" => speaker(found, wanted_speaker(part).as_deref())
             .map(|output| json!({"id": output.id, "name": output.name})),
-        "mic" => microphone(found, wanted("BORMO_MIC", "mic", part).as_deref()).map(input_json),
+        "mic" => microphone(found, wanted_microphone(part).as_deref()).map(input_json),
         _ => loopback_json(found, part),
     }
 }
@@ -68,6 +68,11 @@ fn loopback_json(found: &Devices, part: Option<&str>) -> Result<Value, String> {
 /// Выход, выбранный явно; None - по умолчанию.
 pub fn wanted_speaker(part: Option<&str>) -> Option<String> {
     wanted("BORMO_SPEAKER", "speaker", part)
+}
+
+/// Микрофон, выбранный явно; None - по умолчанию.
+pub fn wanted_microphone(part: Option<&str>) -> Option<String> {
+    wanted("BORMO_MIC", "mic", part)
 }
 
 /// Устройство, выбранное явно: параметром, переменной окружения или запомненное.
@@ -118,7 +123,7 @@ pub fn speaker<'a>(found: &'a Devices, part: Option<&str>) -> Result<&'a Output,
 }
 
 /// Микрофон: part - часть имени или id, None - по умолчанию.
-fn microphone<'a>(found: &'a Devices, part: Option<&str>) -> Result<&'a Input, String> {
+pub fn microphone<'a>(found: &'a Devices, part: Option<&str>) -> Result<&'a Input, String> {
     let microphones = || found.inputs.iter().filter(|input| !input.loopback);
     if let Some(part) = part {
         // сначала настоящие входы: PulseAudio отдаёт монитор выхода раньше входа той же карты, и

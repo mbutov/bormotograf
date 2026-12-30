@@ -6,6 +6,10 @@
 //! Частоту и каналы пересчитывает сервер: помощник просит моно с нужной
 //! частотой.
 
+mod input;
+
+pub use input::InputControls;
+
 use std::collections::VecDeque;
 use std::ffi::CString;
 use std::os::unix::net::UnixStream;
@@ -68,13 +72,18 @@ fn socket_path() -> PathBuf {
     runtime.join("native")
 }
 
+fn socket() -> Result<UnixStream, String> {
+    let path = socket_path();
+    UnixStream::connect(&path).map_err(|e| format!("{NO_SERVER}: {}: {e}", path.display()))
+}
+
+fn cookie() -> Option<Vec<u8>> {
+    pulseaudio::cookie_path_from_env().and_then(|path| std::fs::read(path).ok())
+}
+
 /// Подключение к серверу.
 fn connect() -> Result<Client, String> {
-    let path = socket_path();
-    let socket =
-        UnixStream::connect(&path).map_err(|e| format!("{NO_SERVER}: {}: {e}", path.display()))?;
-    let cookie = pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok());
-    Client::new_unix(c"bormotograf", socket, cookie).map_err(|e| format!("{NO_SERVER}: {e}"))
+    Client::new_unix(c"bormotograf", socket()?, cookie()).map_err(|e| format!("{NO_SERVER}: {e}"))
 }
 
 fn text(value: &CString) -> String {

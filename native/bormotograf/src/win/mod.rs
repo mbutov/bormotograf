@@ -4,6 +4,7 @@
 //! (build.rs).
 
 mod aec;
+mod input;
 mod wasapi;
 
 use crate::listen::Source;
@@ -22,6 +23,11 @@ pub const LISTEN_SUPPORTED: bool = false;
 /// Выход для `play`: device или выход по умолчанию.
 pub fn sink(rate: u32, device: Option<&str>) -> Result<Box<dyn Sink>, String> {
     Ok(Box::new(wasapi::Playback::open(rate, device)?))
+}
+
+/// Выключатель и громкость входа id.
+pub fn input_controls(id: &str) -> Result<Box<dyn crate::microphone::Controls>, String> {
+    Ok(Box::new(input::InputControls::open(id)?))
 }
 
 pub fn listen_source(_rate: u32, _output: bool) -> Result<Box<dyn Source>, String> {
