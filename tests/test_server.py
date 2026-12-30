@@ -507,7 +507,9 @@ class DetachTest(unittest.TestCase):
             fake = Path(tmp) / "bormotograf"  # вместо сторожа: пишет своего родителя
             fake.write_text(f"#!/bin/sh\nsleep 0.3\necho $PPID > {seen}\n")
             fake.chmod(0o755)
-            with mock.patch.dict("os.environ", {"BORMO_MODELS": tmp, "BORMO_NATIVE": str(fake)}):
+            # hosted - без Бормотограф.app: в macOS подмена попала бы в настоящее приложение
+            with mock.patch.dict("os.environ", {"BORMO_MODELS": tmp, "BORMO_NATIVE": str(fake)}), \
+                    mock.patch("bormotograf.system.native.hosted", list):
                 server._spawn()
             for _ in range(50):
                 if seen.exists() and seen.read_text().strip():
