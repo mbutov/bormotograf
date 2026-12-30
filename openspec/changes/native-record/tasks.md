@@ -11,7 +11,7 @@
 - [x] 1.6 Вопросы, настройки, остановка; проверка - tests/test_record.py
 - [x] 1.7 `bormo stop`; проверка - cargo test
 - [x] 1.8 Удалить замещённое на Python; проверка - import-linter, все тесты
-- [ ] 1.9 Проверка в Linux X11 и Wayland, macOS и Windows: настоящая запись,
+- [x] 1.9 Проверка в Linux X11 и Wayland, macOS и Windows: настоящая запись,
   её расшифровка, `bormo stop`
 - [x] 1.10 docs/index.md, docs/changes.md, llms.txt, SKILL.md; проверка -
   сборка сайта
