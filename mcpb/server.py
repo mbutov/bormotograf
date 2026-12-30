@@ -2,6 +2,7 @@
 
 import sys
 
-from bormotograf.mcp import serve
+from bormotograf.cli import main
 
-sys.exit(serve())
+sys.argv[1:] = ["mcp"]
+main()

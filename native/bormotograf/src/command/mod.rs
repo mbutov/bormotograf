@@ -1,10 +1,10 @@
-//! Команды bormo (#236). Разбор ключей - cli/mod.rs, команды, которые ещё на Python, -
-//! cli/python.rs.
+//! Команды bormo (#236). Разбор ключей - cli/mod.rs.
 
 pub mod agents;
 mod check;
 mod devices;
 pub mod failure;
+mod mcp;
 pub mod notice;
 mod output;
 pub mod people;
@@ -71,14 +71,10 @@ impl<'a> Options<'a> {
     }
 }
 
-/// Выполнить команду; None - она ещё на Python.
-pub fn run(
-    entry: &'static Entry,
-    name: &str,
-    options: Options,
-) -> Option<Result<ExitCode, String>> {
+/// Выполнить команду.
+pub fn run(entry: &'static Entry, name: &str, options: Options) -> Result<ExitCode, String> {
     let done = |result: Result<(), String>| result.map(|()| ExitCode::SUCCESS);
-    Some(match name {
+    match name {
         "say" => done(say::run(entry, options)),
         "chat" => done(phrases::chat(entry, options)),
         "live" => done(phrases::live(entry, options)),
@@ -87,6 +83,7 @@ pub fn run(
         "serve" => serve(entry, options),
         "record" => record::run(entry, options),
         "stop" => done(stop::run()),
+        "mcp" => mcp::run(entry),
         "transcribe" => done(transcribe::run(entry, options)),
         "speakers" => done(people::show(options)),
         "name" => done(people::name(options)),
@@ -98,8 +95,8 @@ pub fn run(
             agents::run(entry, options);
             Ok(ExitCode::SUCCESS)
         }
-        _ => return None,
-    })
+        _ => Err(format!("нет команды {name}")),
+    }
 }
 
 fn serve(entry: &Entry, options: Options) -> Result<ExitCode, String> {

@@ -3,15 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use serde_json::json;
-
 use super::Options;
 use super::transcribe::{ensure_readable, explained};
 use crate::disk;
 use crate::ear::segmenter::{Heard, Segmenter};
 use crate::ear::{FRAME, RATE};
 use crate::entry::Entry;
-use crate::fetch::{Failure, reply};
 use crate::serve::engines::Engines;
 use crate::speakers::records::{self, Voices};
 use crate::speakers::reference::Reference;
@@ -191,21 +188,12 @@ fn speech(sound: &[f32]) -> Vec<Vec<f32>> {
         .collect()
 }
 
-/// Команда `transcript ФАЙЛ`: расшифровка ли это. У неё есть отпечатки голосов или каждая строка - с
-/// отметкой времени; спрашивает MCP-сервер, чтобы `name` не правила посторонний текст (#138).
-pub fn check(args: &[String]) -> Result<(), String> {
-    let [path] = args else {
-        return Err("transcript: нужен один файл".into());
-    };
-    let path = Path::new(path);
+/// Расшифровка ли это: у неё есть отпечатки голосов или каждая строка - с отметкой времени.
+/// Спрашивает MCP-сервер, чтобы `name` не правила посторонний текст (#138).
+pub fn is_transcript(path: &Path) -> Result<bool, String> {
     // отпечатки - только этой расшифровки: по одному имени подошёл бы и чужой файл
-    let found = match records::path(path).exists() {
+    match records::path(path).exists() {
         true => Ok(true),
         false => read(path).map(|text| transcript::is_transcript(&text)),
-    };
-    reply(
-        found
-            .map(|is_transcript| json!({"transcript": is_transcript}))
-            .map_err(Failure::Refused),
-    )
+    }
 }

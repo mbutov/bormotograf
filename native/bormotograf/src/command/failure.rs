@@ -1,18 +1,15 @@
 //! Непойманная ошибка команды: в errors.log каталога bormo и подсказка, как сообщить (#166).
 //!
 //! Записывается только место в коде: в самом сообщении мог оказаться текст фразы. Журнал читает
-//! `bormo report`. Ошибки команд, которые ещё на Python, записывает команда
-//! `bormotograf failure КОМАНДА`: трассировка - из stdin, ответ - путь журнала.
+//! `bormo report`.
 
-use std::io::Read;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
-use crate::entry::Entry;
 use crate::stream::now;
-use crate::{clock, models, personal, platform, terminal};
+use crate::{clock, models, platform, terminal};
 
 /// Столько последних ошибок хранить.
 const KEEP: usize = 20;
@@ -33,20 +30,6 @@ pub fn record_panics(version: &str, command: &str) {
             recorded.unwrap_or_default()
         ));
     }));
-}
-
-/// Команда `failure`: ошибка команды на Python.
-pub fn run(args: &[String]) -> Result<(), String> {
-    let [command] = args else {
-        return Err("failure: нужна КОМАНДА".into());
-    };
-    let mut trace = Vec::new();
-    let read = std::io::stdin().read_to_end(&mut trace);
-    read.map_err(|e| e.to_string())?;
-    let trace = personal::redact(&String::from_utf8_lossy(&trace));
-    let path = record(&entry(&Entry::load()?.version, command, &trace));
-    println!("{}", path.map_err(|e| e.to_string())?.display());
-    Ok(())
 }
 
 fn entry(version: &str, command: &str, trace: &str) -> Value {

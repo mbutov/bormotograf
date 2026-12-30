@@ -18,6 +18,15 @@ pub fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_default()
 }
 
+/// Путь, где ~ - домашний каталог.
+pub fn from_home(path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) if rest.starts_with(['/', '\\']) => home().join(&rest[1..]),
+        _ => path.into(),
+    }
+}
+
 /// Домашний каталог, как он назван и без ссылок (/home/u -> /mnt/hdd/home/u); длинный - раньше.
 fn homes() -> Vec<String> {
     let home = home();
@@ -148,5 +157,13 @@ mod tests {
             format!("~{MAIN_SEPARATOR}a{MAIN_SEPARATOR}b.txt")
         );
         assert_eq!(short_path(Path::new("нет/b.txt")), "нет/b.txt");
+    }
+
+    #[test]
+    fn tilde_is_home() {
+        let home = home();
+        assert_eq!(from_home("~"), home);
+        assert_eq!(from_home("~/calls"), home.join("calls"));
+        assert_eq!(from_home("~u/calls"), Path::new("~u/calls"));
     }
 }

@@ -10,14 +10,12 @@ from pathlib import Path
 
 from commandline import VERSION, bormo
 
-from bormotograf import handlers
-
 DOCS = Path(__file__).resolve().parents[1] / "docs" / "index.md"
 SITE = "https://mbutov.github.io/bormotograf/"
 OPTION = re.compile(r"^  (?:(-\w), )?(--[\w-]+)", re.M)
 
-IN_HELPER = ("say", "chat", "live", "transcribe", "speakers", "name", "voices", "devices", "check", "serve", "setup",
-             "update", "agents", "report", "record", "stop", "help", "man")  # их выполняет сам помощник
+COMMANDS = {"say", "chat", "live", "transcribe", "speakers", "name", "voices", "devices", "check", "serve", "setup",
+             "update", "agents", "report", "record", "stop", "help", "man", "mcp"}
 
 
 def text_of(*argv, **more):
@@ -32,7 +30,7 @@ def commands():
 
 class HelpTest(unittest.TestCase):
     def test_every_command_listed(self):
-        self.assertEqual(set(commands()), {*handlers.COMMANDS, *IN_HELPER})
+        self.assertEqual(set(commands()), COMMANDS)
 
     def test_every_option_in_docs(self):
         """Ключ, которого нет в документации, - забыли описать."""

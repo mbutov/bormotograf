@@ -1,14 +1,13 @@
 """Командная строка: ключи разбирает помощник, команды - без звука и моделей."""
 
-import sys
 import unittest
 from unittest import mock
 
-from commandline import parsed, run
+from commandline import run
 from fakeprograms import Machine
 from hubserver import HubServer, catalog, hub, web
 
-from bormotograf import cli, handlers
+from bormotograf import cli
 from bormotograf.core import helper
 
 
@@ -71,26 +70,11 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(run("speak", "текст")[0], 2)
 
 
-class DispatchTest(unittest.TestCase):
-    def test_every_handler_is_command(self):
-        for name in handlers.COMMANDS:
-            self.assertEqual(parsed(name)[0], name)
-
+class EntryTest(unittest.TestCase):
     def test_entry_waits_for_helper(self):
         """Ctrl+C в Windows получают все процессы окна: точка входа ждёт, пока помощник закончит."""
         process = mock.Mock(wait=mock.Mock(side_effect=[KeyboardInterrupt, KeyboardInterrupt, 7]))
         self.assertEqual(cli._wait(process), 7)
-
-    def test_unexpected_error_is_recorded_by_handler(self):
-        request = '{"values": {}, "recorded": "bormo mcp"}'
-        with mock.patch.object(sys, "argv", ["handlers", "mcp", request]), \
-                mock.patch.object(handlers, "run", side_effect=ValueError("сбой")), \
-                mock.patch("traceback.print_exc"), \
-                mock.patch("bormotograf.core.helper.record_failure", return_value=None) as record, \
-                mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit_:
-            handlers.main()
-        self.assertEqual(exit_.exception.code, 1)
-        self.assertEqual(record.call_args.args[0], "bormo mcp")
 
 
 if __name__ == "__main__":

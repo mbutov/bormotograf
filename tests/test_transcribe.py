@@ -12,7 +12,6 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 import golden
 import numpy as np
@@ -295,47 +294,6 @@ class SpeakersTest(Files):
         self.assertRegex(self.bormo.ok("voices", "--add", "Я", str(ten)), r"^голос 'Я' запомнен: \d+ с речи, "
                                                                           r"записей у него 1$")
         self.assertEqual(list(self.reference()), ["Я"])
-
-
-@unittest.skipUnless(daemon.available(), "нет помощника с подменёнными устройствами")
-class TranscriptTest(unittest.TestCase):
-    """Расшифровка ли это: MCP-сервер спрашивает, прежде чем `name` исправит файл (#138)."""
-
-    def setUp(self):
-        self.folder = daemon.temporary(self)
-        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.folder / "home")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def is_transcript(self, name, text):
-        from bormotograf.core import helper
-
-        path = self.folder / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-        return helper.ask("transcript", str(path), timeout=20)["transcript"]
-
-    def test_by_lines(self):
-        cases = {"звонок.txt": ("[00:00:01] Говорящий 1: привет\n\n[00:01:02] да\n", True),
-                 "bom.txt": ("\ufeff[00:00:01] Говорящий 1: привет\n", True),
-                 "live.txt": ("[10:00:00 собеседник] здравствуйте\n", True),
-                 "два.txt": ("== a.mkv\n[00:00:01] привет\n== b.mkv\n[00:00:02] да\n", True),
-                 "config.yaml": ("name: prod\ncurrent-context: prod\n", False),
-                 "статья.md": ("[1] Иванов: статья\n", False),
-                 "пустой.txt": ("", False)}
-        for name, (text, expected) in cases.items():
-            self.assertEqual(self.is_transcript(name, text), expected, name)
-
-    def test_prints_of_same_named_record_do_not_count(self):
-        """Отпечатки расшифровки calls/meeting.md не делают расшифровкой project/meeting.md."""
-        records = self.folder / "home" / "voices" / "records"
-        records.mkdir(parents=True)
-        real = (self.folder / "calls" / "meeting.md").resolve()
-        name = f"meeting-{hashlib.sha1(str(real).encode()).hexdigest()[:8]}.json"
-        (records / name).write_text("{}", encoding="utf-8")
-        plain = "current-context: prod\n"  # --plain: отметок времени нет, а отпечатки есть
-        self.assertFalse(self.is_transcript("project/meeting.md", plain))
-        self.assertTrue(self.is_transcript("calls/meeting.md", plain))
 
 
 if __name__ == "__main__":

@@ -140,7 +140,8 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
   (портал Wayland), rtrb, libc, rusty_aac, rubato, serde, futures, mio,
   fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
   libopus, ogg и sonora (подавитель эха WebRTC AEC3) - BSD, libloading - ISC,
-  загрузка моделей: ureq - MIT или Apache 2.0, rustls и ring - Apache 2.0 и ISC.
+  загрузка моделей: ureq - MIT или Apache 2.0, rustls и ring - Apache 2.0 и ISC,
+  MCP-сервер: rmcp - Apache 2.0, tokio - MIT.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
@@ -1865,8 +1866,8 @@ bormo report --open --idea --title="..." --goal="..." --now="..."
 
 Ошибка:
 
-* Если команда bormo упала с ошибкой, которой не ждали (трассировка Python),
-  она записывается в `errors.log` в каталоге bormotograf, последние 20.
+* Если команда bormo упала с ошибкой, которой не ждали, она записывается в
+  `errors.log` в каталоге bormotograf, последние 20.
   bormo пишет, куда записал, и предлагает `bormo report`.
 * `bormo report` собирает отчёт в файл Markdown: версии bormo, помощника,
   Python и системы, фоновый процесс, устройства звука, какие модели
@@ -1944,17 +1945,17 @@ uv sync
   команды и ключи, справка, `man`: командную строку разбирает помощник.
   [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
   точка входа, она его запускает.
-* [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) -
-  MCP-сервер, он ещё на Python: его запускает помощник.
 * [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command) -
-  команды bormo, кроме `mcp`: что они печатают и чем заканчиваются, сообщение
-  о новой версии, журнал ошибок;
+  команды bormo: что они печатают и чем заканчиваются, сообщение о новой
+  версии, журнал ошибок;
   [record](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/record) -
   запись звонка: вопросы и настройки, звук, экраны, портал Wayland, ffmpeg,
   [stop.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/command/stop.rs) -
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
   [agents](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/agents) -
   скилл и MCP-сервер в агентах,
+  [mcp](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/mcp) -
+  сам MCP-сервер `bormo mcp`: инструменты поверх команд bormo,
   [update](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/update) -
   установка новой версии через uv,
   [report](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/report) -
@@ -2005,8 +2006,6 @@ uv sync
 * [microphone](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/microphone) -
   выключатель и громкость микрофона (`bormotograf input`): `say --mute-mic`,
   `--mic-gain system` и возврат после сбоя.
-* [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
-  MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
 * [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models) -
   модели (`bormotograf model`): где они лежат, откуда скачиваются и что с ними
   делать после загрузки; перечень с закреплёнными версиями и суммами -
@@ -2082,10 +2081,9 @@ openspec init --scope global --tools claude
 функций.
 Слои сверху вниз:
 
-* верх `bormotograf` - вход: `cli` (точка входа), `handlers` (команды),
-  `mcp` (MCP-сервер);
+* верх `bormotograf` - вход: `cli` (точка входа);
 * `voice` - голоса Silero: `speech`, `silero`, `stress`;
-* `core` - основа: `helper`, `programs`.
+* `core` - основа: `helper`.
 
 Модули одного пакета могут импортировать друг друга, но не по кругу.
 Слои и запрет циклов записаны контрактами import-linter в `pyproject.toml`

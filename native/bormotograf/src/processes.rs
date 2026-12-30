@@ -179,7 +179,7 @@ pub mod tests {
             ("bormo", "python3|/home/u/.local/bin/bormo|mcp"),
             ("bormo.exe", r"C:\Users\u\.local\bin\bormo.exe|mcp"),
             ("python3", "python3|-m|bormotograf|mcp"),
-            ("python3", "python3|-P|-m|bormotograf.handlers|mcp|{}"),
+            ("python3", "python3|-P|-m|bormotograf.cli|mcp"),
         ] {
             assert!(process(1, 0, program, line).is_mcp(), "{line}");
         }

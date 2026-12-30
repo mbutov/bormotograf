@@ -231,7 +231,11 @@ mod tests {
         assert_eq!(sweep(), 0); // хозяин жив - вернёт сам
         assert!(!done.exists());
         drop(mark); // упал
-        assert_eq!(sweep(), 1);
+        // процесс, который в этот миг запускает соседний тест, до exec держит копию замка отметки
+        let mut tries = 0..100;
+        while sweep() == 0 && tries.next().is_some() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(done.exists());
         assert_eq!(home.join(FOLDER).read_dir().unwrap().count(), 0);
 

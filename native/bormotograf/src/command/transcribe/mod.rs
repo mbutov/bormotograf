@@ -7,7 +7,7 @@
 //! * target.rs - куда пишется расшифровка.
 
 mod report;
-mod target;
+pub mod target;
 
 use std::path::{Path, PathBuf};
 

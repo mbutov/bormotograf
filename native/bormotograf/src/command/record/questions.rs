@@ -3,6 +3,8 @@
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
+use crate::personal;
+
 const YES: [&str; 4] = ["y", "yes", "д", "да"];
 /// т - n в русской раскладке.
 const NO: [&str; 4] = ["n", "no", "т", "нет"];
@@ -82,7 +84,8 @@ impl<R: BufRead, W: Write> Questions<R, W> {
         let mut offered = saved.unwrap_or(usual);
         loop {
             let answer = self.ask("\nКаталог для записей", &offered.to_string_lossy())?;
-            let folder = std::path::absolute(from_home(&answer)).map_err(|e| e.to_string())?;
+            let folder =
+                std::path::absolute(personal::from_home(&answer)).map_err(|e| e.to_string())?;
             // обычный каталог bormo создаст сам
             if folder == usual || folder.is_dir() {
                 return Ok(folder);
@@ -93,17 +96,6 @@ impl<R: BufRead, W: Write> Questions<R, W> {
             ));
             offered = usual;
         }
-    }
-}
-
-/// Путь, где ~ - домашний каталог.
-fn from_home(path: &str) -> PathBuf {
-    match path.strip_prefix('~') {
-        Some("") => std::env::home_dir().unwrap_or_default(),
-        Some(rest) if rest.starts_with(['/', '\\']) => {
-            std::env::home_dir().unwrap_or_default().join(&rest[1..])
-        }
-        _ => path.into(),
     }
 }
 
@@ -167,13 +159,5 @@ pub mod tests {
         // сохранённого каталога больше нет: предложить обычный
         assert_eq!(ask("\n\n", Some(&missing)), (usual.clone(), 1));
         std::fs::remove_dir_all(home).unwrap();
-    }
-
-    #[test]
-    fn tilde_is_home() {
-        let home = std::env::home_dir().unwrap();
-        assert_eq!(from_home("~"), home);
-        assert_eq!(from_home("~/calls"), home.join("calls"));
-        assert_eq!(from_home("~u/calls"), Path::new("~u/calls"));
     }
 }

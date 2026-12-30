@@ -1,19 +1,14 @@
 """Обратная связь (#166): журнал ошибок, отчёт без личного, форма задачи."""
 
-import io
 import json
-import os
 import sys
 import unittest
 import urllib.parse
-from contextlib import redirect_stderr
 from pathlib import Path
-from unittest import mock
 
 from fakeprograms import Machine
 from test_agents import shared, skill
 
-from bormotograf import handlers
 from bormotograf.core import helper
 from tests import fakedevices
 
@@ -31,44 +26,6 @@ class ReportCase(unittest.TestCase):
 
     def errors(self):
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
-
-
-class ErrorsLogTest(ReportCase):
-    """Команды, которые ещё на Python: их непойманные ошибки записывает помощник."""
-
-    def crash(self, error):
-        err = io.StringIO()
-        request = json.dumps({"values": {"text": ["тайна"]}, "recorded": "bormo say <текст>"})
-        with mock.patch.object(handlers, "run", side_effect=error), \
-                mock.patch.dict(os.environ, self.machine.env), \
-                mock.patch("sys.argv", ["handlers", "say", request]), \
-                redirect_stderr(err), self.assertRaises(SystemExit) as exit_:
-            handlers.main()
-        return exit_.exception.code, err.getvalue()
-
-    def test_unexpected_error_recorded(self):
-        code, said = self.crash(RuntimeError(f"сломалось в {self.home}"))
-        self.assertEqual(code, 1)
-        self.assertIn("RuntimeError: сломалось", said)  # трассировка - и в терминал
-        self.assertIn(f"записана в {self.log}; сообщить разработчику - bormo report", said)
-        (entry,) = self.errors()
-        self.assertEqual(entry["command"], "bormo say <текст>")
-        self.assertIn("RuntimeError: сломалось в ~\n", entry["traceback"])
-        self.assertNotIn("тайна", json.dumps(entry, ensure_ascii=False))
-
-    def test_user_message_not_recorded(self):
-        code, _ = self.crash(SystemExit("нет такого голоса"))
-        self.assertEqual(code, "нет такого голоса")
-        self.assertFalse(self.log.exists())
-
-    def test_without_helper_error_is_not_hidden(self):
-        with mock.patch.object(helper, "required", side_effect=SystemExit("нет помощника")):
-            self.assertIsNone(helper.record_failure("bormo stop", "след"))
-
-    def test_keeps_last(self):
-        self.log.write_text("".join(f'{{"command": {number}}}\n' for number in range(KEPT + 5)), encoding="utf-8")
-        self.crash(RuntimeError("последняя"))
-        self.assertEqual([entry["command"] for entry in self.errors()], [*range(6, KEPT + 5), "bormo say <текст>"])
 
 
 class BuildTest(ReportCase):

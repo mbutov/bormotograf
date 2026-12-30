@@ -30,7 +30,7 @@ dependencies = [
     # синтезируют ("no frontend available")
     "sherpa-onnx-core==1.13.8",
     "numpy",
-    # нативный помощник на Rust (native/): команды bormo, кроме mcp, звук и модели; версия - та же
+    # нативный помощник на Rust (native/): команды bormo, звук и модели; версия - та же
     # (#104)
     "bormotograf-native==0.23.0",
 ]
@@ -103,8 +103,7 @@ type = "layers"
 containers = ["bormotograf"]
 # сверху вниз; ":" - одного слоя: могут импортировать друг друга, но без циклов
 layers = [
-    "cli : handlers",
-    "mcp",
+    "cli",
     # обработка: Silero
     "voice",
     # основа

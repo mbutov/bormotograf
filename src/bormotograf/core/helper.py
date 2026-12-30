@@ -8,11 +8,10 @@ import sys
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
-from .. import PACKAGE_DIR, installed_version
+from .. import PACKAGE_DIR, __version__
 
 NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит, не играет "
              "звук и не скачивает модели - переустановите bormotograf")
-FAILURE_S = 30  # запись ошибки: дольше не ждать
 KILLED = -9  # код процесса, снятого сигналом KILL
 ENTRY = "BORMO_ENTRY"  # для помощника: откуда запущен bormo (entry.rs)
 LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
@@ -61,29 +60,10 @@ def packages_dir():
 def environment():
     """Окружение помощника, который выполняет команду bormo или говорит с фоновым процессом."""
     found = library()
-    entry = {"version": installed_version(), "program": os.path.abspath(sys.argv[0]), "python": sys.executable,
+    entry = {"version": __version__, "program": os.path.abspath(sys.argv[0]), "python": sys.executable,
              "pid": os.getpid(), "package": str(PACKAGE_DIR), "packages": str(packages_dir()),
              "library": found and str(found)}
     return {**os.environ, ENTRY: json.dumps(entry)}
-
-
-def run(*args):
-    """Выполнить команду помощника; её сообщения - в stderr этого процесса."""
-    sys.stderr.flush()  # помощник пишет в тот же поток
-    return subprocess.run([str(required()), *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          env=environment(), check=False)
-
-
-def record_failure(command, trace):
-    """Записать непойманную ошибку в errors.log; путь журнала или None: журнал не должен сам ронять команду.
-
-    command - командная строка без текста и личного; личное из трассировки уберёт помощник."""
-    try:
-        done = subprocess.run([str(required()), "failure", command], input=trace.encode("utf-8", "replace"),
-                              capture_output=True, env=environment(), timeout=FAILURE_S, check=False)
-    except (SystemExit, OSError, subprocess.SubprocessError):
-        return None
-    return done.stdout.decode("utf-8", "replace").strip() or None
 
 
 def error(stderr, code):

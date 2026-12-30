@@ -67,4 +67,4 @@ jobs:
       - run: uv run --no-sync bormo --help
       - run: uv run --no-sync bormo --version
       - run: uv run --no-sync python -m unittest discover -s tests
-      - run: uv run --no-sync python -c "import bormotograf.voice.silero, bormotograf.voice.speech, bormotograf.mcp"
+      - run: uv run --no-sync python -c "import bormotograf.voice.silero, bormotograf.voice.speech, bormotograf.cli"

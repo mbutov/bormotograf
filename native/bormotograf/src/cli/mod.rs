@@ -1,14 +1,12 @@
 //! Командная строка bormo: разбор ключей, справка, man и запуск команд (#236).
 //!
 //! Помощник, запущенный под именем `bormo`, - это сама команда bormo. Точка входа пакета
-//! bormotograf (cli.py) только находит его и запускает. Команды, которые ещё на Python,
-//! помощник запускает сам, с уже разобранными ключами (python.rs).
+//! bormotograf (cli.py) только находит его и запускает.
 
 mod commands;
 mod help;
 mod man;
 mod parse;
-mod python;
 mod recorded;
 mod rules;
 mod table;
@@ -120,10 +118,7 @@ fn execute(call: &Call) -> Result<ExitCode, String> {
     if name != "mcp" {
         man::refresh(&entry.program, &entry.version);
     }
-    if let Some(done) = command::run(entry, name, Options(&call.values)) {
-        return done;
-    }
-    python::hand_over(entry, call)
+    command::run(entry, name, Options(&call.values))
 }
 
 fn show_help(command: Option<&Command>) {

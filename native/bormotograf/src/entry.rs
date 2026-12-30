@@ -10,6 +10,8 @@ use serde::Deserialize;
 use sha1::Digest;
 
 pub const VARIABLE: &str = "BORMO_ENTRY";
+/// Модуль Python - точка входа команды bormo.
+pub const COMMAND_LINE: &str = "bormotograf.cli";
 /// Цифр в отпечатке окружения.
 const PRINT_DIGITS: usize = 12;
 

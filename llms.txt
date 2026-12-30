@@ -317,8 +317,7 @@ devices` - какие устройства по умолчанию, при не�
 ## Исходный код
 
 - [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli):
-  команды и ключи, справка;
-  [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) - MCP-сервер, он ещё на Python.
+  команды и ключи, справка.
 - [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command):
   `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`, `check`, `devices`, `setup`, `update`, `agents`, `report`, `stop`;
   [record](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/record) - запись звонка: звук, экраны, вопросы и настройки.
@@ -336,7 +335,7 @@ devices` - какие устройства по умолчанию, при не�
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
 - [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear):
   живой звук в фоновом процессе: нарезка на фразы, подавитель эха, перебивание.
-- [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py):
+- [mcp](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/mcp):
   MCP-сервер `bormo mcp`.
 - [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py):
   голоса Silero, отдельный процесс Python с torch.

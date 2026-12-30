@@ -1,4 +1,4 @@
-//! Терминал: ширина, вывод, Ctrl+C.
+//! Терминал: ширина и вывод.
 
 use std::io::Write;
 
@@ -49,20 +49,4 @@ fn measured() -> Option<usize> {
         GetConsoleScreenBufferInfo(output, &mut info).ok()?;
     }
     usize::try_from(info.srWindow.Right - info.srWindow.Left + 1).ok()
-}
-
-/// Ctrl+C и закрытие окна оставить запущенной отсюда команде: она прибирает за собой, а этот
-/// процесс ждёт её. SetConsoleCtrlHandler(None, true) не годится: этот запрет наследуется.
-#[cfg(windows)]
-pub fn leave_interrupt_to_child() {
-    use windows::Win32::System::Console::SetConsoleCtrlHandler;
-    use windows::core::BOOL;
-
-    extern "system" fn handled(_event: u32) -> BOOL {
-        true.into()
-    }
-    // SAFETY: обработчик - функция без состояния, живёт всё время процесса.
-    unsafe {
-        let _ = SetConsoleCtrlHandler(Some(handled), true);
-    }
 }

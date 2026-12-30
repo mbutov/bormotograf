@@ -44,7 +44,10 @@ base64 = "0.23.1"
 bzip2 = "0.6.1"
 tar = { version = "0.4.47", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
-
+# MCP-сервер `bormo mcp` (#236): официальный SDK протокола
+rmcp = { version = "3.17.1", default-features = false, features = ["server", "transport-io"] }
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+tokio-util = { version = "0.7", default-features = false }
 # вызовы системы; местное время - во всех трёх
 libc = "0.2"
 

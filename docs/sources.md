@@ -59,6 +59,9 @@ description: "Модели, библиотеки и статьи, на кото�
   и замки общего кэша моделей Hugging Face; до 0.23.0 - и скачивание моделей.
 * [ureq](https://github.com/algesten/ureq),
   [rustls](https://github.com/rustls/rustls) - скачивание моделей в помощнике.
+* [rmcp](https://github.com/modelcontextprotocol/rust-sdk) - официальный SDK
+  протокола [MCP](https://modelcontextprotocol.io/specification/) для Rust: на нём
+  сервер `bormo mcp`.
 * [SoundCard](https://github.com/bastibe/SoundCard) - микрофон и динамики в
   Linux, Windows и macOS, запись того, что играет на выходе, - в Linux и
   Windows.

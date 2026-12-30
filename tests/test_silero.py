@@ -3,6 +3,7 @@
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -12,10 +13,11 @@ from unittest import mock
 from fakeprograms import Machine
 from hubserver import HubServer, ask, catalog, hub, web
 
-from bormotograf.core import helper, programs
+from bormotograf.core import helper
 from bormotograf.voice import silero
 from tests.answering import Voice
 
+SILERO = [sys.executable, "-P", "-m", silero.__name__]
 # голос "говорит" по 480 отсчётов на букву; print - как у настоящих torch и ruaccent, которые пишут в stdout
 TORCH = """
 import os
@@ -70,13 +72,13 @@ class ProcessTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def voice(self, name="xenia"):
-        voice = Voice(programs.python(silero.__name__, "--model", str(self.model), "--voice", name))
+        voice = Voice([*SILERO, "--model", str(self.model), "--voice", name])
         self.addCleanup(voice.engine.close)
         return voice
 
     def test_failure_told_in_utf8(self):
         """Причину сбоя помощник читает в UTF-8, какой бы ни была кодировка консоли."""
-        line = programs.python(silero.__name__, "--model", "нет-модели.pt", "--voice", "xenia")
+        line = [*SILERO, "--model", "нет-модели.pt", "--voice", "xenia"]
         with mock.patch.dict(os.environ, PYTHONIOENCODING="cp1251"):
             done = subprocess.run(line, stdin=subprocess.DEVNULL, capture_output=True, check=False)
         self.assertNotEqual(done.returncode, 0)
