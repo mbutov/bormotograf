@@ -24,12 +24,12 @@ import tarfile
 import tempfile
 import threading
 import time
-import urllib.request
 from collections import namedtuple
 from pathlib import Path
 
+from . import fetch
+
 RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
-DOWNLOAD_TIMEOUT_S = 60  # столько ждать ответа и очередного куска: зависшее соединение не держит команду вечно
 
 # Модель на Hugging Face: репозиторий, коммит, нужные файлы; name - каталог или
 # файл в релизе sherpa-onnx на GitHub (запасной источник и прежнее место),
@@ -183,55 +183,16 @@ def home():
     return path
 
 
-def offline():
-    """HF_HUB_OFFLINE=1: не обращаться к сети ни за чем, брать только скачанное."""
-    from huggingface_hub import constants
-
-    return bool(constants.HF_HUB_OFFLINE)
-
-
-def urlopen(url, timeout):
-    """urllib с проверкой сертификата средствами ОС (truststore), как у huggingface_hub.
-
-    Python в Windows берёт только корни, уже лежащие в хранилище системы, а Windows докачивает
-    недостающие при первой проверке своими средствами: на свежей системе HF не открывался (#94).
-    """
-    import ssl
-
-    import truststore
-
-    return urllib.request.urlopen(url, timeout=timeout, context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
-
-
 LONG = "один раз, может занять несколько минут"  # чтобы долгая загрузка не казалась зависанием
 
 
 def download(url, target, sha256=None):
     """Скачать url в target с ходом загрузки в stderr; sha256 - сверить, не совпала - OSError."""
-    if offline():
+    if fetch.offline():
         raise SystemExit(f"нет модели {url.rsplit('/', 1)[-1]}, а HF_HUB_OFFLINE=1 запрещает сеть: "
                          f"скачать - bormo setup без HF_HUB_OFFLINE")
     print(f"скачиваю {url} - {LONG}", file=sys.stderr, flush=True)
-    tty = sys.stderr.isatty()
-    with urlopen(url, DOWNLOAD_TIMEOUT_S) as src, open(target, "wb") as out:
-        total = int(src.headers.get("Content-Length") or 0)
-        shown = total >= 1 << 20  # мелкий файл - мгновенно, а "0 / 0 МБ" ничего не говорит
-        done = tenth = 0
-        while chunk := src.read(1 << 20):
-            out.write(chunk)
-            done += len(chunk)
-            if shown and tty:  # в терминале - на месте
-                print(f"\r  {done >> 20} / {total >> 20} МБ", end="", file=sys.stderr, flush=True)
-            elif shown and done * 10 // total > tenth:  # агенту, в журнал фонового процесса - строкой на 10%
-                tenth = done * 10 // total
-                print(f"  {done >> 20} / {total >> 20} МБ", file=sys.stderr, flush=True)
-        if shown and tty:
-            print(file=sys.stderr)
-    if total and done != total:  # связь оборвалась: http.client отдаёт короткий ответ без ошибки
-        raise OSError(f"загрузка {url} оборвалась: получено {done} из {total} байт")
-    if sha256 and _sha256(target) != sha256:
-        raise OSError(f"{url}: контрольная сумма не совпала с закреплённой - файл подменён или перезалит, "
-                      f"bormo его не возьмёт")
+    fetch.file(url, target, sha256)
 
 
 @contextlib.contextmanager
@@ -299,22 +260,9 @@ def _file(path, url):
     return path
 
 
-def hf_cache():
-    from huggingface_hub import constants
-
-    return Path(constants.HF_HUB_CACHE)
-
-
 def _cached(model):
     """Каталог модели в кэше HF, если все нужные файлы на месте, иначе None."""
-    from huggingface_hub import snapshot_download
-    from huggingface_hub.errors import LocalEntryNotFoundError
-
-    try:
-        path = Path(snapshot_download(model.repo, revision=model.revision, allow_patterns=model.files,
-                                      cache_dir=hf_cache(), local_files_only=True))
-    except (LocalEntryNotFoundError, OSError, ValueError):
-        return None
+    path = fetch.hub_snapshot(model.repo, model.revision)
     return path if complete(path, model) else None
 
 
@@ -330,87 +278,6 @@ def complete(path, model):
         elif not (path / f).is_file():
             return False
     return True
-
-
-def _git_blob_sha1(data):
-    import hashlib
-
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-
-
-def _sha256(path):
-    import hashlib
-
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 20):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def import_legacy(model, legacy, remote=None):
-    """Переложить файлы модели из прежнего каталога в кэш HF без скачивания.
-
-    Берутся только файлы, совпавшие по хешу с репозиторием (LFS - sha256,
-    прочие - git blob sha1); раскладка - как у huggingface_hub: blobs/<etag> и
-    ссылка из snapshots/<коммит>/<путь>, без поддержки ссылок (Windows) - сам
-    файл в snapshots. Файл не перемещается, а связывается жёсткой ссылкой (на
-    другом диске - копируется): прежний каталог цел, пока модель не собрана в
-    кэше целиком. remote - список RepoFile (для проверки без сети).
-    Возвращает число перенесённых файлов.
-    """
-    from huggingface_hub import HfApi
-    from huggingface_hub.file_download import are_symlinks_supported, repo_folder_name
-    from huggingface_hub.utils import filter_repo_objects
-
-    if remote is None:
-        remote = [f for f in HfApi().list_repo_tree(model.repo, revision=model.revision, recursive=True)
-                  if hasattr(f, "blob_id")]
-    remote = list(filter_repo_objects(remote, allow_patterns=model.files, key=lambda f: f.path))
-    cache = hf_cache() / repo_folder_name(repo_id=model.repo, repo_type="model")
-    links = are_symlinks_supported(hf_cache())
-    moved = 0
-    for item in remote:
-        local = legacy if legacy.is_file() else legacy / item.path
-        if legacy.is_file() and item.path != legacy.name or not local.is_file():
-            continue
-        if item.lfs:
-            etag, same = item.lfs.sha256, local.stat().st_size == item.size and _sha256(local) == item.lfs.sha256
-        else:
-            etag, same = item.blob_id, _git_blob_sha1(local.read_bytes()) == item.blob_id
-        if not same:
-            continue
-        pointer = cache / "snapshots" / model.revision / item.path
-        if pointer.exists():
-            continue
-        pointer.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            if links:
-                blob = cache / "blobs" / etag
-                blob.parent.mkdir(parents=True, exist_ok=True)
-                if not blob.exists():
-                    _link_or_copy(local, blob)
-                os.symlink(os.path.relpath(blob, pointer.parent), pointer)
-            else:
-                _link_or_copy(local, pointer)
-        except FileExistsError:  # переносит другой процесс
-            continue
-        moved += 1
-    return moved
-
-
-def _link_or_copy(source, target):
-    tmp = target.with_name(f"{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        os.link(source, tmp)
-    except OSError:
-        shutil.copyfile(source, tmp)
-    try:
-        if target.exists():
-            raise FileExistsError(target)
-        os.replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 HF_RETRY_S = 3600  # HF не ответил - час не пробовать, брать модели из каталога bormotograf
@@ -440,34 +307,27 @@ def _from_hf(model):
     marker = _hf_down_marker()
     if _hf_down_recently() and complete(legacy, model):
         return None
-    from huggingface_hub import constants, snapshot_download
-
-    if constants.HF_HUB_OFFLINE:  # HF_HUB_OFFLINE=1 - только то, что уже скачано
+    if fetch.offline():  # HF_HUB_OFFLINE=1 - только то, что уже скачано
         return None
+    if not legacy.exists():
+        print(f"скачиваю {model.repo} с Hugging Face - {LONG}", file=sys.stderr, flush=True)
     try:
-        # недоступный HF библиотека переспрашивает с паузами полминуты - сначала быстрый запрос
-        url = f"{constants.ENDPOINT}/api/models/{model.repo}/revision/{model.revision}"
-        urlopen(urllib.request.Request(url, method="HEAD"), 10).close()
-        if legacy.exists():
-            moved = import_legacy(model, legacy)
-            print(f"# {model.name}: в кэш Hugging Face перенесено файлов - {moved}", file=sys.stderr, flush=True)
-        else:
-            print(f"скачиваю {model.repo} с Hugging Face - {LONG}", file=sys.stderr, flush=True)
-        path = Path(snapshot_download(model.repo, revision=model.revision, allow_patterns=model.files,
-                                      cache_dir=hf_cache()))
-    except Exception as e:  # нет сети, HF закрыт или недоступен - запасной источник  # noqa: BLE001
-        print(f"# Hugging Face недоступен: {type(e).__name__}: {str(e)[:200]}", file=sys.stderr, flush=True)
+        imported = fetch.hub(model.repo, model.revision, model.files, legacy if legacy.exists() else None)
+    except OSError as e:  # нет сети, HF закрыт или недоступен - запасной источник
+        print(f"# Hugging Face недоступен: {str(e)[:200]}", file=sys.stderr, flush=True)
         try:
             marker.touch()
         except OSError:
             pass
         return None
+    if imported:
+        print(f"# {model.name}: в кэш Hugging Face перенесено файлов - {imported}", file=sys.stderr, flush=True)
     marker.unlink(missing_ok=True)
     if legacy.is_dir():
         shutil.rmtree(legacy, ignore_errors=True)
     elif legacy.exists():
         legacy.unlink(missing_ok=True)
-    return path
+    return fetch.hub_snapshot(model.repo, model.revision)
 
 
 def _model_dir(model):
@@ -476,7 +336,7 @@ def _model_dir(model):
         return path
     legacy = home() / model.name
     if legacy.is_dir() and not complete(legacy, model):
-        if offline():  # недокачанное не удалять: скачать заново всё равно нельзя
+        if fetch.offline():  # недокачанное не удалять: скачать заново всё равно нельзя
             raise SystemExit(f"модель {model.name} скачана не полностью, а HF_HUB_OFFLINE=1 запрещает сеть: "
                              f"докачать - bormo setup без HF_HUB_OFFLINE")
         shutil.rmtree(legacy, ignore_errors=True)  # недокачанный - заново

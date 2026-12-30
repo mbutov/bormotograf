@@ -11,7 +11,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf.system import native
+from bormotograf.core import helper
 from bormotograf.voice import engine, piper, stt
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,7 +152,7 @@ class LibraryTest(unittest.TestCase):
         self.assertIn("голос не загрузился", str(stop.exception))
 
     def test_no_helper(self):
-        with mock.patch.object(native, "path", return_value=None), self.assertRaises(SystemExit) as stop:
+        with mock.patch.object(helper, "path", return_value=None), self.assertRaises(SystemExit) as stop:
             engine.command("synth")
         self.assertIn("переустановите", str(stop.exception))
 

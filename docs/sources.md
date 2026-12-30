@@ -55,8 +55,10 @@ description: "Модели, библиотеки и статьи, на кото�
   [настройкам](https://webrtc.googlesource.com/src/+/refs/heads/main/api/audio/echo_canceller3_config.h)
   первые секунды он подстраивается: поэтому начало ответа агента отсеивается ещё
   и по тексту.
-* [huggingface_hub](https://github.com/huggingface/huggingface_hub) - скачивание
-  моделей и общий кэш Hugging Face.
+* [huggingface_hub](https://github.com/huggingface/huggingface_hub) - раскладка
+  и замки общего кэша моделей Hugging Face; до 0.23.0 - и скачивание моделей.
+* [ureq](https://github.com/algesten/ureq),
+  [rustls](https://github.com/rustls/rustls) - скачивание моделей в помощнике.
 * [SoundCard](https://github.com/bastibe/SoundCard) - микрофон и динамики в
   Linux, Windows и macOS, запись того, что играет на выходе, - в Linux и
   Windows.

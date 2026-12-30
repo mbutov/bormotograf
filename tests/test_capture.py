@@ -15,7 +15,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf.core import models
+from bormotograf.core import helper, models
 from bormotograf.service import hub
 from bormotograf.system import journal, native, remote
 from tests import fakedevices
@@ -148,7 +148,7 @@ class CommandTest(unittest.TestCase):
     HELPER = Path("/x/bormotograf")
 
     def command(self, *args, **kwargs):
-        with mock.patch.object(native, "path", return_value=self.HELPER), \
+        with mock.patch.object(helper, "path", return_value=self.HELPER), \
                 mock.patch.object(native, "hosted", lambda cmd: ["host", *cmd]):
             return hub.capture_command(*args, **kwargs)
 

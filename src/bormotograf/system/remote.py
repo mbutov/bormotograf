@@ -36,7 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..core import models
+from ..core import fetch, models
 from . import native
 from .ssh import SSH
 
@@ -57,6 +57,7 @@ HELPER_DIR = "${XDG_CACHE_HOME:-$HOME/.cache}/bormotograf/helper"
 # помощник bormo, поставленного на той машине `uv tool install`
 INSTALLED = "${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools/bormotograf/lib/python3*/site-packages/bormotograf_native/bormotograf"
 PYPI = "https://pypi.org/pypi/bormotograf-native/{version}/json"
+PYPI_TIMEOUT_S = 30
 WHEEL_TAGS = {("Linux", "x86_64"): "manylinux2014_x86_64", ("Linux", "aarch64"): "manylinux2014_aarch64"}
 
 _helpers = {}  # машина -> путь помощника там, уже проверен в этом процессе
@@ -368,11 +369,9 @@ def _wheel_binary(tag):
 
 
 def _download_wheel_binary(wanted, tag, target):
-    import json
     import tempfile
 
-    with models.urlopen(PYPI.format(version=wanted), 30) as response:
-        files = json.load(response)["urls"]
+    files = fetch.json_from(PYPI.format(version=wanted), PYPI_TIMEOUT_S)["urls"]
     match = [f for f in files if tag in f["filename"]]
     if not match:
         raise SystemExit(f"--ssh: на PyPI нет помощника bormotograf-native {wanted} для {tag}")

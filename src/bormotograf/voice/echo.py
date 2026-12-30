@@ -34,9 +34,7 @@ class EchoCanceller:
     """
 
     def __init__(self):
-        helper = native.path()
-        if helper is None:
-            raise SystemExit(native.NO_HELPER)
+        helper = native.required()
         self.engine = engine.Engine([str(helper), "echo"], "подавитель эха", engine.PHRASE_BYTE_S, AEC_ANSWER_S)
 
     def process(self, mic, ref):

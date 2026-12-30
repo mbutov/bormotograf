@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.helper import error as helper_error
 from ..system import native
 
 LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
@@ -45,9 +46,7 @@ def library():
 
 def command(name, **options):
     """Команда помощника name с библиотекой и параметрами: noise_w=1 - это --noise-w 1."""
-    helper = native.path()
-    if helper is None:
-        raise SystemExit(native.NO_HELPER)
+    helper = native.required()
     cmd = [str(helper), name, "--library", str(library())]
     for key, value in options.items():
         cmd += [f"--{key.replace('_', '-')}", str(value)]
@@ -146,7 +145,7 @@ class Engine:
         errors = self.errors
         code = self._stop(keep_errors=True)
         errors.seek(0)
-        reason = f"модель не ответила за {self.late:.0f} с" if self.late else native.helper_error(errors.read(), code)
+        reason = f"модель не ответила за {self.late:.0f} с" if self.late else helper_error(errors.read(), code)
         errors.close()
         raise SystemExit(f"{self.what}: {reason}")
 
@@ -204,4 +203,4 @@ def lines(cmd, audio, what):
             proc.stdout.close()
         if code:
             errors.seek(0)
-            raise SystemExit(f"{what}: {native.helper_error(errors.read(), code)}")
+            raise SystemExit(f"{what}: {helper_error(errors.read(), code)}")

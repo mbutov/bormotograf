@@ -38,6 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import PACKAGE_DIR
+from ..core import helper
 
 NAME = "bormotograf"
 TAP_NAME = "звук выхода (process tap)"
@@ -46,28 +47,16 @@ APP_ID = "io.github.mbutov.bormotograf"
 NOTICE = "# внимание: "  # строка помощника для пользователя: сменился выход, вынут микрофон (#247)
 STDERR_DRAIN_S = 1  # дочитать stderr вышедшего помощника: в последних строках - причина
 ICON = PACKAGE_DIR / "assets" / "Bormotograf.icns"
-NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит и не играет "
-             "звук - переустановите bormotograf")
 
 
 def path():
     """Путь к помощнику или None."""
-    override = os.environ.get("BORMO_NATIVE")
-    if override:
-        return None if override == "off" else Path(override)
-    try:
-        from bormotograf_native import EXECUTABLE
-    except ImportError:  # помощника нет в этой системе
-        return None
-    return EXECUTABLE if EXECUTABLE.is_file() else None
+    return helper.path()
 
 
 def required():
     """Путь к помощнику; нет его - SystemExit."""
-    helper = path()
-    if helper is None:
-        raise SystemExit(NO_HELPER)
-    return helper
+    return helper.required()
 
 
 @functools.cache
@@ -332,14 +321,6 @@ def capture_command(journal, name, source):
     """Команда помощника: источник source (source_args или remote.source_args) - в журнал звука (#235)."""
     command = [str(required()), "capture", "--journal", str(journal), "--name", name, *source]
     return command if source[0] == "remote" else hosted(command)  # разрешения нужны только своим устройствам
-
-
-def helper_error(stderr, code):
-    """Причина сбоя помощника из его stderr, без приставки "помощник: "."""
-    lines = [line.strip() for line in stderr.decode("utf-8", errors="replace").splitlines() if line.strip()]
-    if not lines:
-        return f"помощник bormotograf вышел с кодом {code}"
-    return lines[-1].removeprefix("помощник: ")
 
 
 class TapDevice:

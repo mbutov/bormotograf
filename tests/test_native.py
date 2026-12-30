@@ -10,7 +10,7 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf.core import models  # noqa: F401 - до подмены sys.platform: urllib в macOS импортирует своё
+from bormotograf.core import helper, models  # noqa: F401 - до подмены sys.platform: urllib в macOS импортирует своё
 from bormotograf.system import audio, native
 
 HELPER = """#!{python}
@@ -154,7 +154,7 @@ class AppTest(unittest.TestCase):
             return real_run(cmd, *args, **kwargs)
 
         for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
-                        mock.patch.object(native, "path", return_value=self.helper),
+                        mock.patch.object(helper, "path", return_value=self.helper),
                         mock.patch.object(native, "app_root", return_value=self.root / "support"),
                         mock.patch.object(native.subprocess, "run", side_effect=run)):
             patcher.start()
@@ -216,7 +216,7 @@ class AppTest(unittest.TestCase):
             native.app.cache_clear()
             self.assertIsNone(native.app())
             self.assertEqual(native.hosted(["ffmpeg"]), ["ffmpeg"])
-        native.path.return_value = None
+        helper.path.return_value = None
         native.app.cache_clear()
         self.assertIsNone(native.app())
 
@@ -245,7 +245,7 @@ class MicRecorderTest(unittest.TestCase):
         self.app = Path("/x/Бормотограф.app/Contents/MacOS/bn")
         for patcher in (mock.patch.object(native.sys, "platform", "darwin"),
                         mock.patch.dict(os.environ, {}, clear=False),
-                        mock.patch.object(native, "path", return_value=self.helper),
+                        mock.patch.object(helper, "path", return_value=self.helper),
                         mock.patch.object(native, "app", return_value=self.app)):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -280,7 +280,7 @@ class MicRecorderTest(unittest.TestCase):
         self.assertEqual(self.command(out)[-2:], ["--loopback", "--follow-default"])
 
     def test_without_helper(self):
-        native.path.return_value = None
+        helper.path.return_value = None
         with self.assertRaises(SystemExit) as caught:
             audio.Device("73", "HECATE").recorder(samplerate=16000)
         self.assertIn("bormotograf-native", str(caught.exception))

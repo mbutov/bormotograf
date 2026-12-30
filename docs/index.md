@@ -134,12 +134,13 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 
 Остальные библиотеки ограничений не добавляют:
 
-* sherpa-onnx, huggingface_hub - Apache 2.0.
+* sherpa-onnx - Apache 2.0.
 * PyAV (только в macOS, запись `bormo record`) - BSD.
 * Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
   windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
   rubato, serde, futures, mio, fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
-  libopus, ogg и sonora (подавитель эха WebRTC AEC3) - BSD, libloading - ISC.
+  libopus, ogg и sonora (подавитель эха WebRTC AEC3) - BSD, libloading - ISC,
+  загрузка моделей: ureq - MIT или Apache 2.0, rustls и ring - Apache 2.0 и ISC.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
@@ -1513,11 +1514,17 @@ MCP-сервер - `bormo agents --install-mcp` (см. [Подключение M
 (transformers, faster-whisper и др.): одна и та же модель не скачивается дважды.
 
 * Версии моделей закреплены, обновление `bormo` не подменяет их молча.
-  Файлы не с Hugging Face (Silero, детектор речи, запасные архивы с GitHub)
-  сверяются с закреплёнными контрольными суммами:
+  У каждого скачанного файла сверяется контрольная сумма, у файлов не с Hugging
+  Face (Silero, детектор речи, запасные архивы с GitHub) - закреплённая в `bormo`:
   подменённый или перезалитый файл `bormo` не возьмёт.
+* Прерванная загрузка продолжается с того же места, и после обрыва связи, и при
+  следующем запуске.
 * Зеркало Hugging Face - переменная `HF_ENDPOINT`,
   например `HF_ENDPOINT=https://hf-mirror.com`.
+  Зеркалу с доступом по ключу - `HF_TOKEN`: ключ отправляется только ему, самому
+  Hugging Face - нет.
+* Прокси - из переменных `HTTPS_PROXY` и `NO_PROXY`, а если их нет, из настроек
+  Windows или macOS.
 * `HF_HUB_OFFLINE=1` - не обращаться к сети, брать только скачанное,
   в том числе не с Hugging Face.
 * Если Hugging Face недоступен,

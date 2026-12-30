@@ -1,9 +1,10 @@
-"""Перенос моделей из прежнего каталога в кэш Hugging Face без скачивания."""
+"""Каталог моделей: откуда берутся, что считается скачанным, запасные источники; сама загрузка - test_fetch.py."""
 
 import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -13,58 +14,22 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from hubserver import HubServer
+
 from bormotograf.core import models
 
 
-def remote_file(path, data, lfs):
-    blob = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
-    info = SimpleNamespace(sha256=hashlib.sha256(data).hexdigest()) if lfs else None
-    return SimpleNamespace(path=path, size=len(data), blob_id=blob, lfs=info)
+class LegacyTest(unittest.TestCase):
+    """Прежний каталог моделей bormo и недоступный Hugging Face."""
 
-
-class ImportLegacyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        self.cache = self.root / "hf"
-        patcher = mock.patch.object(models, "hf_cache", return_value=self.cache)
+        patcher = mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.root / "hf")})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
         self.model = models.HfModel("voice", "org/voice", "c0ffee", ["voice.onnx", "tokens.txt", "data/**"], "tts")
-
-    def test_matching_files_linked_others_left_for_download(self):
-        legacy = self.root / "voice"
-        (legacy / "data").mkdir(parents=True)
-        (legacy / "voice.onnx").write_bytes(b"old model")  # в HF другая версия
-        (legacy / "tokens.txt").write_bytes(b"a 1\n")
-        (legacy / "data" / "ru_dict").write_bytes(b"dict")
-        (legacy / "script.sh").write_bytes(b"echo")  # не из списка файлов модели
-        remote = [remote_file("voice.onnx", b"new model", True), remote_file("tokens.txt", b"a 1\n", False),
-                  remote_file("data/ru_dict", b"dict", True), remote_file("script.sh", b"echo", False)]
-        self.assertEqual(models.import_legacy(self.model, legacy, remote), 2)
-        snapshot = self.cache / "models--org--voice" / "snapshots" / "c0ffee"
-        self.assertEqual((snapshot / "tokens.txt").read_bytes(), b"a 1\n")
-        self.assertEqual((snapshot / "data" / "ru_dict").read_bytes(), b"dict")
-        self.assertFalse((snapshot / "voice.onnx").exists())
-        self.assertFalse((snapshot / "script.sh").exists())
-        self.assertTrue((legacy / "tokens.txt").is_file())  # прежний каталог цел до конца переноса
-        self.assertFalse(models.complete(snapshot, self.model))
-        self.assertEqual(models.import_legacy(self.model, legacy, remote), 0)  # повтор - ничего нового
-        if models.os.name != "nt":
-            blob = (snapshot / "data" / "ru_dict").resolve()
-            self.assertEqual(blob.name, hashlib.sha256(b"dict").hexdigest())
-            self.assertEqual(blob.parent.name, "blobs")
-
-    def test_single_file_model(self):
-        model = models.HfModel("emb.onnx", "org/embeddings", "beef", ["emb.onnx"], "speaker")
-        legacy = self.root / "emb.onnx"
-        legacy.write_bytes(b"weights")
-        remote = [remote_file("emb.onnx", b"weights", True), remote_file("other.onnx", b"x", True)]
-        self.assertEqual(models.import_legacy(model, legacy, remote), 1)
-        snapshot = self.cache / "models--org--embeddings" / "snapshots" / "beef"
-        self.assertEqual((snapshot / "emb.onnx").read_bytes(), b"weights")
-        self.assertTrue(models.complete(legacy, model))
 
     def test_hf_down_uses_complete_legacy_without_network(self):
         legacy_home = self.root / "bormo"
@@ -73,7 +38,7 @@ class ImportLegacyTest(unittest.TestCase):
             (legacy_home / "voice" / name).write_bytes(b"x")
         with mock.patch.dict(os.environ, {"BORMO_MODELS": str(legacy_home)}):
             models._hf_down_marker().touch()
-            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("сеть")):
+            with mock.patch.object(models.fetch, "_run", side_effect=AssertionError("сеть")):
                 self.assertIsNone(models._from_hf(self.model))
 
     def test_hf_down_espeak_from_archive_without_network(self):
@@ -85,7 +50,7 @@ class ImportLegacyTest(unittest.TestCase):
             (archived / name).write_bytes(b"x")
         with mock.patch.dict(os.environ, {"BORMO_MODELS": str(home)}):
             models._hf_down_marker().touch()
-            with mock.patch("urllib.request.urlopen", side_effect=AssertionError("сеть")), \
+            with mock.patch.object(models.fetch, "_run", side_effect=AssertionError("сеть")), \
                     mock.patch.object(models, "_from_hf", side_effect=AssertionError("HF")):
                 self.assertEqual(models.espeak_data(), archived)
 
@@ -113,62 +78,23 @@ class DownloadTest(unittest.TestCase):
         self.assertTrue(tts.SILERO_URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
 
     def test_checksum_mismatch_rejected(self):
-        source = self.root / "model.onnx"
-        source.write_bytes(b"weights")
-        target = self.root / "got"
-        models.download(source.as_uri(), target, hashlib.sha256(b"weights").hexdigest())
-        with self.assertRaises(OSError):
-            models.download(source.as_uri(), target, hashlib.sha256(b"other").hexdigest())
-        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.root / "home")}), \
-                mock.patch.dict(models.SHA256, {"vad.onnx": "0" * 64}):
-            with self.assertRaises(OSError):
-                models._file(models.home() / "vad.onnx", source.as_uri())
-            self.assertEqual(list(models.home().iterdir()), [])  # подменённый файл не остался
-
-    def test_certificates_checked_by_os(self):
-        """Сертификаты проверяет ОС (truststore), как у huggingface_hub, а не только корни в хранилище (#94)."""
-        import truststore
-
-        with mock.patch("urllib.request.urlopen") as urlopen:
-            models.urlopen("https://huggingface.co", 10)
-        self.assertIsInstance(urlopen.call_args.kwargs["context"], truststore.SSLContext)
-        source = self.root / "model.onnx"
-        source.write_bytes(b"weights")
-        models.download(source.as_uri(), self.root / "got")  # и file:// с этим контекстом открывается
-        self.assertEqual((self.root / "got").read_bytes(), b"weights")
-
-    def test_download_progress_without_terminal(self):
-        """Агенту и в журнал фонового процесса - предупреждение и строка на каждые 10%, без \\r."""
-        source = self.root / "model.onnx"
-        source.write_bytes(b"x" * (20 << 20))
-        with mock.patch("sys.stderr", io.StringIO()) as err:
-            models.download(source.as_uri(), self.root / "got")
-        lines = err.getvalue().splitlines()
-        self.assertEqual(lines[0], f"скачиваю {source.as_uri()} - {models.LONG}")
-        self.assertEqual(lines[1:], [f"  {n} / 20 МБ" for n in range(2, 21, 2)])
-        self.assertNotIn("\r", err.getvalue())
-
-    def test_cut_download_is_an_error(self):
-        """Связь оборвалась: http.client отдаёт короткий ответ без ошибки - а это ошибка (#163)."""
-        import contextlib
-        import types
-
-        class Short(io.BytesIO):
-            headers = types.MappingProxyType({"Content-Length": str(2 << 20)})
-
-        with mock.patch.object(models, "urlopen", return_value=contextlib.closing(Short(b"x" * (1 << 20)))), \
-                mock.patch("sys.stderr", io.StringIO()), self.assertRaises(OSError) as e:
-            models.download("https://example.org/model.onnx", self.root / "got")
-        self.assertIn("оборвалась", str(e.exception))
+        with HubServer({"model.onnx": b"weights"}) as server:
+            url, target = f"{server.url}/model.onnx", self.root / "got"
+            models.download(url, target, hashlib.sha256(b"weights").hexdigest())
+            self.assertEqual(target.read_bytes(), b"weights")
+            with self.assertRaises(OSError) as e:
+                models.download(url, target, hashlib.sha256(b"other").hexdigest())
+            self.assertIn("контрольная сумма", str(e.exception))
+            with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.root / "home")}), \
+                    mock.patch.dict(models.SHA256, {"vad.onnx": "0" * 64}):
+                with self.assertRaises(OSError):
+                    models._file(models.home() / "vad.onnx", url)
+                self.assertEqual(list(models.home().iterdir()), [])  # подменённый файл не остался
 
     def test_offline_does_not_download(self):
-        from huggingface_hub import constants
-
-        source = self.root / "model.onnx"
-        source.write_bytes(b"weights")
-        with mock.patch.object(constants, "HF_HUB_OFFLINE", True):
+        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}):
             with self.assertRaises(SystemExit) as e:
-                models.download(source.as_uri(), self.root / "got")
+                models.download("https://example.org/model.onnx", self.root / "got")
         self.assertIn("HF_HUB_OFFLINE", str(e.exception.code))
         self.assertFalse((self.root / "got").exists())
 
@@ -185,7 +111,6 @@ class DownloadTest(unittest.TestCase):
 
     def test_extract_without_data_filter(self):
         """Python до 3.11.4 без filter="data": пути наружу и ссылки отвергаются."""
-        import io
         import tarfile
 
         def archive(*members):
@@ -258,8 +183,9 @@ class ModelRightsTest(unittest.TestCase):
         (self.root / "rel").mkdir()
         with tarfile.open(self.root / "rel" / "model-x.tar.bz2", "w:bz2") as tar:
             tar.add(source, "model-x")
-        with mock.patch.object(models, "home", return_value=self.home), \
-                mock.patch.object(models, "RELEASES", self.root.as_uri()):
+        files = {"rel/model-x.tar.bz2": (self.root / "rel" / "model-x.tar.bz2").read_bytes()}
+        with HubServer(files) as server, mock.patch.object(models, "home", return_value=self.home), \
+                mock.patch.object(models, "RELEASES", server.url):
             path = models._archive("rel", "model-x")
         self.assertEqual(closed_rights(path / "a.onnx"), "")
         self.assertEqual([p.name for p in self.home.iterdir()], ["model-x"])
@@ -329,41 +255,30 @@ class PiperConvertTest(unittest.TestCase):
             self.assertTrue((target / "MODEL_CARD").is_file())
             self.assertEqual([p.name for p in target.parent.iterdir()], ["ru_RU-x-medium"])  # без временных
 
-    def voice_release(self, root, name):
-        """Файлы голоса, как в релизе voices-piper15, и их суммы."""
-        release = root / "release"
-        release.mkdir()
-        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
-                  "phoneme_id_map": {"_": [0], "a": [14]}}
-        files = {f"ru_RU-{name}-medium.onnx": b"model", f"ru_RU-{name}-medium.onnx.json": json.dumps(config).encode(),
-                 f"ru_RU-{name}-medium.MODEL_CARD": b"License: CC0"}
-        for file, data in files.items():
-            (release / file).write_bytes(data)
-        sums = {file: hashlib.sha256(data).hexdigest() for file, data in files.items()}
-        return release, sums
-
     def test_hf_down_voice_from_github(self):
         """HF недоступен - голос из релиза проекта на GitHub, с проверкой сумм (#93)."""
-        with tempfile.TemporaryDirectory() as tmp:
+        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
+                  "phoneme_id_map": {"_": [0], "a": [14]}}
+        files = {"ru_RU-x-medium.onnx": b"model", "ru_RU-x-medium.onnx.json": json.dumps(config).encode(),
+                 "ru_RU-x-medium.MODEL_CARD": b"License: CC0"}
+        sums = {file: hashlib.sha256(data).hexdigest() for file, data in files.items()}
+        model = models.HfModel("piper-ru_RU-x-medium", models.PIPER_REPO, "c0ffee" * 7,
+                               ["ru/ru_RU/x/medium/ru_RU-x-medium.onnx"], None)
+        with tempfile.TemporaryDirectory() as tmp, HubServer(files) as server:
             root = Path(tmp)
-            release, sums = self.voice_release(root, "x")
-            model = models.HfModel("piper-ru_RU-x-medium", models.PIPER_REPO, "c0ffee" * 7,
-                                   ["ru/ru_RU/x/medium/ru_RU-x-medium.onnx"], None)
             with mock.patch.dict(os.environ, {"BORMO_MODELS": str(root / "home")}), \
                     mock.patch.object(models, "_from_hf", return_value=None), \
                     mock.patch.object(models, "espeak_data", return_value=root / "espeak-ng-data"), \
-                    mock.patch.object(models, "VOICES_RELEASE", release.as_uri()), \
+                    mock.patch.object(models, "VOICES_RELEASE", server.url), \
                     mock.patch.dict(models.PIPER_SHA256, {"x": sums["ru_RU-x-medium.onnx"]}), \
                     mock.patch.dict(models.SHA256, {k: v for k, v in sums.items() if not k.endswith(".onnx")}):
-                files = models.piper_files("x", model)
-                self.assertTrue(files.model.read_bytes().startswith(b"model"))
-                self.assertEqual((files.model.parent / "MODEL_CARD").read_text(encoding="utf-8"), "License: CC0")
+                voice = models.piper_files("x", model)
+                self.assertTrue(voice.model.read_bytes().startswith(b"model"))
+                self.assertEqual((voice.model.parent / "MODEL_CARD").read_text(encoding="utf-8"), "License: CC0")
                 self.assertEqual([p.name for p in (root / "home").iterdir()], ["piper"])  # временные удалены
                 # и GitHub недоступен (здесь - подменённый файл): ошибка с причиной, без голоса
-                (release / "ru_RU-x-medium.onnx.json").write_bytes(b"{}")
-                import shutil
-
-                shutil.rmtree(files.model.parent)
+                server.files["ru_RU-x-medium.onnx.json"] = b"{}"
+                shutil.rmtree(voice.model.parent)
                 with self.assertRaises(SystemExit) as e:
                     models.piper_files("x", model)
                 self.assertIn("GitHub", str(e.exception.code))

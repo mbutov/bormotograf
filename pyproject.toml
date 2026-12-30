@@ -32,9 +32,6 @@ dependencies = [
     "numpy",
     # запись bormo record в macOS: H.264 и Opus (avrecord.py); файлы звука читает и пишет помощник (#232)
     "av>=18 ; sys_platform == 'darwin'",
-    "huggingface-hub>=0.34",
-    # сертификаты средствами ОС: в Windows Python сам не докачивает корни в хранилище (#94)
-    "truststore>=0.10",
     # D-Bus без сборки (чистый Python): экран в Wayland - через портал рабочего стола
     "jeepney>=0.8 ; sys_platform == 'linux'",
     # нативный помощник на Rust (native/): звуковые устройства, файлы звука, звук выхода в macOS и

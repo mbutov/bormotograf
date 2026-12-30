@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 from .. import parse_version
-from ..core import models
+from ..core import fetch, models
 from ..core.config import config_path, load_config, save_config
 from ..system import uvtool
 from . import agentscan
@@ -48,8 +48,7 @@ def releases(data):
 
 
 def fetch_versions(timeout=TIMEOUT_S):
-    with models.urlopen(PYPI, timeout) as response:
-        return releases(json.load(response))
+    return releases(fetch.json_from(PYPI, timeout))
 
 
 def _remember(found):

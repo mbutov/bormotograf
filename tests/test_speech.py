@@ -11,7 +11,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
-from bormotograf.system import native
+from bormotograf.core import helper
 from bormotograf.voice.speech import speakable
 from bormotograf.voice.tts import engine_text
 
@@ -57,13 +57,13 @@ class HelperFailureTest(unittest.TestCase):
 
     def test_broken_helper_does_not_cancel_phrase(self):
         with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.object(native, "path", return_value=Path(tmp) / "нет"):
+                mock.patch.object(helper, "path", return_value=Path(tmp) / "нет"):
             text, err = self.read("задач 7")
         self.assertEqual(text, "задач 7")
         self.assertIn("прозвучит как есть", err)
 
     def test_no_helper(self):
-        with mock.patch.object(native, "path", return_value=None), self.assertRaises(SystemExit) as stop:
+        with mock.patch.object(helper, "path", return_value=None), self.assertRaises(SystemExit) as stop:
             speakable("задач 7")
         self.assertIn("переустановите", str(stop.exception))
 

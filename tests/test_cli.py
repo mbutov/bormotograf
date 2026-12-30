@@ -77,7 +77,6 @@ class SetupTest(unittest.TestCase):
                 mock.patch("bormotograf.system.uvtool.ensure_silero", side_effect=record("torch")), \
                 mock.patch("bormotograf.voice.tts.silero_model", side_effect=record("silero")), \
                 mock.patch("bormotograf.core.models.stress", side_effect=record("stress")), \
-                mock.patch("bormotograf.core.models.hf_cache", return_value="hf"), \
                 mock.patch("bormotograf.core.models.home", return_value="home"):
             code, _, err = run("setup", *argv, env=env)
         self.assertEqual(code, 0, err)

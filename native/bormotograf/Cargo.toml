@@ -31,6 +31,12 @@ libloading = "0.9.1"
 sonora = "0.3.0"
 # ключ сторожа фонового процесса (#235)
 getrandom = "0.4.4"
+# загрузка моделей (#235): сертификаты проверяет система, шифрование - ring (aws-lc-rs, с которым ureq
+# по умолчанию, вчетверо больше и требует cmake и nasm)
+ureq = { version = "3.6.1", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring"] }
+sha2 = "0.11.3"
+sha1 = "0.11.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # звук (#224, #232): протокол PulseAudio на Rust, без libpulse - пакет manylinux2014 работает на

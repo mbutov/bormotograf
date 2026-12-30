@@ -16,6 +16,7 @@ import fakedevices
 import numpy as np
 
 from bormotograf.client.server import Relay
+from bormotograf.core import helper
 from bormotograf.system import audio, mute, native
 
 
@@ -429,7 +430,7 @@ class RuntimeDirTest(unittest.TestCase):
                   "или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER): /x/pulse/native\n").encode()
         failed = mock.Mock(returncode=1, stdout=b"", stderr=stderr)
         with mock.patch.object(audio.subprocess, "run", return_value=failed), \
-                mock.patch.object(native, "path", return_value=Path("/x/bormotograf")), \
+                mock.patch.object(helper, "path", return_value=Path("/x/bormotograf")), \
                 self.assertRaises(SystemExit) as caught:
             audio.devices()
         self.assertTrue(str(caught.exception).startswith("нет связи со звуковым сервером"), caught.exception)

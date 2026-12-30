@@ -25,6 +25,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from ..core.helper import error as helper_error
 from ..core.pcm import FRAME, RATE
 
 MACOS_DOC = "https://mbutov.github.io/bormotograf/#live-macos"
@@ -78,16 +79,14 @@ def devices():
     """Перечень устройств от помощника; нет звукового сервера и т.п. - SystemExit с его причиной."""
     from . import native
 
-    helper = native.path()
-    if helper is None:
-        raise SystemExit(native.NO_HELPER)
+    helper = native.required()
     try:
         result = subprocess.run([str(helper), "devices"], capture_output=True, timeout=DEVICES_TIMEOUT_S,
                                 check=False)
     except subprocess.TimeoutExpired:
         raise SystemExit(f"звуковая система не ответила за {DEVICES_TIMEOUT_S} с") from None
     if result.returncode:
-        raise SystemExit(native.helper_error(result.stderr, result.returncode))
+        raise SystemExit(helper_error(result.stderr, result.returncode))
     return parse_devices(result.stdout)
 
 
@@ -256,9 +255,7 @@ def play(audio, rate, spec=None, host=None, stop=None, on_start=None):
         return remote.play(audio, rate, host, stop, on_start)
     from . import native
 
-    helper = native.path()
-    if helper is None:
-        raise SystemExit(native.NO_HELPER)
+    helper = native.required()
     found = devices()
     out = speaker(spec, found)
     samples = (np.clip(np.asarray(audio, dtype=np.float32), -1, 1) * 32767).astype(np.int16)
