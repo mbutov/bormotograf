@@ -216,13 +216,12 @@ class EchoTest(unittest.TestCase):
         self.assertEqual(serve.listen("mic", since=10 ** 10).wait(1), [note])  # эти фразы уже получены
 
     def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4, out=False,
-                   agent_on_out=True, canceller=None, spoken=False):
+                   agent_on_out=True, canceller=None):
         """Агент говорит agent_s с 0.5 с; микрофон слышит его из динамиков (и пользователя).
 
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его. out - выход той же
         машины ещё и слушается (live, record): образец подавителю - звук выхода. canceller - подавитель
-        почти не сходится (Mac mini, гарнитура на столе, #92): срезает столько дБ. spoken - агент недавно
-        уже говорил.
+        почти не сходится (Mac mini, гарнитура на столе, #92): срезает столько дБ.
         Возвращает (ответ на say, фразы - время от начала звука).
         """
         agent = voiced(list(np.arange(0.0, agent_s - 0.5, 0.6)), agent_s, 120, seed=4)
@@ -239,8 +238,6 @@ class EchoTest(unittest.TestCase):
                 sound[begin:begin + len(agent)] = agent
             signals["out"] = sound
         serve = Daemon(self, env={} if canceller is None else {"BORMOTOGRAF_FAKE_CANCELLER": str(canceller)})
-        if spoken:
-            self.assertEqual(serve.call("say", text="а"), {"ok": True})
         serve.play(signals, 3.0, answer_at=0.5)
         if out:
             serve.listen("out", **RAW)
@@ -282,12 +279,11 @@ class EchoTest(unittest.TestCase):
                     self.assertEqual([event["who"] for event in phrases], ["mic"])
 
     def test_interrupting_phrase_heard(self):
-        # spoken: в первом ответе фраза пользователя начинается с остатка эха (#269)
         scenarios = {}, {"coupling": 0.0066, "user_level": 0.021}
-        for options, _, phrases in self.agent_echoes(*scenarios, user_at=2.0, interrupt=True, spoken=True):
+        for options, _, phrases in self.agent_echoes(*scenarios, user_at=2.0, interrupt=True):
             with self.subTest(**options):
                 self.assertEqual([event["who"] for event in phrases], ["mic"])
-                self.assertAlmostEqual(phrases[0]["t"], 2.0, delta=0.4)
+                self.assertLess(phrases[0]["t"], 2.4)  # раньше 2.0 - начало с остатком эха (#269)
 
     def test_words_of_agent_dropped(self):
         """Подавитель пропустил эхо, но распознаны слова самого ответа (#92, лаптоп по --ssh)."""

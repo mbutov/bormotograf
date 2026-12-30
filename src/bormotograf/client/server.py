@@ -500,6 +500,9 @@ def listen(**message):
 
 
 RECONNECT_S = 90  # столько ждать нового рабочего процесса после обрыва
+# Та же фраза, распознанная новым рабочим процессом, начинается не ровно тогда же: отметок часов в журнале
+# уже больше. Две разные фразы так близко не начинаются (#270)
+SAME_PHRASE_S = 0.3
 
 
 def follow(**message):
@@ -530,7 +533,7 @@ def follow(**message):
                     yield event
                     continue
                 who = event.get("who")
-                if who in last and event["t"] <= last[who]:
+                if who in last and event["t"] <= last[who] + SAME_PHRASE_S:
                     continue  # новый рабочий распознал заново то, что уже пришло
                 last[who] = event["t"]
                 yield event

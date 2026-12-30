@@ -143,7 +143,8 @@ class FollowTest(unittest.TestCase):
         calls = []
         first = [{"t": 10.0, "who": "out", "text": "a"}, {"t": 12.0, "who": "out", "text": "b"},
                  {"t": 11.0, "who": "mic", "text": "я"}]  # фраза микрофона распознана позже
-        again = [{"t": 11.0, "who": "mic", "text": "я"}, {"t": 12.0, "who": "out", "text": "b"},
+        # новый рабочий процесс распознал фразы заново: начало - чуть другое (#270)
+        again = [{"t": 11.004, "who": "mic", "text": "я"}, {"t": 12.02, "who": "out", "text": "b"},
                  {"t": 13.0, "who": "mic", "text": "ещё"}]
 
         def listen(**message):
