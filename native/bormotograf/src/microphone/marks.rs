@@ -182,7 +182,9 @@ pub fn words(line: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::disk::tests::temp_dir;
+    #[cfg(unix)]
     use std::cell::RefCell;
 
     #[test]
@@ -201,6 +203,7 @@ mod tests {
         assert_eq!(modern(pactl.to_vec()), pactl);
     }
 
+    #[cfg(unix)]
     fn shell(script: &str) -> Vec<String> {
         ["/bin/sh", "-c", script].map(str::to_owned).to_vec()
     }
