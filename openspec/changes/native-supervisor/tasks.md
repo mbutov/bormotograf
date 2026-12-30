@@ -9,5 +9,5 @@
 - [x] 1.5 Клиент запускает помощника, лишнее в supervisor.py и mute.py
   удалено; проверка - tests/test_server.py, tests/test_stopall.py
 - [x] 1.6 Память и процессы до и после - в design.md
-- [ ] 1.7 Проверка в Linux, macOS и Windows
+- [x] 1.7 Проверка в Linux, macOS и Windows
 - [x] 1.8 docs/index.md, docs/changes.md; проверка - сборка сайта
