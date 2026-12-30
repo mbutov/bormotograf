@@ -18,7 +18,7 @@ pub mod marks;
 mod pieces;
 mod session;
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
@@ -60,11 +60,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
     reply(unheard(&request, sound, &stop).map_err(Failure::Refused))
 }
 
+/// Строка для bormo. Его уже нет - не беда: ответ смолкнет по закрытому stdin.
+fn tell(line: &Value) {
+    let _ = writeln!(std::io::stdout(), "{line}");
+}
+
 /// Ответ - с выключенным микрофоном, если так просили.
 fn unheard(request: &Request, sound: Vec<f32>, stop: &AtomicBool) -> Result<Value, String> {
     let note = |problem: String| {
         eprintln!("# {problem}");
-        println!("{}", json!({"note": problem}));
+        tell(&json!({"note": problem}));
     };
     let mut off = None;
     if request.mute_mic {
@@ -156,7 +161,7 @@ fn answer(request: &Request, sound: Vec<f32>, stop: &AtomicBool) -> Result<Value
     let pieces = pieces.into_iter().map(<[i16]>::to_vec).collect();
     let (player, prompt) = player(request, rate)?;
     let played = session::play(player, pieces, stop, |event| match event {
-        Event::Started => println!("{}", json!({"start": now()})),
+        Event::Started => tell(&json!({"start": now()})),
         Event::Waiting => prompt.iter().for_each(|text| eprintln!("{text}")),
     })?;
     Ok(json!({"played": played}))

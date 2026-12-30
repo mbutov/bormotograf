@@ -7,8 +7,7 @@ import sys
 
 import numpy as np
 
-from bormotograf.system import procs
-from tests import fakedevices, fakemodels
+from tests import fakedevices, fakemodels, processtable
 from tests.daemon import R, temporary, until
 
 COMMAND = [sys.executable, "-m", "bormotograf.cli"]
@@ -79,7 +78,7 @@ class Bormo:
 
         host в macOS - обёртка: она ждёт такую же команду, запущенную от имени приложения."""
         names = names or ("serve", "capture", "ear", "answer", "play", "supervise")
-        return {pid: line for pid, *_, line in procs.processes()
+        return {pid: line for pid, *_, line in processtable.processes()
                 if any(f" {name} " in line.split(" -- ")[0] for name in names) and " host -- " not in line
                 and str(self.tmp) in line}
 

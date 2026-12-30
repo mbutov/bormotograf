@@ -36,6 +36,8 @@ def bormo(*argv, env=None, program="bormo", **known):
     """Запуск помощника командой bormo: то же, что делает cli.py, с подменёнными обработчиками.
 
     known - другие сведения о запущенном bormo: version, python, package, packages."""
+    # stop находит все процессы bormo пользователя, а не только тестовые: остановил бы и настоящий
+    assert argv[:1] != ("stop",) or "--help" in argv, "bormo stop в тестах не запускать"
     with tempfile.TemporaryDirectory() as folder:
         package = Path(folder, "bormotograf")
         package.mkdir()
@@ -44,7 +46,10 @@ def bormo(*argv, env=None, program="bormo", **known):
         entry = {"version": VERSION, "program": str(program), "python": sys.executable, "pid": os.getpid(),
                  "package": str(package), "packages": folder, "library": None,
                  **{name: str(value) for name, value in known.items()}}
-        environment = {"BORMO_NO_UPDATE_CHECK": "1", **clean_environment(env), "PYTHONPATH": folder,
+        # без своих каталогов команда взяла бы настройки, фоновый процесс и модели пользователя
+        own = {"BORMO_MODELS": str(Path(folder, "models")), "XDG_CONFIG_HOME": str(Path(folder, "config")),
+               "BORMO_NO_UPDATE_CHECK": "1"}
+        environment = {**own, **clean_environment(env), "PYTHONPATH": folder,
                        "BORMO_ENTRY": json.dumps(entry)}
         return subprocess.run(["bormo", *argv], executable=str(helper.required()), env=environment,
                               capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_S, check=False)

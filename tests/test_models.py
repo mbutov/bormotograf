@@ -14,7 +14,7 @@ from unittest import mock
 
 from hubserver import REVISION, HubServer, ask, catalog, hub, web
 
-from bormotograf.core import helper, models
+from bormotograf.core import helper
 
 ESPEAK = ("phondata", "phonindex", "phontab", "intonations", "ru_dict", "en_dict", "lang", "voices")
 ASR = ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
@@ -238,20 +238,6 @@ class ModelTest(unittest.TestCase):
         self.assertIn("GitHub", reason)
         self.assertIn("HF_ENDPOINT", reason)
         self.assertEqual(self.left(), [])
-
-
-class WriteJsonTest(unittest.TestCase):
-    @unittest.skipIf(sys.platform == "win32", "права файла - только в Linux и macOS")
-    def test_private_file_owner_only(self):
-        """Ключ доступа и отпечатки голосов: файл только для владельца, без окна с правами по умолчанию (#75)."""
-        import stat
-
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "server.json"
-            models.write_json(path, {"key": "секрет"}, private=True)
-            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"key": "секрет"})
-            self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
 
 
 if __name__ == "__main__":

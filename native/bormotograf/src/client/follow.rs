@@ -6,9 +6,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::Daemon;
 use super::call::{Trouble, checked};
 use super::lines::Lines;
+use super::{Daemon, opening_limit};
 use crate::entry::Entry;
 use crate::stream::now;
 use crate::terminal;
@@ -17,11 +17,6 @@ use crate::terminal;
 const RECONNECT: Duration = Duration::from_secs(90);
 /// Процесс упал ещё раз, пока к нему возвращались, - следующая попытка.
 const AGAIN: Duration = Duration::from_secs(1);
-/// Одно устройство фоновый процесс открывает не дольше: Limits.open в serve/mod.rs, закрытие захвата и
-/// вторая попытка вдвое дольше. Клиент ждёт дольше, иначе ошибка "устройство не открылось" до него
-/// не доходит (#133).
-const OPEN: Duration = Duration::from_secs(60);
-const ANSWER: Duration = Duration::from_secs(10);
 /// Та же фраза, распознанная новым рабочим процессом, начинается не ровно тогда же: отметок часов в
 /// журнале уже больше. Две разные фразы так близко не начинаются (#270).
 const SAME_PHRASE_S: f64 = 0.3;
@@ -126,8 +121,7 @@ impl Phrases {
 /// Подписаться: строки событий и имена устройств.
 fn listen(daemon: &Daemon, message: &Value, sources: usize) -> Result<(Lines, Value), Trouble> {
     let mut lines = Lines::new(daemon.info.send(message)?);
-    let limit = ANSWER + OPEN * u32::try_from(sources.max(1)).unwrap_or(1);
-    let first = lines.next(Some(limit), || ())?;
+    let first = lines.next(Some(opening_limit(sources)), || ())?;
     let first = checked(serde_json::from_slice(&first).map_err(|_| Trouble::Lost)?)?;
     Ok((lines, first["names"].clone()))
 }

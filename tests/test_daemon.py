@@ -6,15 +6,14 @@ import sys
 import unittest
 from pathlib import Path
 
-from bormotograf.core import models
-from bormotograf.system import procs
+from tests import processtable
 from tests.bormo import Bormo
 from tests.daemon import Daemon, available, until
 
 
 def tree(pid):
     """Процесс и все его потомки."""
-    table = [(child, parent) for child, parent, *_ in procs.processes()]
+    table = [(child, parent) for child, parent, *_ in processtable.processes()]
     found = [pid]
     for known in found:
         found += [child for child, parent in table if parent == known]
@@ -34,7 +33,7 @@ class LifeTest(unittest.TestCase):
         self.assertIn(f"фоновый процесс {pid}, ", status := self.bormo.ok("serve", "--status"))
         self.assertIn("выход после 7 мин", status)
         self.assertIn(f"фоновый процесс {pid} остановлен", self.bormo("serve", "--stop").stderr)
-        self.assertFalse(models.pid_alive(pid))
+        self.assertFalse(processtable.pid_alive(pid))
         self.bormo.assert_nothing_left(1)
         done = self.bormo("serve", "--stop")
         self.assertEqual((done.returncode, done.stderr), (0, "фоновый процесс не запущен\n"))
@@ -50,7 +49,7 @@ class LifeTest(unittest.TestCase):
         until(lambda: list((self.bormo.home / "playing").glob("now.*")), 30, self.bormo.helpers)
         for pid in tree(process.pid):
             os.kill(pid, signal.SIGTERM if sys.platform == "win32" else signal.SIGKILL)
-        self.assertTrue(models.pid_alive(self.bormo.server["pid"]))
+        self.assertTrue(processtable.pid_alive(self.bormo.server["pid"]))
         self.assertEqual(self.bormo("serve", "--status").returncode, 0)
 
     @unittest.skipUnless(Path("/proc/self/environ").exists(), "окружение процесса видно только в Linux")

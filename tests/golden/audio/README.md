@@ -1,8 +1,8 @@
 # Эталонные файлы звука
 
 Одна и та же фраза в форматах, которые читает `bormo transcribe` (#232).
-По ним тесты сверяют чтение файлов помощником с PyAV и проверяют сценарии
-спецификации `openspec/changes/native-audio-files/specs/audio-files/spec.md`.
+По ним тесты проверяют сценарии спецификации
+`openspec/specs/audio-files/spec.md`.
 
 Фразы синтезированы `bormo say` (Piper dmitri), чужих голосов и данных нет:
 

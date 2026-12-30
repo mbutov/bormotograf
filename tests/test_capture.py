@@ -1,4 +1,4 @@
-"""Захват звука помощником (`bormotograf capture`, #235): журнал, который он пишет, читает bormo.
+"""Захват звука помощником (`bormotograf capture`, #235): журнал, который он пишет, читает journalreader.py.
 
 Устройства подменены (fakedevices.py), ssh - программой, которая отдаёт блоки `listen`.
 """
@@ -16,11 +16,10 @@ from unittest import mock
 
 import numpy as np
 
-from bormotograf.core import models
-from bormotograf.system import journal, native
-from tests import fakedevices, journalwriter
+from bormotograf.core import helper
+from tests import fakedevices, journalreader, journalwriter, processtable
 
-RATE = journal.CAPTURE_RATE
+RATE = journalreader.CAPTURE_RATE
 # вместо ssh: 2 с звука "той машины", часы которой отстают на час; посреди - сеть зависла на 1 с
 FAR_CLOCK_S = 3600
 FAKE_SSH = f"""
@@ -49,7 +48,7 @@ def wait_for(check, timeout=10):
     return False
 
 
-@unittest.skipUnless(native.path() and fakedevices.supported([native.path()]), "нет помощника bormotograf")
+@unittest.skipUnless(helper.path() and fakedevices.supported([helper.path()]), "нет помощника bormotograf")
 class CaptureTest(unittest.TestCase):
     def setUp(self):
         tmp = Path(tempfile.mkdtemp(prefix="bormo-capture-"))
@@ -71,7 +70,7 @@ class CaptureTest(unittest.TestCase):
     @contextlib.contextmanager
     def capture(self, name, *source):
         """Процесс захвата источника source; закрытый stdin - сигнал закончить."""
-        command = [str(native.path()), "capture", "--journal", str(self.path), "--name", name, *source]
+        command = [str(helper.path()), "capture", "--journal", str(self.path), "--name", name, *source]
         with subprocess.Popen(command, stdin=subprocess.PIPE) as started:
             yield started
             started.stdin.close()
@@ -82,7 +81,7 @@ class CaptureTest(unittest.TestCase):
 
     def read(self, count):
         """Первые count сэмплов журнала."""
-        reader = journal.Reader(self.path)
+        reader = journalreader.Reader(self.path)
         got = []
         self.assertTrue(wait_for(lambda: got.append(reader.read(RATE)) or sum(map(len, got)) >= count),
                         reader.error() or "звука в журнале нет")
@@ -100,7 +99,7 @@ class CaptureTest(unittest.TestCase):
                     got, reader = self.read(RATE)
                     self.assertIsNone(started.poll())
                     self.assertEqual(reader.info()["name"], "имя")
-                    self.assertTrue(models.pid_alive(reader.info()["pid"]))
+                    self.assertTrue(processtable.pid_alive(reader.info()["pid"]))
                     begin = journalwriter.time_of(self.path, 0)
                 np.testing.assert_allclose(got, sound, atol=2 / 32768)
                 self.assertTrue(before - 0.1 < begin < before + 5, begin - before)
@@ -111,7 +110,7 @@ class CaptureTest(unittest.TestCase):
     def test_failed_device(self):
         with self.device("weak") as started:
             started.wait(10)
-            error = journal.Reader(self.path).error()
+            error = journalreader.Reader(self.path).error()
         self.assertIn("захват звука weak прервался: устройство отказало: Слабая", error)
 
     def remote(self, name, how):
@@ -136,7 +135,7 @@ class CaptureTest(unittest.TestCase):
     def test_remote_broken(self):
         with self.remote("u@h: выход", "break") as started:
             started.wait(20)
-            error = journal.Reader(self.path).error()
+            error = journalreader.Reader(self.path).error()
         self.assertEqual(error, "захват звука по ssh с u@h прервался: Connection reset by peer")
 
 

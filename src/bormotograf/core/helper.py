@@ -1,4 +1,4 @@
-"""Где лежит помощник bormotograf (пакет bormotograf-native); что он умеет - в system/native.py."""
+"""Где лежит помощник bormotograf (пакет bormotograf-native) и вызов его команд."""
 
 import importlib.util
 import json

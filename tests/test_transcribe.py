@@ -11,12 +11,12 @@ import signal
 import sys
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import golden
 import numpy as np
 
-from bormotograf.voice import playback
 from tests import audiofiles, daemon, fakemodels
 from tests.bormo import Bormo
 from tests.daemon import until
@@ -145,18 +145,12 @@ class TranscribeTest(Files):
     def test_prompts_of_agent(self):
         """Когда во время записи звучали подсказки агента, распознавание знает (#144)."""
         path = self.file("запись.mka", "call.mka")
-        now = time.time()
-        log = self.bormo.home / "playing" / "log"
-        log.parent.mkdir()
-        log.write_text(f"{now - 100} {now - 98} -\n"  # до записи
-                       f"{now + 10} {now + 13} -\n"  # подсказка во время записи
-                       f"{now + 20} {now + 22} laptop\n", encoding="utf-8")  # на другой машине
-        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.bormo.home)}):
-            playback.save_said(path, now, now + 60)
-            self.assertEqual(self.own(path).stdout, "[00:00:00] файл запись.mka, подсказки 10-13\n")
-            # запись по тому же пути перезаписали, подсказок в ней не было: прежние отметки - не её
-            playback.save_said(path, now + 1000, now + 1060)
-        self.assertEqual(self.own(path).stdout, "[00:00:00] файл запись.mka\n")
+        # отметки record - по имени файла (command/said.rs); что он их пишет, проверяет test_record.py
+        name = hashlib.sha1(str(Path(path).resolve()).encode("utf-8")).hexdigest()[:16]
+        said = self.bormo.home / "said" / f"{name}.json"
+        said.parent.mkdir()
+        said.write_text('{"said": [[10, 13]]}', encoding="utf-8")
+        self.assertEqual(self.own(path).stdout, "[00:00:00] файл запись.mka, подсказки 10-13\n")
 
 
 @unittest.skipUnless(daemon.available(), "нет помощника с подменёнными устройствами")

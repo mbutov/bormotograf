@@ -62,8 +62,12 @@ description: "Модели, библиотеки и статьи, на кото�
 * [SoundCard](https://github.com/bastibe/SoundCard) - микрофон и динамики в
   Linux, Windows и macOS, запись того, что играет на выходе, - в Linux и
   Windows.
-* [PyAV](https://github.com/PyAV-Org/PyAV) - чтение аудио- и видеофайлов,
-  дорожек записи и их названий.
+* [PyAV](https://github.com/PyAV-Org/PyAV) - чтение аудио- и видеофайлов до
+  0.22.0, запись звонка в macOS до 0.23.0.
+* [Matroska](https://www.matroska.org/technical/elements.html),
+  [Opus в Matroska](https://wiki.xiph.org/MatroskaOpus) - файл записи звонка.
+* [Портал ScreenCast](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html) -
+  экраны в сеансе Wayland.
 * [num2words](https://github.com/savoirfairelinux/num2words) - числа словами с
   падежом и родом для синтеза, до 0.21.0; с ним сверено чтение чисел в
   помощнике.
@@ -71,7 +75,7 @@ description: "Модели, библиотеки и статьи, на кото�
   выражения с просмотром вперёд и назад, на них правила чтения текста в
   помощнике.
 * [FFmpeg, устройства](https://ffmpeg.org/ffmpeg-devices.html) - запись звонка:
-  экран через `x11grab` (Linux) и `gdigrab` (Windows), звук через `pulse`.
+  экран через `x11grab` (Linux) и `gdigrab` (Windows).
   В macOS экран пишет помощник bormo через ScreenCaptureKit, без FFmpeg.
   Фильтр `ddagrab` ([фильтры FFmpeg](https://ffmpeg.org/ffmpeg-filters.html))
   проверялся для Windows, но в виртуальной машине без Direct3D не работает.

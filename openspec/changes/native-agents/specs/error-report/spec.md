@@ -14,7 +14,7 @@
 
 #### Scenario: Сбой команды на Python
 
-- **WHEN** `bormo record` кончился непойманной ошибкой
+- **WHEN** `bormo mcp` кончился непойманной ошибкой
 - **THEN** трассировка в errors.log, в stderr - путь журнала и `bormo report`
 
 #### Scenario: Отказ, а не ошибка

@@ -36,7 +36,7 @@ def package(machine, version, body="новый", released=None):
     folder = machine.home.parent / f"package-{version}"
     sums = [f"{known} {hashlib.sha256(text.encode()).hexdigest()}\n" for known, text in (released or {}).items()]
     for path, text in (("skill/SKILL.md", skill(version, body)),
-                       ("commands/released-skills.txt", "# выпуски\n" + "".join(sums))):
+                       ("released-skills.txt", "# выпуски\n" + "".join(sums))):
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text(text, encoding="utf-8", newline="\n")
     return folder
@@ -167,7 +167,7 @@ class AgentsTest(unittest.TestCase):
 
 
 class ReleasedSkillsTest(unittest.TestCase):
-    LISTED = Path(bormotograf.__file__).parent / "commands" / "released-skills.txt"
+    LISTED = Path(bormotograf.__file__).parent / "released-skills.txt"
 
     def test_every_release_listed(self):
         """В списке отпечатков - скилл каждого выпуска с меткой в git (метки есть не в каждой копии репозитория)."""

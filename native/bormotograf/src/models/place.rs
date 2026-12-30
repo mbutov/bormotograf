@@ -190,4 +190,23 @@ mod tests {
         assert!(!complete(&root, &model));
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn journals_only_in_own_folder() {
+        let folder = temp_dir("own");
+        let new = folder.join("new");
+        assert!(is_own(&new) && is_own(&new));
+        // имя заняли ссылкой в свой каталог или файлом
+        let link = folder.join("link");
+        std::os::unix::fs::symlink(&new, &link).unwrap();
+        std::fs::write(folder.join("file"), "").unwrap();
+        assert!(!is_own(&link) && !is_own(&folder.join("file")));
+        std::fs::remove_dir_all(folder).unwrap();
+        // каталог другого пользователя; у root он свой
+        // SAFETY: getuid без условий.
+        if unsafe { libc::getuid() } != 0 {
+            assert!(!is_own(std::path::Path::new("/")));
+        }
+    }
 }

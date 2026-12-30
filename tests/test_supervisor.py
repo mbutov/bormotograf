@@ -4,8 +4,8 @@ import json
 import time
 import unittest
 
-from bormotograf.core import models
-from bormotograf.system import native
+from bormotograf.core import helper
+from tests import processtable
 from tests import supervisorclient as supervisor
 from tests.supervised import Supervised
 
@@ -77,7 +77,7 @@ time.sleep(60)
 """
 
 
-@unittest.skipUnless(native.path(), "нет помощника bormotograf")
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class SupervisorTest(unittest.TestCase):
     """Настоящий сторож (bormotograf supervise), рабочие процессы - из строк выше."""
 
@@ -119,7 +119,7 @@ class SupervisorTest(unittest.TestCase):
         [capture] = json.loads(seen.read_text(encoding="utf-8"))  # захват пережил падение
         self.assertEqual(capture, {"kind": "mic", "spec": None, "host": "ноутбук", "path": str(journal),
                                    "flags": ["raw"], "alive": True})
-        self.assertFalse(models.pid_alive(int((self.sup.home / "capture").read_text())))  # закрыт при выходе
+        self.assertFalse(processtable.pid_alive(int((self.sup.home / "capture").read_text())))  # закрыт при выходе
         self.assertFalse(journal.exists())  # и журнал звука удалён
 
     def test_worker_behind_launcher_not_killed(self):
@@ -158,9 +158,9 @@ class SupervisorTest(unittest.TestCase):
         pid = int(self.runs.read_text())
         self.sup.proc.kill()
         self.sup.proc.wait()
-        while models.pid_alive(pid) and time.time() < deadline:
+        while processtable.pid_alive(pid) and time.time() < deadline:
             time.sleep(0.05)
-        self.assertFalse(models.pid_alive(pid))
+        self.assertFalse(processtable.pid_alive(pid))
 
 
 if __name__ == "__main__":

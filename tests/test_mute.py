@@ -14,14 +14,12 @@ from unittest import mock
 import fakedevices
 import numpy as np
 
-from bormotograf.commands import stopall
 from bormotograf.core import helper
-from bormotograf.system import native
 from tests.answering import play
 from tests.supervised import Supervised
 
 SILENCE = np.zeros(3200, np.float32)  # 0.2 с
-SUPPORTED = fakedevices.supported([native.path()] if native.path() else [])
+SUPPORTED = fakedevices.supported([helper.path()] if helper.path() else [])
 
 
 class Microphone(unittest.TestCase):
@@ -121,7 +119,7 @@ class CrashTest(Microphone):
     def start(self, **options):
         """Помощник играет длинную фразу с выключенным микрофоном."""
         samples = 16000 * 20
-        process = subprocess.Popen([str(native.path()), "answer", "--rate", "16000", "--samples", str(samples),
+        process = subprocess.Popen([str(helper.path()), "answer", "--rate", "16000", "--samples", str(samples),
                                     "--mute-mic"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, **options)
         self.addCleanup(process.wait)
         self.addCleanup(process.stdout.close)
@@ -169,18 +167,12 @@ class CrashTest(Microphone):
         self.assertFalse(self.muted())
         self.assertIsNone(sup.proc.poll())
 
-    def test_stop_unmutes(self):
-        self.kill_helper()
-        with mock.patch("sys.stderr"):
-            stopall._restore_microphones()
-        self.assertEqual((self.muted(), self.marks()), (False, []))
-
 
 @unittest.skipUnless(SUPPORTED and sys.platform != "win32", "подменный ssh - скрипт sh")
 class SshMuteTest(Microphone):
     """--ssh: микрофон той машины; подменный ssh выполняет команду здесь."""
 
-    HOST = ("--ssh", "laptop", "--helper", str(native.path()))
+    HOST = ("--ssh", "laptop", "--helper", str(helper.path()))
 
     def setUp(self):
         super().setUp()

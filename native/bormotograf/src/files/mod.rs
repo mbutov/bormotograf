@@ -14,10 +14,10 @@
 //! строкой в stderr. Протокол внутренний.
 
 mod m4a;
-mod matroska;
+pub mod matroska;
 mod mp3;
 mod mp4;
-mod opus;
+pub mod opus;
 pub mod read;
 pub mod resample;
 mod write;

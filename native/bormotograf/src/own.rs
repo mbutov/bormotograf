@@ -14,6 +14,7 @@ use crate::process;
 
 /// Перечень устройств; дольше - звуковая система зависла.
 const DEVICES: Duration = Duration::from_secs(15);
+const TAP_NAME: &str = "звук выхода (process tap)";
 
 /// Команда этого же помощника.
 pub fn line(args: &[&str]) -> Vec<String> {
@@ -84,6 +85,28 @@ pub fn device(kind: &str, part: Option<&str>) -> Result<Value, String> {
     }
 }
 
+/// Имя устройства - ответа device - и параметры его захвата с частотой rate: команда `mic` или `tap`;
+/// raw - микрофон Windows без обработки драйвера.
+pub fn source(chosen: &Value, rate: u32, raw: bool) -> (String, Vec<String>) {
+    let rate = rate.to_string();
+    if chosen["tap"] == true {
+        let source = ["tap", "--rate", &rate].map(str::to_owned);
+        return (TAP_NAME.into(), source.to_vec());
+    }
+    let text = |field: &str| text_of(&chosen[field]).unwrap_or_default();
+    let mut source = vec!["mic".to_owned(), "--device".into(), text("id")];
+    source.extend(["--rate".to_owned(), rate]);
+    if chosen["loopback"] == true {
+        source.push("--loopback".into());
+        if chosen["follow_default"] == true {
+            source.push("--follow-default".into());
+        }
+    } else if raw {
+        source.push("--raw".into());
+    }
+    (text("name"), source)
+}
+
 /// Помощник на машине host, путь там: в первый раз проверить и, если надо, скопировать.
 pub fn helper_on(host: &str) -> Result<String, String> {
     static KNOWN: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
@@ -98,4 +121,25 @@ pub fn helper_on(host: &str) -> Result<String, String> {
 
 pub fn text_of(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn device_options() {
+        let line = |chosen: &Value, raw| source(chosen, 48000, raw).1.join(" ");
+        let mic = json!({"id": "a", "name": "Гарнитура", "loopback": false});
+        assert_eq!(source(&mic, 48000, false).0, "Гарнитура");
+        assert_eq!(line(&mic, false), "mic --device a --rate 48000");
+        assert_eq!(line(&mic, true), "mic --device a --rate 48000 --raw");
+        let mut out = json!({"id": "b", "name": "", "loopback": true, "follow_default": true});
+        let expected = "mic --device b --rate 48000 --loopback --follow-default";
+        assert_eq!(line(&out, true), expected);
+        out["follow_default"] = false.into();
+        assert_eq!(line(&out, false), "mic --device b --rate 48000 --loopback");
+        assert_eq!(line(&json!({"tap": true}), false), "tap --rate 48000");
+    }
 }

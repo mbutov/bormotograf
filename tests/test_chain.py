@@ -19,15 +19,15 @@ import unittest
 
 import numpy as np
 
-from bormotograf.system import native, procs
-from tests import fakedevices
+from bormotograf.core import helper
+from tests import fakedevices, processtable
 from tests.bormo import Bormo
 from tests.signals import bursts
 
 LINE = re.compile(r"^\[(\d\d:\d\d:\d\d)\] (.+)$")
 
 
-@unittest.skipUnless(native.path() and fakedevices.supported([native.path()]), "нет помощника bormotograf")
+@unittest.skipUnless(helper.path() and fakedevices.supported([helper.path()]), "нет помощника bormotograf")
 class ChainTest(unittest.TestCase):
     def setUp(self):
         # микрофон: вспышка "речи" каждые 2 с, 60 с
@@ -72,7 +72,7 @@ class ChainTest(unittest.TestCase):
 
     def captures(self):
         """Процессы захвата этого теста: журналы - в его каталоге."""
-        return [pid for pid, _, _, line in procs.processes() if " capture " in line and str(self.tmp) in line]
+        return [pid for pid, _, _, line in processtable.processes() if " capture " in line and str(self.tmp) in line]
 
     def journals(self):
         return list(self.tmp.rglob("info.json"))

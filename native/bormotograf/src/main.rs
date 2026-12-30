@@ -38,9 +38,9 @@
 //! * `bormotograf supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА...` - сторож
 //!   фонового процесса bormo: запускает и перезапускает рабочий процесс (команду), держит
 //!   захваты звука (supervise/mod.rs, #235)
-//! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
-//!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
-//!   macos/screen.rs)
+//! * `bormotograf screen [--display N] [--size ШxВ] [--fps N] [--crf N] [--no-cursor]` -
+//!   экран, кадры H.264 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
+//!   macos/blocks.rs)
 //! * `bormotograf play --rate N [--device ID]` - звук кусками из stdin в выход:
 //!   ответ bormo и на этой машине, и с другой (`--ssh`), формат - в play.rs
 //! * `bormotograf listen --rate N [--output]` - Linux: микрофон (с --output -
@@ -96,6 +96,7 @@ mod own;
 mod personal;
 mod platform;
 mod process;
+mod processes;
 mod programs;
 mod remote;
 mod serve;
@@ -174,9 +175,13 @@ pub struct ScreenOptions {
     /// Не больше стольких кадров в секунду.
     pub fps: u32,
     pub cursor: bool,
+    /// Ширина и высота картинки; None - как у экрана.
+    pub size: Option<(usize, usize)>,
+    /// Качество, как crf у x264: меньше - лучше и больше кадры.
+    pub crf: u32,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА [--packages КАТАЛОГ] --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | transcript ФАЙЛ | silero PYTHON ПАКЕТЫ | failure КОМАНДА | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--size ШxВ] [--fps N] [--crf N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА [--packages КАТАЛОГ] --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | transcript ФАЙЛ | silero PYTHON ПАКЕТЫ | failure КОМАНДА | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -240,6 +245,8 @@ fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
         display: 0,
         fps: 15,
         cursor: true,
+        size: None,
+        crf: 23,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -247,6 +254,16 @@ fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
             "--display" => options.display = number("--display", rest.next())?,
             "--fps" => options.fps = number("--fps", rest.next())?,
             "--no-cursor" => options.cursor = false,
+            "--size" => {
+                let size: String = number("--size", rest.next())?;
+                let (width, height) = size.split_once('x').unwrap_or_default();
+                let side = |side: &str| {
+                    side.parse()
+                        .map_err(|_| format!("--size: {size:?}, нужно ШxВ"))
+                };
+                options.size = Some((side(width)?, side(height)?));
+            }
+            "--crf" => options.crf = number("--crf", rest.next())?,
             other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
         }
     }

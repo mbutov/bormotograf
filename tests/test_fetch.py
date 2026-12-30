@@ -11,7 +11,7 @@ from unittest import mock
 
 from hubserver import REVISION, HubServer, ask, catalog, digest, finish, hub, start
 
-from bormotograf.core import helper, models
+from bormotograf.core import helper
 
 BIG = bytes(range(256)) * 4096 * 3  # 3 МБ
 FILES = {"voice.onnx": BIG, "tokens.txt": b"a 1\n", "data/ru_dict": b"dictionary", "data/!v/Alex": b"alex",
@@ -264,16 +264,17 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(self.cache(HF_HOME="~/m"), "h/m/hub")
         self.assertEqual(self.cache(HF_HUB_CACHE="$W/x", W="z"), "z/x")
 
-    def test_home_same_in_helper(self):
-        """Служебный каталог bormo: Python и помощник ищут его в одном месте."""
+    def test_home(self):
+        """Служебный каталог bormo: своя переменная, иначе - каталог кэша пользователя."""
         with tempfile.TemporaryDirectory() as tmp:
-            for env in ({"XDG_CACHE_HOME": tmp, "LOCALAPPDATA": tmp}, {"HOME": tmp, "USERPROFILE": tmp},
-                        {"HOME": tmp, "USERPROFILE": tmp, "XDG_CACHE_HOME": "", "BORMO_MODELS": ""},
-                        {"BORMO_MODELS": tmp}):
+            own = Path(tmp) if sys.platform == "win32" else Path(tmp, ".cache")
+            for env, home in (({"XDG_CACHE_HOME": tmp, "LOCALAPPDATA": tmp}, Path(tmp, "bormotograf")),
+                              ({"HOME": tmp, "LOCALAPPDATA": tmp, "BORMO_MODELS": ""}, own / "bormotograf"),
+                              ({"BORMO_MODELS": tmp}, Path(tmp))):
                 with mock.patch.dict(os.environ, env):
                     for name in {"XDG_CACHE_HOME", "LOCALAPPDATA", "BORMO_MODELS"} - set(env):
                         os.environ.pop(name, None)
-                    self.assertEqual(Path(ask("model", "list")[0]["home"]), models.home(), env)
+                    self.assertEqual(Path(ask("model", "list")[0]["home"]), home, env)
 
 
 if __name__ == "__main__":

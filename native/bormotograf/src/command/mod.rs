@@ -9,9 +9,12 @@ pub mod notice;
 mod output;
 pub mod people;
 mod phrases;
+pub mod record;
 mod report;
+mod said;
 mod say;
 mod setup;
+mod stop;
 mod transcribe;
 pub mod update;
 
@@ -82,6 +85,8 @@ pub fn run(
         "devices" => done(devices::run(options)),
         "check" => done(check::run(entry, options)),
         "serve" => serve(entry, options),
+        "record" => record::run(entry, options),
+        "stop" => done(stop::run()),
         "transcribe" => done(transcribe::run(entry, options)),
         "speakers" => done(people::show(options)),
         "name" => done(people::name(options)),

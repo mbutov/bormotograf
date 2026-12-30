@@ -14,23 +14,12 @@ import fakedevices
 import numpy as np
 
 from bormotograf.core import helper
-from bormotograf.system import audio, native
-from bormotograf.voice import playback
 from tests.answering import PLAY_BUFFER_S, play
 
-
-class ParseTest(unittest.TestCase):
-    def test_parse_helper_json(self):
-        parsed = audio.parse_devices(b'{"outputs": [{"id": "77", "name": "Speakers"}], "inputs": '
-                                     b'[{"id": "77", "name": "Speakers", "loopback": true}, '
-                                     b'{"id": "90", "name": "Mic", "loopback": false}], '
-                                     b'"default_output": "77", "default_input": null}')
-        self.assertEqual(parsed.outputs, (audio.Device("77", "Speakers"),))
-        self.assertEqual(parsed.microphones, (audio.Device("90", "Mic"),))
-        self.assertIsNone(parsed.default_input)
+ANSWER_S = 60
 
 
-@unittest.skipUnless(fakedevices.supported([native.path()] if native.path() else []),
+@unittest.skipUnless(fakedevices.supported([helper.path()] if helper.path() else []),
                      "помощник этой сборки не умеет подменённые устройства")
 class HelperDevicesTest(unittest.TestCase):
     """Перечень, запись и воспроизведение - настоящим помощником на подменённых устройствах (#232)."""
@@ -42,41 +31,38 @@ class HelperDevicesTest(unittest.TestCase):
              ("webcam", "Веб-камера")])
         self.fake.write()
         self.addCleanup(self.fake.cleanup)
-        for patcher in (mock.patch.dict(os.environ, {**self.fake.env, "XDG_CONFIG_HOME": self.fake.path.as_posix()}),
-                        # macOS: без Бормотограф.app - общее приложение не пересобирать из этой сборки помощника
-                        mock.patch.object(native, "app", return_value=None)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        patcher = mock.patch.dict(os.environ, {**self.fake.env, "XDG_CONFIG_HOME": self.fake.path.as_posix()})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         for name in ("BORMO_MIC", "BORMO_SPEAKER"):
             os.environ.pop(name, None)
 
-    def test_devices_from_helper(self):
-        listed = audio.devices()
-        self.assertEqual([d.name for d in listed.outputs], ["Гарнитура", "HDMI"])
-        self.assertEqual([d.name for d in listed.microphones], ["Гарнитура", "Веб-камера"])
-        self.assertEqual(audio.microphone("камера").id, "webcam")
+    def device(self, *asked):
+        """Ответ команды device; отказ - SystemExit."""
+        return helper.ask("device", *asked, timeout=ANSWER_S)
 
     def test_loopback_follows_only_default_output(self):
         """Linux: запись звука выхода идёт за выходом по умолчанию, пока его не выбрали явно (#247)."""
         follows = sys.platform.startswith("linux")
-        found = audio.loopback()
-        self.assertEqual((found.id, found.isloopback, found.follow_default), ("headset.monitor", True, follows))
-        self.assertFalse(audio.loopback("гарнитура").follow_default)
+        found = self.device("loopback")
+        self.assertEqual((found["id"], found["loopback"], found["follow_default"]), ("headset.monitor", True, follows))
+        self.assertFalse(self.device("loopback", "гарнитура")["follow_default"])
         with mock.patch.dict(os.environ, {"BORMO_SPEAKER": "headset"}):
-            self.assertFalse(audio.loopback().follow_default)
+            self.assertFalse(self.device("loopback")["follow_default"])
         config = self.fake.path / "bormotograf" / "config.json"
         config.parent.mkdir()
         config.write_text('{"devices": {"speaker": "headset"}}', encoding="utf-8")
-        self.assertFalse(audio.loopback().follow_default)
+        self.assertFalse(self.device("loopback")["follow_default"])
 
     def test_output_without_loopback(self):
         with self.assertRaises(SystemExit) as error:
-            audio.loopback("hdmi")
+            self.device("loopback", "hdmi")
         self.assertIn("BlackHole", str(error.exception))
 
     def test_unknown_device_lists_inputs(self):
+        self.assertEqual(self.device("mic", "камера")["id"], "webcam")
         with self.assertRaises(SystemExit) as error:
-            audio.microphone("нет-такого")
+            self.device("mic", "нет-такого")
         self.assertIn("нет-такого", str(error.exception))
         self.assertIn("Веб-камера (webcam)", str(error.exception))
 
@@ -85,17 +71,8 @@ class HelperDevicesTest(unittest.TestCase):
         self.fake.default_input = None
         self.fake.write()
         with self.assertRaises(SystemExit) as error:
-            audio.microphone()
+            self.device("mic")
         self.assertIn("нет микрофона", str(error.exception))
-
-    def test_frames_from_input(self):
-        tone = np.sin(np.arange(4800) * 2 * np.pi * 440 / 48000).astype(np.float32) * 0.5
-        self.fake.sound("mic", tone)
-        with audio.microphone().recorder(samplerate=16000) as recorder:
-            joined = np.concatenate([recorder.record(480)[:, 0] for _ in range(10)])
-        self.assertEqual(len(joined), 4800)
-        self.assertGreater(np.abs(joined[:1500]).max(), 0.4)  # 0.1 с тона
-        self.assertEqual(np.abs(joined[1700:]).max(), 0.0)  # потом тишина
 
     def test_play_whole_on_chosen_output(self):
         audio_ = np.full(16000, 0.25, np.float32)
@@ -130,14 +107,13 @@ class HelperDevicesTest(unittest.TestCase):
         """Пока ответ звучит, лежит отметка "сейчас играет"; потом он - в журнале, по которому запись
         звонка узнаёт подсказки."""
         with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.fake.path)}):
-            folder, during = playback.played_path().parent, []
-            began = time.time()
+            folder, during = self.fake.path / "playing", []
             self.assertFalse(play(np.zeros(16000, np.float32), 16000, "--marked",
                                   on_start=lambda t: during.append(len(list(folder.glob("now.*"))))))
             self.assertEqual((during, list(folder.glob("now.*"))), ([1], []))
-            self.assertEqual(len(playback.played_between(began, time.time())), 1)
+            self.assertEqual(len((folder / "log").read_text().splitlines()), 1)
             play(np.zeros(160, np.float32), 16000)  # без отметки: проверка звука
-            self.assertEqual(len(playback.played_between(began, time.time())), 1)
+            self.assertEqual(len((folder / "log").read_text().splitlines()), 1)
 
 
 # Подменный ssh: ведёт себя как `bormotograf play` на той машине (native/play.rs) - кадры
@@ -264,17 +240,6 @@ class RuntimeDirTest(unittest.TestCase):
             os.environ.pop("XDG_RUNTIME_DIR", None)
             bormotograf._runtime_dir()
             self.assertNotIn("XDG_RUNTIME_DIR", os.environ)  # не Linux - не нужна
-
-    def test_sound_server_unreachable_explained(self):
-        """Причина сбоя помощника - его словами, без приставки "помощник: "."""
-        stderr = ("помощник: нет связи со звуковым сервером (PulseAudio или PipeWire): он не запущен "
-                  "или процессу не виден его сокет (XDG_RUNTIME_DIR, PULSE_SERVER): /x/pulse/native\n").encode()
-        failed = mock.Mock(returncode=1, stdout=b"", stderr=stderr)
-        with mock.patch.object(audio.subprocess, "run", return_value=failed), \
-                mock.patch.object(helper, "path", return_value=Path("/x/bormotograf")), \
-                self.assertRaises(SystemExit) as caught:
-            audio.devices()
-        self.assertTrue(str(caught.exception).startswith("нет связи со звуковым сервером"), caught.exception)
 
 
 if __name__ == "__main__":

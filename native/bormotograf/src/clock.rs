@@ -35,6 +35,11 @@ pub fn compact(seconds: f64) -> String {
     stamp(seconds).replace(['-', ':'], "").replace('T', "-")
 }
 
+/// ГГГГ-ММ-ДД-ЧЧММСС: то же, но дату легко прочесть.
+pub fn dashed(seconds: f64) -> String {
+    stamp(seconds).replace(':', "").replace('T', "-")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,5 +51,6 @@ mod tests {
         assert_eq!(stamp(1_798_618_446.0).len(), 19);
         assert!(stamp(1_798_618_446.0).starts_with("2026-12-30T"));
         assert!(compact(1_798_618_446.0).starts_with("20261230-"));
+        assert!(dashed(1_798_618_446.0).starts_with("2026-12-30-"));
     }
 }

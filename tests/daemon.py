@@ -16,8 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf.system import native, procs
-from tests import fakedevices, fakemodels, journalwriter
+from bormotograf.core import helper
+from tests import fakedevices, fakemodels, journalwriter, processtable
 from tests.signals import RATE as R
 from tests.signals import bursts
 
@@ -34,7 +34,7 @@ def temporary(test):
 
 
 def available():
-    return bool(native.path()) and fakedevices.supported([native.path()])
+    return bool(helper.path()) and fakedevices.supported([helper.path()])
 
 
 class Daemon:
@@ -62,7 +62,7 @@ class Daemon:
                     **self.devices.env, **fakemodels.env(), **(env or {})}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_NATIVE_APP"):
             self.env.pop(name, None)
-        command = [str(native.path()), "serve", "--version", "проверка", "--library", "нет", "--silero", "[]",
+        command = [str(helper.path()), "serve", "--version", "проверка", "--library", "нет", "--silero", "[]",
                    "--journals", str(self.journals), "--idle", str(idle_min), *map(str, options)]
         with open(self.log, "wb") as log:
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=log, env=self.env)
@@ -151,11 +151,11 @@ class Daemon:
     def processes_of(self, words):
         """Номера процессов с такими словами в команде, запущенных этим фоновым процессом."""
         own = str(self.process.pid)
-        return [pid for pid, parent, _, line in procs.processes() if words in line and str(parent) == own]
+        return [pid for pid, parent, _, line in processtable.processes() if words in line and str(parent) == own]
 
     def processes(self, command):
         """Номера процессов помощника этого теста с командой command."""
-        return [pid for pid, _, _, line in procs.processes() if f" {command} " in line and str(self.tmp) in line]
+        return [pid for pid, _, _, line in processtable.processes() if f" {command} " in line and str(self.tmp) in line]
 
 
 class FakeSupervisor:

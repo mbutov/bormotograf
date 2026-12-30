@@ -16,7 +16,7 @@ const GAINS: [&str; 3] = ["auto", "system", "off"];
 /// Команду останавливают, только пока она не печатает: строка есть и в stdout, и в файле.
 static PRINTING: Mutex<()> = Mutex::new(());
 
-/// Ctrl+C и TERM - обычный конец `chat` и `live`. Звать до запуска потоков.
+/// Ctrl+C и TERM - обычный конец `chat` и `live`.
 pub fn exit_when_stopped() {
     process::on_stop(|| {
         let _printing = PRINTING.lock().unwrap_or_else(PoisonError::into_inner);

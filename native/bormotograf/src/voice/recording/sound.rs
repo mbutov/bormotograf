@@ -9,9 +9,9 @@ use crate::files::{self, FileError};
 use crate::voice::sherpa::RATE;
 
 /// Дорожки записи `bormo record`.
-const MIC_TRACK: &str = "микрофон";
-const THEM_TRACK: &str = "собеседники";
-const MIX_TRACK: &str = "вместе";
+pub const MIC_TRACK: &str = "микрофон";
+pub const THEM_TRACK: &str = "собеседники";
+pub const MIX_TRACK: &str = "вместе";
 
 /// Звук файла: 16 кГц, моно.
 #[derive(Debug, PartialEq)]

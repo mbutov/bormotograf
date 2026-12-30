@@ -14,7 +14,7 @@ import time
 
 import numpy as np
 
-from bormotograf.system import native
+from bormotograf.core import helper
 from tests import journalwriter
 from tests.signals import FRAME
 from tests.signals import RATE as R
@@ -31,7 +31,7 @@ class Ear:
         self.started = time.monotonic()
         self.lock = threading.Lock()  # просьба - целиком: строка и звук за ней
         self.proc = subprocess.Popen(
-            [str(native.required()), "ear", "--journal", str(journal), "--position", str(position),
+            [str(helper.required()), "ear", "--journal", str(journal), "--position", str(position),
              "--gain", str(int(gain)), "--typing", str(int(typing)), "--silent-s", str(silent_s)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, **window)
         self.reader = threading.Thread(target=self._read, daemon=True)

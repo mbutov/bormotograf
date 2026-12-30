@@ -141,7 +141,8 @@ Linux - пакет `uv` дистрибутива (Arch, Fedora) или `pipx ins
 (в Linux и macOS можно и сигналом TERM).
 `--stop` дожидается конца записи и называет файл ("запись остановлена: ...");
 "запись не идёт" (код 1) - записи не было, так и сказать пользователю.
-Нужен ffmpeg: Linux - пакеты `ffmpeg` и `xrandr`,
+Только звук - больше ничего не нужно.
+Для экрана нужен ffmpeg: Linux - пакеты `ffmpeg` и `xrandr`,
 Windows - `winget install Gyan.FFmpeg`.
 Linux в сеансе Wayland - вместо `xrandr` GStreamer с PipeWire;
 первая запись открывает окно выбора экранов: предупредить пользователя,

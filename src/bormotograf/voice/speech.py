@@ -7,8 +7,7 @@
 import subprocess
 import sys
 
-from ..core.helper import error as helper_error
-from ..system import native
+from ..core import helper
 
 TIMEOUT_S = 120  # 50 КБ текста помощник читает 2 секунды
 
@@ -19,12 +18,12 @@ def speakable(text, engine="piper"):
     Знаки ударения - в понятном движку виде: Silero - плюс перед гласной, Piper - без них (#242).
     Сбой помощника не отменяет фразу: она читается как есть, причина - в stderr (#74).
     """
-    helper = native.required()
+    program = helper.required()
     try:
         # суррогаты (битый ввод терминала) не кодируются и не читаются
-        done = subprocess.run([str(helper), "speakable", "--engine", engine], input=text.encode("utf-8", "ignore"),
+        done = subprocess.run([str(program), "speakable", "--engine", engine], input=text.encode("utf-8", "ignore"),
                               capture_output=True, timeout=TIMEOUT_S, check=False)
-        reason = helper_error(done.stderr, done.returncode) if done.returncode else None
+        reason = helper.error(done.stderr, done.returncode) if done.returncode else None
     except (OSError, subprocess.SubprocessError) as e:
         reason = str(e)
     if reason is None:

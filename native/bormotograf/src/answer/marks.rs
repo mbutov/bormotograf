@@ -1,5 +1,5 @@
 //! Отметки воспроизведения ответов: по ним отсеивается их эхо в микрофоне, а расшифровка записи
-//! выбрасывает подсказки агента (#144). Читают их is_echo здесь и для записи звонка src/bormotograf/voice/playback.py.
+//! выбрасывает подсказки агента (#144).
 //!
 //! Каталог playing в каталоге bormo: пока ответ звучит, в нём файл `now.*` - начало и срок, до
 //! которого отметка действует, сыгранное дописывается в журнал `log` - начало и конец. У ответа на
@@ -121,6 +121,15 @@ pub fn is_echo(home: &Path, start: f64, end: f64, host: Option<&str>) -> bool {
     answers.iter().map(overlap).sum::<f64>() > (end - start) / 2.0
 }
 
+/// Ответы, звучавшие на этой машине между from и to: (начало, конец).
+pub fn played(home: &Path, from: f64, to: f64) -> Vec<(f64, f64)> {
+    let log = std::fs::read_to_string(home.join("playing").join("log")).unwrap_or_default();
+    let answers = log.lines().filter_map(|line| interval(line, None));
+    answers
+        .filter(|(start, end)| *end > from && *start < to)
+        .collect()
+}
+
 /// Конец журнала; первая его строка может быть обрезана.
 fn recent(path: &Path) -> std::io::Result<String> {
     let mut log = std::fs::File::open(path)?;
@@ -191,6 +200,17 @@ mod tests {
         assert!(numbers(&text)[1] > now(), "{text}");
         drop(mark);
         assert!(marks(&home).is_empty());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn played_during_recording() {
+        let home = temp_dir("played");
+        assert!(played(&home, 0.0, 9.0).is_empty());
+        std::fs::create_dir(home.join("playing")).unwrap();
+        let log = "1 2\n3 5\n4 5 laptop\nмусор\n8.5 9.5\n10 11\n";
+        std::fs::write(home.join("playing").join("log"), log).unwrap();
+        assert_eq!(played(&home, 2.0, 9.0), [(3.0, 5.0), (8.5, 9.5)]);
         std::fs::remove_dir_all(home).unwrap();
     }
 

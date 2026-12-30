@@ -12,28 +12,25 @@ mod target;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use sha1::Digest;
 
 use self::report::Report;
 use self::target::Target;
-use super::Options;
+use super::{Options, said};
 use crate::client::{Daemon, Trouble as Silence};
 use crate::disk::{self, Temporary};
 use crate::entry::Entry;
 use crate::files;
+use crate::process;
 use crate::serve::engines::{Engines, Step};
 use crate::speakers;
 use crate::terminal::{self, print};
 use crate::voice::recording::{self, Phrase, Track, sound};
-use crate::{models, process};
 
 pub use target::leave_nothing_when_stopped;
 
 /// Файл длиннее фоновый процесс не берёт (serve/hearing.rs).
 #[cfg(target_os = "macos")]
 const SHARED_MAX_S: f64 = 300.0;
-/// Цифр хеша в имени файла с отметками подсказок.
-const SAID_DIGITS: usize = 16;
 
 /// Строка расшифровки: секунды от начала записи, кто и что сказал.
 struct Said {
@@ -127,7 +124,7 @@ struct Work<'a> {
 
 impl Work<'_> {
     fn transcribe(&mut self, path: &Path, target: Option<&Path>) -> Result<Vec<Said>, String> {
-        let prompts = prompts(path);
+        let prompts = said::during(path);
         if self.options.is_set("speakers") {
             return self.by_voices(path, &prompts, target.unwrap_or(path));
         }
@@ -311,20 +308,6 @@ impl Reachable {
         let own = self.path.display().to_string();
         reason.replace(&own, &path.display().to_string())
     }
-}
-
-/// Когда во время записи звучали подсказки агента, секунды от её начала: `said/<хеш пути>.json`
-/// каталога bormo пишет `record` (#144).
-fn prompts(record: &Path) -> Vec<(f64, f64)> {
-    let path = disk::resolved(record);
-    let hash: String = sha1::Sha1::digest(path.to_string_lossy().as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let name = format!("{}.json", &hash[..SAID_DIGITS]);
-    let text = std::fs::read_to_string(models::home().join("said").join(name));
-    let found: Value = serde_json::from_str(&text.unwrap_or_default()).unwrap_or_default();
-    serde_json::from_value(found["said"].clone()).unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -107,6 +107,7 @@ fn execute(call: &Call) -> Result<ExitCode, String> {
     let name = call.command.name;
     match name {
         name if FOLLOWED.contains(&name) => command::exit_when_stopped(),
+        "record" => command::record::stop_in_order(),
         "transcribe" => command::leave_nothing_when_stopped(),
         _ => {}
     }

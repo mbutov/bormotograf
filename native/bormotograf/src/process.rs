@@ -185,26 +185,61 @@ pub fn ignore_interrupt() {
     }
 }
 
-/// По Ctrl+C и TERM выполнить action вместо обычного конца. Звать до запуска потоков: сигнал ждёт
-/// отдельный поток, остальным он не достаётся.
+/// По Ctrl+C и TERM выполнить action вместо обычного конца - в своём потоке, один раз.
 #[cfg(unix)]
 pub fn on_stop(action: impl FnOnce() + Send + 'static) {
-    let mut signals = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
-    // SAFETY: sigemptyset заполняет набор целиком, остальные вызовы только читают его или пишут в
-    // живую локальную переменную; запущенным отсюда программам std возвращает пустую маску.
-    let signals = unsafe {
-        libc::sigemptyset(signals.as_mut_ptr());
-        libc::sigaddset(signals.as_mut_ptr(), libc::SIGINT);
-        libc::sigaddset(signals.as_mut_ptr(), libc::SIGTERM);
-        libc::pthread_sigmask(libc::SIG_BLOCK, signals.as_ptr(), std::ptr::null_mut());
-        signals.assume_init()
+    on_signals(&[libc::SIGINT, libc::SIGTERM], action);
+}
+
+/// То же и когда закрыли терминал; запущенная через nohup этого не замечает.
+#[cfg(unix)]
+pub fn on_stop_or_hangup(action: impl FnOnce() + Send + 'static) {
+    // SAFETY: SIG_IGN и SIG_DFL - готовые обработчики, своего кода в обработке сигнала нет.
+    let is_ignored = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) } == libc::SIG_IGN;
+    let known = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+    on_signals(&known[..if is_ignored { 2 } else { 3 }], action);
+}
+
+/// Выполнить action по первому из сигналов; остальные после него не действуют.
+///
+/// Обработчик только будит поток через канал: у запущенных отсюда программ сигналы работают как обычно,
+/// а маску сигналов они унаследовали бы и не остановились.
+#[cfg(unix)]
+fn on_signals(known: &[libc::c_int], action: impl FnOnce() + Send + 'static) {
+    use std::os::fd::IntoRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn wake(_signal: libc::c_int) {
+        // SAFETY: write безопасна для сигналов; канал не закрывается до конца процесса.
+        unsafe { libc::write(WAKE.load(Ordering::SeqCst), [0_u8].as_ptr().cast(), 1) };
+    }
+
+    let Ok((mut woken, waker)) = std::io::pipe() else {
+        return; // нет описателей: сигнал закончит процесс как обычно
     };
+    WAKE.store(waker.into_raw_fd(), Ordering::SeqCst);
+    for signal in known {
+        // SAFETY: нулевая sigaction - без флагов и с пустой маской; wake вызывает только write.
+        unsafe {
+            let mut handler: libc::sigaction = std::mem::zeroed();
+            handler.sa_sigaction = wake as extern "C" fn(libc::c_int) as usize;
+            handler.sa_flags = libc::SA_RESTART;
+            libc::sigaction(*signal, &raw const handler, std::ptr::null_mut());
+        }
+    }
     std::thread::spawn(move || {
-        let mut signal = 0;
-        // SAFETY: набор и signal - живые локальные переменные.
-        unsafe { libc::sigwait(&raw const signals, &raw mut signal) };
-        action();
+        if woken.read_exact(&mut [0]).is_ok() {
+            action();
+        }
     });
+}
+
+/// Закрытие окна on_stop видит и так.
+#[cfg(windows)]
+pub fn on_stop_or_hangup(action: impl FnOnce() + Send + 'static) {
+    on_stop(action);
 }
 
 /// По Ctrl+C и закрытию окна выполнить action вместо обычного конца.
@@ -251,10 +286,51 @@ pub fn lower_priority() {
 /// Попросить процесс закончить; в Windows - снять.
 #[cfg(unix)]
 pub fn terminate(pid: u32) {
+    send(pid, libc::SIGTERM);
+}
+
+/// Снять процесс.
+#[cfg(unix)]
+pub fn kill(pid: u32) {
+    send(pid, libc::SIGKILL);
+}
+
+/// Как Ctrl+C в терминале процесса.
+#[cfg(unix)]
+pub fn interrupt(pid: u32) {
+    send(pid, libc::SIGINT);
+}
+
+#[cfg(unix)]
+fn send(pid: u32, signal: libc::c_int) {
     if let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) {
         // SAFETY: kill без условий на память; номер - одного процесса, не группы.
-        unsafe { libc::kill(pid, libc::SIGTERM) };
+        unsafe { libc::kill(pid, signal) };
     }
+}
+
+/// Снять процесс, запущенный через detach, со всеми потомками: их сеанс и группа - его.
+#[cfg(unix)]
+pub fn kill_group(child: &mut Child) {
+    if let Some(pid) = libc::pid_t::try_from(child.id())
+        .ok()
+        .filter(|pid| *pid > 1)
+    {
+        // SAFETY: killpg без условий на память; группа - потомка, которого ещё не дождались.
+        unsafe { libc::killpg(pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+}
+
+/// Снять процесс с потомками.
+#[cfg(windows)]
+pub fn kill_group(child: &mut Child) {
+    kill_tree(child);
+}
+
+#[cfg(windows)]
+pub fn kill(pid: u32) {
+    terminate(pid);
 }
 
 #[cfg(windows)]

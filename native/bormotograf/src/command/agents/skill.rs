@@ -57,7 +57,7 @@ impl Packaged {
         };
         let read = |path: PathBuf| std::fs::read_to_string(path).ok();
         let text = read(inside).or_else(|| read(source()?))?;
-        let list = package.join("commands").join("released-skills.txt");
+        let list = package.join("released-skills.txt");
         let list = std::fs::read_to_string(list).unwrap_or_default();
         let lines = list.lines().filter(|line| !line.starts_with('#'));
         let digests = lines.filter_map(|line| Some(line.split_whitespace().nth(1)?.to_owned()));
@@ -402,7 +402,7 @@ mod tests {
         .unwrap();
         let digest = crate::fetch::Hash::of(released.as_bytes());
         let list = format!("# выпуски\n0.10.0 {}\n", digest.text());
-        std::fs::write(package.join("commands").join("released-skills.txt"), list).unwrap();
+        std::fs::write(package.join("released-skills.txt"), list).unwrap();
         let packaged = Packaged::load(&package).unwrap();
         assert_eq!(packaged.version, "0.13.0");
         let file = package.join(FILE);

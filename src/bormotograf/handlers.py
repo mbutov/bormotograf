@@ -41,18 +41,6 @@ def _utf8_console():
         sys.stderr.reconfigure(encoding="utf-8")
 
 
-def _stop(args):
-    from .commands.stopall import stop_all
-
-    return stop_all()
-
-
-def _record(args):
-    from .commands.record import record, request_stop
-
-    return request_stop() if args.stop else record(args.setup, args.out)
-
-
 def _mcp(args):  # stdout занят протоколом, сообщение о новой версии - в stderr
     from .mcp import serve
 
@@ -60,7 +48,7 @@ def _mcp(args):  # stdout занят протоколом, сообщение о
 
 
 # обработчик команды: значения ключей -> код выхода или None (0)
-COMMANDS = {"stop": _stop, "record": _record, "mcp": _mcp}
+COMMANDS = {"mcp": _mcp}
 
 if __name__ == "__main__":
     main()

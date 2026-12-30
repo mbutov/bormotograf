@@ -65,7 +65,7 @@ fn remove_blank() {
     }
 }
 
-/// По Ctrl+C и TERM выйти, не оставив заготовку. Звать до запуска потоков.
+/// По Ctrl+C и TERM выйти, не оставив заготовку.
 pub fn leave_nothing_when_stopped() {
     process::on_stop(|| {
         remove_blank();

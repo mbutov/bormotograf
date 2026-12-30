@@ -3,6 +3,9 @@
 //! symphonia их не отдаёт, а по названиям "микрофон" и "собеседники" bormo
 //! делит запись `bormo record` (#232). Читаются только элементы Segment до
 //! первого Cluster: Info (TimecodeScale, Duration) и Tracks (TrackEntry).
+//! Запись - write.rs.
+
+pub mod write;
 
 use std::io::{Read, Seek, SeekFrom};
 

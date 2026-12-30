@@ -3,6 +3,7 @@
 //! * shared.rs - общий процесс: найти, запустить, сменить прежнюю версию, остановить;
 //! * private.rs - свой процесс команды, когда общего нет;
 //! * call.rs, lines.rs - запрос и ответ, follow.rs - фразы, пока команда слушает;
+//! * hold.rs - источники звука для записи звонка;
 //! * relay.rs - загрузка моделей из журнала процесса - пользователю;
 //! * launch.rs - чем и как процессы запускаются.
 //!
@@ -11,6 +12,7 @@
 
 mod call;
 mod follow;
+pub mod hold;
 pub mod launch;
 mod lines;
 mod private;
@@ -18,6 +20,7 @@ mod relay;
 pub mod shared;
 
 use std::process::ExitCode;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -34,6 +37,11 @@ use crate::terminal;
 
 /// Не брать общий процесс.
 const NO_SERVER: &str = "BORMO_NO_SERVER";
+/// Одно устройство фоновый процесс открывает не дольше: Limits.open в serve/mod.rs, закрытие захвата и
+/// вторая попытка вдвое дольше. Клиент ждёт дольше, иначе ошибка "устройство не открылось" до него
+/// не доходит (#133).
+const OPEN: Duration = Duration::from_secs(60);
+const ANSWER: Duration = Duration::from_secs(10);
 
 /// Процесс, который выполняет запросы команды.
 pub struct Daemon {
@@ -99,6 +107,11 @@ impl Daemon {
             (_, None) => "фоновый процесс завершился, не ответив".into(),
         }
     }
+}
+
+/// Столько ждать ответа на подписку: устройства открываются по очереди.
+fn opening_limit(sources: usize) -> Duration {
+    ANSWER + OPEN * u32::try_from(sources.max(1)).unwrap_or(1)
 }
 
 /// Команда `daemon`.

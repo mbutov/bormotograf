@@ -59,12 +59,6 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("BORMO_ASR=large", err)
 
-    def test_record_stop(self):
-        with mock.patch("bormotograf.commands.record.request_stop", return_value=1) as stop:
-            code, _, _ = run("record", "--stop")
-        self.assertEqual(code, 1)  # "запись не идёт"
-        stop.assert_called_once()
-
     def test_update(self):
         code, _, err = run("update", "0.6.0", "--check-period", "1w")
         self.assertEqual(code, 2)
@@ -88,15 +82,15 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(cli._wait(process), 7)
 
     def test_unexpected_error_is_recorded_by_handler(self):
-        request = '{"values": {}, "recorded": "bormo stop"}'
-        with mock.patch.object(sys, "argv", ["handlers", "stop", request]), \
+        request = '{"values": {}, "recorded": "bormo mcp"}'
+        with mock.patch.object(sys, "argv", ["handlers", "mcp", request]), \
                 mock.patch.object(handlers, "run", side_effect=ValueError("сбой")), \
                 mock.patch("traceback.print_exc"), \
                 mock.patch("bormotograf.core.helper.record_failure", return_value=None) as record, \
                 mock.patch("sys.stderr"), self.assertRaises(SystemExit) as exit_:
             handlers.main()
         self.assertEqual(exit_.exception.code, 1)
-        self.assertEqual(record.call_args.args[0], "bormo stop")
+        self.assertEqual(record.call_args.args[0], "bormo mcp")
 
 
 if __name__ == "__main__":
