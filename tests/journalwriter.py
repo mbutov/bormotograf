@@ -25,7 +25,7 @@ class Writer:
         write_json(self.path / "info.json", {"name": name, "pid": os.getpid(), "rate": rate})
         self.count = 0  # сэмплов записано
         self.file = None
-        self.clock = open(self.path / "clock", "a", encoding="utf-8")
+        self.clock = open(self.path / "clock", "a", encoding="utf-8", newline="\n")  # как у захвата
         self.next_mark = 0
 
     def write(self, frame, t=None):

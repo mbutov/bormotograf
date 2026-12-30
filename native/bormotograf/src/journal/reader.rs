@@ -99,7 +99,7 @@ impl Reader {
         if found.is_err() {
             return;
         }
-        for line in String::from_utf8_lossy(&text[..end]).lines() {
+        for line in String::from_utf8_lossy(&text[..=end]).lines() {
             let mark = line.split_once(' ');
             if let Some((Ok(index), Ok(t))) = mark.map(|(i, t)| (i.parse(), t.parse())) {
                 self.marks.push_back((index, t));
@@ -341,6 +341,17 @@ mod tests {
 
     fn peak(sound: &[f32]) -> f32 {
         sound.iter().fold(0.0, |peak, x| peak.max(x.abs()))
+    }
+
+    #[test]
+    fn marks_with_any_line_ends() {
+        let dir = temp_dir("line-ends");
+        std::fs::write(dir.join("info.json"), r#"{"rate": 16000}"#).unwrap();
+        std::fs::write(dir.join("clock"), "16000 101.0\r\n").unwrap();
+        let mut reader = Reader::new(&dir, 0, 16000);
+        reader.refresh();
+        assert_eq!(reader.time_of(0), 100.0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
