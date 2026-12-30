@@ -2,6 +2,7 @@
 
 import io
 import itertools
+import os
 import tempfile
 import threading
 import time
@@ -286,13 +287,6 @@ class JournalTest(unittest.TestCase):
                     self.assertAlmostEqual(r.time_of(end), t0 + end / stt.RATE, delta=0.01, msg=f"сэмпл {end}")
             w.close()
 
-    def test_reference_lead_tolerated(self):
-        """Образец, опережающий эхо, не сдвигается (подавитель его вычитает), опоздавший - сдвигается."""
-        self.assertFalse(hub.Source._drifted(0.1))
-        self.assertFalse(hub.Source._drifted(-0.02))
-        self.assertTrue(hub.Source._drifted(-0.05))
-        self.assertTrue(hub.Source._drifted(0.2))
-
     def test_audio_window_before_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             w = journalwriter.Writer(Path(tmp) / "out", "тест")
@@ -382,7 +376,7 @@ class HubTest(unittest.TestCase):
         native = len(signal) * FakeCapture.rate // stt.RATE + FakeCapture.rate  # + 1 с тишины
         with source.inflight_lock:
             pending = bool(source.inflight)
-        return source.reader.position >= native and not pending
+        return source.position >= native and not pending
 
     def wait_count(self, count, seconds):
         """Не меньше count событий или сколько пришло за seconds: на медленной машине - дольше."""
@@ -427,6 +421,30 @@ class HubTest(unittest.TestCase):
         self.hub.subscribe([("out", None, None), ("mic", None, None)], self.send)
         events = self.wait_events()
         self.assertEqual([e["who"] for e in events], ["out", "out"])  # эхо в микрофоне отсеяно
+
+    def test_echo_dropped_in_adopted_backlog(self):
+        """Новый рабочий процесс подхватил микрофон и выход с накопленным звуком: эхо в нём вычитается
+        с первого сэмпла, хотя микрофон подхвачен раньше выхода."""
+        out = bursts([0.5, 1.8], 5.0, seed=1)
+        mic = Room(coupling=0.3).mic(out, bursts([2.9], 5.0, seed=3))
+        adopt = []
+        begin = time.time() - 5
+        for kind, sound in (("mic", mic), ("out", out)):
+            path = Path(self.tmp.name) / kind
+            writer = journalwriter.Writer(path, kind)
+            for k in range(0, len(sound) - stt.FRAME + 1, stt.FRAME):
+                writer.write(sound[k:k + stt.FRAME], begin + (k + stt.FRAME) / stt.RATE)
+            writer.close()
+            adopt.append({"kind": kind, "path": str(path)})
+        with mock.patch.object(hub, "SupervisedCapture") as capture:
+            capture.return_value.alive.return_value = True
+            adopted = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, FakeCapture,
+                              adopt=adopt)
+            self.addCleanup(adopted.close)
+            adopted.subscribe([("mic", None, None), ("out", None, None)], self.send, since=0)
+            self.until(lambda: sum(s.position for s in list(adopted.sources.values())) >= 2 * 5 * stt.RATE - 960)
+            events = self.wait_count(3, 5)
+        self.assertEqual(sorted(e["who"] for e in events), ["mic", "out", "out"])
 
     def test_echo_dropped_when_out_lags(self):
         """Захват выхода замер на 0.8 с перед второй фразой (#97): микрофон ждёт образец, а не берёт тишину."""
@@ -533,22 +551,17 @@ class HubTest(unittest.TestCase):
         self.agent_echo(interrupt=True, agent_s=4.0, out=True, agent_on_out=False)
         self.assertEqual(stopped, [])
 
-    def weak_canceller(self):
-        """Подавитель, который почти не сходится (Mac mini, гарнитура на столе, #92): срезает 3 дБ."""
-        class Weak:
-            def process(self, mic, ref):
-                return mic * np.float32(10 ** (-3 / 20))
-
-            def close(self):
-                pass
-
-        self.hub.echo_canceller = Weak
+    def weak_canceller(self, db):
+        """Подавитель, который почти не сходится (Mac mini, гарнитура на столе, #92): срезает db дБ."""
+        patcher = mock.patch.dict(os.environ, BORMOTOGRAF_FAKE_CANCELLER=str(db))
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_agent_alone_with_weak_canceller_not_interrupted(self):
         """Эхо, которое подавитель не срезал, - не перебивание: микрофон не громче ожидаемого эха (#92)."""
         stopped = []
         self.hub.on_interrupt = stopped.append
-        self.weak_canceller()
+        self.weak_canceller(3)
         self.agent_echo(interrupt=True, agent_s=4.0)
         self.assertEqual(stopped, [])
 
@@ -556,7 +569,7 @@ class HubTest(unittest.TestCase):
         """Подавитель не сходится, а пользователь громче эха на 10 дБ - перебивание слышно (#92)."""
         stopped = []
         self.stop_like_server(stopped)
-        self.weak_canceller()
+        self.weak_canceller(3)
         self.agent_echo(user_at=2.5, interrupt=True, agent_s=4.0)
         self.assertEqual(len(stopped), 1, stopped)
 
@@ -596,40 +609,35 @@ class HubTest(unittest.TestCase):
     def test_agent_echo_dropped_when_canceller_fails(self):
         """Подавитель почти не вычитает эхо (динамики ноутбука по ssh, #181): без перебивания
         фразы, пришедшиеся на ответ, отбрасываются по времени ответа, а не проходят речью."""
-        class Deaf:
-            def process(self, mic, ref):
-                return mic
-
-            def close(self):
-                pass
-
-        self.hub.echo_canceller = Deaf
+        self.weak_canceller(0)
         self.assertEqual(self.agent_echo(), [])
 
-    def assert_heard_without(self, canceller):
-        """Подавитель отказал: микрофон слушается дальше, без него (#234)."""
-        self.hub.echo_canceller = canceller
-        self.hub.is_playback = lambda start, end, host=None: False  # эхо не отсеивать: слышно всё
-        with mock.patch("sys.stderr", io.StringIO()) as err:
-            events = self.agent_echo(user_at=3.6)  # ответ - до 2.9 с, фраза - после него
-        self.assertAlmostEqual(events[-1]["t"] - FakeCapture.opened[0].t0, 3.6, delta=0.4)
-        self.assertEqual(err.getvalue().count("слушаю без подавителя эха"), 1)
+    def test_broken_ear_restarted(self):
+        """Разбор упал: запускается заново с того же места, фразы не теряются и не повторяются."""
+        FakeCapture.signals = {"mic": bursts([0.5, 2.8], 4.5)}
+        with mock.patch.object(hub, "EAR_RETRY_S", 0), redirect_stderr(io.StringIO()) as err:
+            self.hub.subscribe([("mic", None, None)], self.send)
+            self.assertEqual(len(self.wait_count(1, 15)), 1)
+            source = next(iter(self.hub.sources.values()))
+            self.until(lambda: source.safe > 0.8 * stt.RATE)
+            source.ear.proc.kill()
+            events = self.wait_events()
+        self.assertEqual(err.getvalue().count("запускаю заново"), 1)
+        starts = [e["t"] - FakeCapture.opened[0].t0 for e in events]
+        self.assertEqual(len(starts), 2, starts)
+        self.assertAlmostEqual(starts[1], 2.6, delta=0.3)
 
-    def test_mic_heard_when_canceller_breaks(self):
-        class Broken:
-            def process(self, mic, ref):
-                raise SystemExit("подавитель эха: упал")
-
-            def close(self):
-                pass
-
-        self.assert_heard_without(Broken)
-
-    def test_mic_heard_when_canceller_does_not_start(self):
-        def missing():
-            raise SystemExit("нет помощника")
-
-        self.assert_heard_without(missing)
+    def test_ear_broken_at_once_is_error(self):
+        """Разбор падает сразу: клиентам - ошибка, а не бесконечные перезапуски."""
+        FakeCapture.signals = {"mic": bursts([], 3.0)}
+        with redirect_stderr(io.StringIO()):
+            self.hub.subscribe([("mic", None, None)], self.send)
+            source = next(iter(self.hub.sources.values()))
+            self.until(lambda: source.ear)
+            source.ear.proc.kill()
+            events = self.wait_count(1, 10)
+        self.assertIn("разбор звука завершился", events[0]["error"])
+        self.assertTrue(FakeCapture.opened[0].closed)
 
     def test_user_interrupting_agent_heard(self):
         events = self.agent_echo(user_at=2.0, interrupt=True)
@@ -697,19 +705,6 @@ class HubTest(unittest.TestCase):
     def test_agent_voice_on_quiet_mic_subtracted(self):
         self.assertEqual(self.agent_echo(coupling=0.0066), [])
 
-    def test_quiet_phrase_is_not_residual_when_reference_silent(self):
-        """Тихая фраза без единого слышного окна - остаток, только если образец в это время звучал."""
-        class Quiet:
-            path = Path(self.tmp.name) / "нет-журнала"
-
-        rng = np.random.default_rng(1)
-        phrase = (rng.normal(0, 1, stt.RATE) * 10 ** (-54 / 20)).astype(np.float32)  # -54 дБ: ниже QUIET_DB
-        tail = int(echo.SAID_TAIL_S * stt.RATE)
-        silent = np.zeros(len(phrase) + tail, dtype=np.float32)
-        loud = np.full(len(phrase) + tail, 0.1, dtype=np.float32)
-        self.assertFalse(self.hub._residual(Quiet, time.time(), phrase, silent, tail, "голос агента"))
-        self.assertTrue(self.hub._residual(Quiet, time.time(), phrase, loud, tail, "голос агента"))
-
     def test_cut_when_sound_stopped(self):
         """Перебили: образец обрезается не в момент обнаружения, а когда звук смолк, с буфером устройства (#86)."""
         from bormotograf.system import audio
@@ -720,21 +715,19 @@ class HubTest(unittest.TestCase):
         self.hub.said.add(None, now, np.ones(10 * stt.RATE, np.float32), "ответ " * 50)
         self.hub.interrupt(None, now + 2)
         self.assertEqual(stopped, [None])
-        self.assertTrue(self.hub.said.audio(None, now + 2.5, stt.RATE // 10).all())  # ещё звучит - не обрезан
+        length = lambda: len(self.hub.said.recent(None)[0][1]) / stt.RATE
+        self.assertEqual(length(), 10)  # ещё звучит - не обрезан
         self.hub.stopped(None, now + 2.3)
-        end = now + 2.3 + audio.PLAY_BUFFER_S
-        self.assertTrue(self.hub.said.audio(None, end - 0.05, stt.RATE // 50).all())
-        self.assertFalse(self.hub.said.audio(None, end + 0.01, stt.RATE // 10).any())
+        self.assertAlmostEqual(length(), 2.3 + audio.PLAY_BUFFER_S, delta=0.001)
 
     def test_said_reference(self):
         said = echo.Said()
         voice = np.ones(stt.RATE, dtype=np.float32)
         now = time.time()
+        said.add(None, now - 200, voice)
         said.add(None, now, voice)
-        window = said.audio(None, now - 0.5, stt.RATE)
-        self.assertEqual(window[: stt.RATE // 2].sum(), 0)  # до начала - тишина
-        self.assertEqual(window[stt.RATE // 2:].sum(), stt.RATE // 2)
-        self.assertFalse(said.audio("laptop", now - 0.5, 100).any())  # другая машина
+        self.assertEqual([start for start, _ in said.recent(None)], [now])  # давнее забыто
+        self.assertEqual(said.recent("laptop"), [])  # другая машина
         resampled = echo.to_rate(np.sin(np.arange(22050) * 2 * np.pi * 440 / 22050), 22050)
         self.assertEqual(len(resampled), stt.RATE)
 
@@ -772,18 +765,17 @@ class HubTest(unittest.TestCase):
         import json
 
         gate = threading.Event()
-        slow = hub.Hub(lambda samples, asr: gate.wait(10) and "фраза", lambda a, b, host=None: False, FakeCapture,
-                       echo_canceller=None)
+        slow = hub.Hub(lambda samples, asr: gate.wait(10) and "фраза", lambda a, b, host=None: False, FakeCapture)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.5)}
         slow.subscribe([("mic", None, None)], self.send)
         source = next(iter(slow.sources.values()))
         # фраза отрезана, распознавание стоит, а чтение ушло дальше
-        self.until(lambda: source.inflight and source.reader.position > stt.RATE * 2)
+        self.until(lambda: source.inflight and source.position > stt.RATE * 2)
         time.sleep(0.6)  # state.json пишется не чаще двух раз в секунду
         saved = json.loads((source.path / "state.json").read_text())["position"]
         self.assertLessEqual(saved, int(0.5 * stt.RATE))  # новый рабочий начнёт до фразы
-        self.assertGreater(source.reader.position, stt.RATE * 2)  # хотя прочитано дальше
+        self.assertGreater(source.position, stt.RATE * 2)  # хотя прочитано дальше
         gate.set()
         self.assertEqual([e["text"] for e in self.wait_events(hub_=slow)], ["фраза"])
         saved = json.loads((source.path / "state.json").read_text())["position"]
@@ -822,7 +814,7 @@ class HubTest(unittest.TestCase):
                     return
                 super().__init__(*args, **kwargs)
 
-        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst, echo_canceller=None)
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         with mock.patch.object(hub, "START_TIMEOUT_S", 0.5), redirect_stderr(io.StringIO()) as err:
@@ -847,7 +839,7 @@ class HubTest(unittest.TestCase):
                     return
                 super().__init__(*args, **kwargs)
 
-        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst, echo_canceller=None)
+        slow = hub.Hub(lambda samples, asr: "фраза", lambda start, end, host=None: False, HangsFirst)
         self.addCleanup(slow.close)
         FakeCapture.signals = {"mic": bursts([0.5], 2.0)}
         second = {}
@@ -868,13 +860,13 @@ class HubTest(unittest.TestCase):
             recognized.append(len(samples))
             return "фраза"
 
-        rec_hub = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture, echo_canceller=None)
+        rec_hub = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture)
         self.addCleanup(rec_hub.close)
         FakeCapture.signals = {"mic": bursts([0.5, 3.0], 4.5)}
         raw = []
         rec_hub.subscribe([("mic", None, None)], raw.append, raw=True)
         source = next(iter(rec_hub.sources.values()))
-        self.until(lambda: source.reader.position >= 2.0 * FakeCapture.rate)  # первая фраза прошла под запись
+        self.until(lambda: source.position >= 2.0 * FakeCapture.rate)  # первая фраза прошла под запись
         self.assertEqual(recognized, [])
         rec_hub.subscribe([("mic", None, None)], self.send)
         events = self.wait_events(hub_=rec_hub)
@@ -947,7 +939,7 @@ class HubTest(unittest.TestCase):
                 raise SystemExit("нет модели распознавания")
             return "фраза"
 
-        broken = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture, echo_canceller=None)
+        broken = hub.Hub(recognize, lambda start, end, host=None: False, FakeCapture)
         self.addCleanup(broken.close)
         FakeCapture.signals = {"mic": bursts([0.5, 1.8], 3.0)}
         broken.subscribe([("mic", None, None)], self.send)

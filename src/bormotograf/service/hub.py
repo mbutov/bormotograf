@@ -7,33 +7,28 @@
 * `out` - то, что играет на выходе (`--speaker`), то есть собеседник.
 
 Устройство открывает отдельный процесс захвата (помощник, `bormotograf capture`) и
-пишет звук в журнал (journal.py); здесь журнал читается, режется на фразы, фразы
-распознаются по одной и рассылаются подписчикам источника. Процесс захвата
+пишет звук в журнал (journal.py). Журнал читает другой процесс помощника, разбор
+(`bormotograf ear`, ear.py): вычитает эхо, режет звук на фразы и отдаёт их сюда. Здесь
+фразы распознаются по одной и рассылаются подписчикам источника. Процесс захвата
 запускается при первом подписчике и останавливается после последнего:
 микрофон не слушается, пока его никто не просил. Позиция чтения записывается
 в журнал (state.json): следующий рабочий процесс сможет продолжить с неё.
 
 Эхо собеседника: без наушников звук выхода из динамиков попадает в микрофон.
-Если на той же машине слушается и выход, микрофон перед нарезкой на фразы
-проходит через подавитель эха WebRTC AEC3 (помощник bormotograf): звук выхода берётся
-из его журнала по общим часам и вычитается. Речь пользователя поверх
-собеседника при этом остаётся, а не выбрасывается вместе с эхом.
+Если на той же машине слушается и выход, разбор микрофона вычитает его звук
+подавителем эха WebRTC AEC3. Речь пользователя поверх собеседника при этом
+остаётся, а не выбрасывается вместе с эхом.
 
-Голос агента: фоновый процесс сам играет ответы `say` и помнит их сэмплы
-(echo.Said). Если выход не слушается (`chat`), микрофон очищается от них тем же
+Голос агента: фоновый процесс сам играет ответы `say`, помнит их звук (echo.Said) и
+отдаёт разбору. Если выход не слушается (`chat`), микрофон очищается от них тем же
 подавителем, и пользователь, перебивший агента, остаётся слышен.
 
 Отсев, до распознавания:
 
-* микрофон, очищенный от голоса агента, - фраза намного тише этого голоса
-  (echo.AEC_RESIDUAL_DB): его остаток;
-* без такой очистки - фраза, больше чем наполовину пришедшаяся на
-  воспроизведение `say`, - голос агента (из динамиков в микрофон и на выход);
-* фраза очищенного микрофона тише звука выхода больше чем на
-  echo.AEC_RESIDUAL_DB - остаток эха (на записи с роликом в динамиках остатки
-  были на 28-32 дБ тише выхода, речь пользователя - на 11-19 дБ);
-* без подавителя - фраза микрофона, чья громкость повторяет звук выхода с
-  задержкой до ECHO_LAG_S (правило расшифровки записи по дорожкам).
+* фраза, в которой после подавителя остался только остаток вычтенного звука, - решает
+  разбор (native/bormotograf/src/ear/residual.rs);
+* фраза, больше чем наполовину пришедшаяся на воспроизведение `say`, если голос агента
+  из микрофона не вычитался для перебивания, - голос агента (из динамиков в микрофон и на выход).
 
 После распознавания: фраза микрофона во время ответа, почти целиком из слов
 этого ответа, - его начало, которое подавитель не успел вычесть.
@@ -42,7 +37,7 @@
 
 * interrupt - пользователь заговорил, пока агент отвечает, - ответ
   обрывается (Hub.on_interrupt): подавителю не приходится разделять двойную
-  речь, при которой он глушит и пользователя (echo.BargeIn);
+  речь, при которой он глушит и пользователя (ear/barge.rs);
 * voice - только фразы голосом этого человека из справочника голосов: речь
   коллег рядом агенту не уходит (VOICE_THRESHOLD);
 * флаги микрофона (часть ключа источника, свой захват): raw - микрофон
@@ -66,17 +61,15 @@ import numpy as np
 from ..core import models
 from ..system import journal
 from ..voice import echo, stt
+from .ear import Ear
 
 POLL_S = 0.03
+CONTROL_S = 0.1  # проверять захват и разбор и менять, что нужно от источника, - с такой паузой
+EAR_RETRY_S = 10  # разбор упал, проработав меньше, - ошибка источника, дольше - запустить заново
 START_TIMEOUT_S = 10  # устройство не открылось за это время - захват заново, ждать вдвое дольше, потом ошибка
 READY_WAIT_S = 50  # вторая подписка ждёт, пока первая откроет устройство: дольше двух попыток открытия
 ALIVE_CHECK_S = 1.0  # жив ли процесс захвата - не чаще (у сторожа это соединение и запрос)
 STATE_SAVE_S = 0.5  # state.json - не чаще, кроме смены самой ранней неотданной фразы
-AEC_HOLD_S = 0.3  # микрофон обрабатывается с этой задержкой: журнал выхода должен успеть дописаться
-AEC_WAIT_S = 1.5  # выход не писал дольше - не ждать его
-RESIDUAL_WINDOW_S = 0.5
-RESYNC_S = 0.03  # образец опоздал относительно часов микрофона больше - сдвинуть
-RESYNC_EARLY_S = 0.15  # опережение образца терпеть до этого: подавитель его вычитает, а сдвиг сбивает
 
 
 # голос из справочника: близость отпечатка фразы к человеку. На созвонах (13 записей,
@@ -194,7 +187,7 @@ def mic_first(specs):
 
 
 class Source:
-    """Один источник: процесс захвата, чтение его журнала, нарезка на фразы."""
+    """Один источник: процесс захвата, его журнал и разбор журнала на фразы."""
 
     def __init__(self, hub, key, path=None):
         """key - (вид, устройство, машина, флаги микрофона)."""
@@ -204,9 +197,9 @@ class Source:
         # подхваченный после перезапуска рабочего процесса: клиенты ещё переподключаются за пропущенным
         self.adopted = adopted
         self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}" if path is None else journal.Path(path)
-        self.reader = journal.Reader(self.path, self._saved_position() if adopted else 0, stt.RATE)
+        self.reader = journal.Reader(self.path)  # имя устройства, ошибки и сообщения захвата
+        self.position = self._saved_position() if adopted else 0  # до этого сэмпла журнал разобран
         if adopted:
-            self.reader.clock_offset = 0
             self.capture = SupervisedCapture(*key[:3], self.path, self.flags, adopt=True)
         else:
             self.capture = None  # запустит wait_ready: не под блокировкой hub, в которой создан источник
@@ -214,20 +207,20 @@ class Source:
         self.inflight = {}  # фраза отрезана, но ещё не отдана: номер -> её первый сэмпл журнала
         self.inflight_lock = threading.Lock()
         self.serial = 0
-        self.safe = self.reader.position  # с этого сэмпла начать новому рабочему: ничего не потеряется
+        self.safe = self.position  # с этого сэмпла начать новому рабочему: ничего не потеряется
         self.save_lock = threading.Lock()
         self.saved = (None, None, 0.0)  # записанные позиция, самая ранняя неотданная фраза, время записи
         self.stop = threading.Event()
+        self.changed = threading.Event()  # подписки сменились: сказать разбору сразу, а не через CONTROL_S
         # устройство открыто (или не открылось - failed): до этого имя и путь журнала не окончательные,
         # повтор открытия (#82) меняет путь; вторая подписка ждёт этого (#134)
         self.ready = threading.Event()
         self.failed = None
         self.name = None
         self.note = None  # предупреждение о микрофоне: и тем, кто подпишется позже
-        self.heard = self.kind != "mic"  # для микрофона: был ли хоть один не нулевой сэмпл
         self.volume = None  # --mic-gain system: подстройка громкости входа (micvolume.SystemVolume)
-        self.seg = None
-        self.silent = 0  # ровных нулей с начала, сэмплов
+        self.ear = None  # разбор журнала (ear.Ear), пока источник слушается
+        self.ear_lock = threading.Lock()  # новый разбор узнаёт сыгранное агентом до того, как спросят ещё
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def _saved_position(self):
@@ -251,8 +244,7 @@ class Source:
         self.capture.close()
         models.remove_tree(self.path)
         self.path = journal.root() / f"{self.kind}-{uuid.uuid4().hex[:8]}"
-        self.reader = journal.Reader(self.path, 0, stt.RATE)
-        self.safe = 0
+        self.reader = journal.Reader(self.path)
         self._start_capture()
         if self._wait_started(2 * START_TIMEOUT_S):
             return self.name
@@ -286,248 +278,125 @@ class Source:
 
     def _run(self):
         try:
-            self._read_loop()
+            self._listen()
         except (Exception, SystemExit) as e:  # noqa: BLE001 - не умирать молча: клиенты ждали бы фраз вечно
             import traceback
 
             traceback.print_exc()
             self.hub.source_failed(self, f"ошибка обработки звука {self.kind}: {type(e).__name__}: {e}")
 
-    def _segmenter(self):
-        self.seg = stt.Segmenter(self._phrase, clock=lambda: self.reader.time_of(self.reader.position),
-                                 typing="typing" in self.flags,
-                                 on_speech=lambda active: self.hub.speech(self.key, active), gain=self.gain)
-        return self.seg
-
     @property
     def gain(self):
         """Цифровое усиление тихого микрофона (по умолчанию; флаг nogain - без него)."""
         return self.kind == "mic" and "nogain" not in self.flags
 
-    def _read_loop(self):
+    def _listen(self):
+        """Пока источник нужен: держать разбор и следить за захватом."""
         if self.kind == "mic" and "sysgain" in self.flags and self.volume is None:
             from ..voice import micvolume
 
             self.volume = micvolume.SystemVolume(self.key[1], self.key[2],
                                                  note=lambda text: self.hub.source_note(self, text))
-        state = _ReadState(self._segmenter())
-        try:
-            self._read(state)
-        finally:
-            state.drop_canceller()
-
-    def _read(self, state):
-        while not self.stop.is_set():
-            data = self.reader.read()
+        wanted = self._wanted()
+        ear = self._start_ear(wanted)
+        next_alive_check = 0.0
+        while ear:
+            self.changed.wait(CONTROL_S)
+            self.changed.clear()
+            if self.stop.is_set():
+                return
             for note in self.reader.notes():
                 self.hub.source_note(self, note)
-            if len(data) == 0:
-                if self._capture_failed(state):
-                    return
-                time.sleep(POLL_S)
+            if ear.exit_code() is not None:
+                ear = self._restart_ear(ear, wanted)
                 continue
-            if not self.heard:
-                self._check_silence(data)
-            if self._records_only(state):
-                continue
-            if state.idle:  # появился подписчик на фразы: нарезка с этого места, подавитель - заново
-                state.wake(self._segmenter())
-            state.buf = np.concatenate([state.buf, data])
-            self._process(state)
-        state.seg.flush()
+            if wanted != (wanted := self._wanted()):
+                ear.state(*wanted)
+            error = self.reader.error()
+            if not error and time.monotonic() >= next_alive_check:
+                next_alive_check = time.monotonic() + ALIVE_CHECK_S
+                error = None if self.capture.alive() else "процесс захвата звука завершился"
+            if error:
+                ear.finish()
+                self.hub.source_failed(self, self.reader.error() or error)
+                return
 
-    def _capture_failed(self, state):
-        """Звука нет: захват сообщил об ошибке или его процесс умер (проверка - раз в ALIVE_CHECK_S)."""
-        error = self.reader.error()
-        dead = False
-        if not error and time.monotonic() >= state.next_alive_check:
-            state.next_alive_check = time.monotonic() + ALIVE_CHECK_S
-            dead = not self.capture.alive()
-        if error or dead:
-            self.hub.source_failed(self, error or "процесс захвата звука завершился")
-            return True
-        return False
+    def _wanted(self):
+        """Что нужно от разбора: (журнал выхода той же машины, замечать перебивание, фразы не нужны)."""
+        # только запись (raw): ей нужен журнал, а не фразы - подавитель и нарезчик не гонять
+        idle = not self.adopted and self.hub.records_only(self.key)
+        if self.kind != "mic":
+            return None, False, idle
+        out = self.hub.paired_out(self)
+        # путь журнала, а не источник: повтор открытия выхода (#82) меняет его, читать надо новый (#134)
+        return out and out.path, self.hub.interrupting(self.key), idle
 
-    def _records_only(self, state):
-        """Только запись (raw): ей нужен журнал, а не фразы - подавитель и нарезчик не гонять."""
-        if self.adopted or not self.hub.records_only(self.key):
-            return False
-        if not state.idle:
-            state.seg.flush()
-            state.idle, state.buf = True, np.zeros(0, dtype=np.float32)
-        self.safe = self.reader.position
-        self.save_state()
-        return True
+    def _start_ear(self, wanted):
+        """Запустить разбор с первого неотданного сэмпла; None - источник уже закрывают."""
+        is_mic = self.kind == "mic"
+        with self.ear_lock:
+            if self.stop.is_set():
+                return None
+            self.ear = Ear(self.path, self._heard, self.safe, self.gain, "typing" in self.flags,
+                           SILENT_MIC_S if is_mic else 0)
+            self.ear.state(*wanted)
+            for start, samples in self.hub.said.recent(self.key[2]) if is_mic else ():
+                self.ear.said(start, samples)
+            self.ear.listen()
+            return self.ear
 
-    def _choose_reference(self, state):
-        """Образец для вычитания: звук выхода той же машины, а если выход не слушается -
-        голос агента, сыгранный недавно (say); сменился - подавитель заново."""
-        out = self.hub.paired_out(self) if self.kind == "mic" else None
-        said = self.kind == "mic" and out is None and self.hub.said.active(self.key[2])
-        # путь журнала - тоже: повтор открытия выхода (#82) меняет его, читать надо новый (#134)
-        reference = ("out", out, out.path) if out else ("said", None, None) if said else None
-        if reference != state.paired:  # выход начали или перестали слушать, агент заговорил
-            state.paired = reference
-            state.drop_canceller()
-            state.canceller = self._new_canceller() if reference and self.hub.echo_canceller else None
-            self.ref = journal.Reader(out.path, rate=stt.RATE) if state.canceller and out else None
-            self.ref_t = self.ref_index = None
-        self.aec = reference[0] if state.canceller else None
+    def _restart_ear(self, ear, wanted):
+        """Разбор упал: продолжить с места, на котором он остановился."""
+        code = ear.exit_code()
+        ear.close()
+        if time.monotonic() - ear.started < EAR_RETRY_S:
+            raise SystemExit(f"разбор звука завершился (код {code})")
+        print(f"# {self.kind}: разбор звука завершился (код {code}), запускаю заново", file=sys.stderr, flush=True)
+        return self._start_ear(wanted)
 
-    def _new_canceller(self):
-        """Подавитель; None - не запустился: слушать дальше без него, как без образца."""
-        try:
-            return self.hub.echo_canceller()
-        except SystemExit as e:
-            print(f"# {self.kind}: {e}, слушаю без подавителя эха", file=sys.stderr, flush=True)
-            return None
+    def agent_said(self, start, samples):
+        """Агент на машине этого микрофона начал играть samples: разбору - образец его голоса."""
+        with self.ear_lock:
+            if self.ear:
+                self.ear.said(start, samples)
 
-    def _cancel(self, state, chunk, ref):
-        """Звук без эха; подавитель отказал - звук как есть, до следующей смены образца."""
-        try:
-            return state.canceller.process(chunk, ref)
-        except SystemExit as e:
-            print(f"# {self.kind}: {e}, слушаю без подавителя эха", file=sys.stderr, flush=True)
-            state.drop_canceller()
-            return chunk
+    def agent_cut(self, t):
+        """Ответ агента оборван в момент t."""
+        with self.ear_lock:
+            if self.ear:
+                self.ear.cut(t)
 
-    def _process(self, state):
-        """Целые кадры накопленного звука: вычесть образец и отдать нарезчику."""
-        self._choose_reference(state)
-        # журнал выхода должен успеть дописаться; голос агента известен заранее
-        usable = self._out_ready(len(state.buf)) if self.aec == "out" else len(state.buf)
-        whole = max(usable, 0) // stt.FRAME * stt.FRAME
-        if whole == 0:
-            return
-        factor = self.reader.factor  # данные прочитаны - частота журнала известна
-        start = self.reader.position - len(state.buf) * factor  # сэмпл журнала у buf[0]
-        chunk, ref = state.buf[:whole], None
-        if state.canceller:
-            ref = self._reference(start, whole)
-            chunk = self._cancel(state, chunk, ref)
-        self._push(state, start, chunk, ref)
-        state.buf = state.buf[whole:]
-        # ещё не отрезанная фраза (кадры у нарезчика) и необработанный хвост - тоже не отданы
-        self.safe = self.reader.position - (len(state.buf) + len(state.seg.frames) * stt.FRAME) * factor
-        self.save_state()
+    def _heard(self, kind, value, samples):
+        """Событие разбора."""
+        if kind == "position":
+            self.position, self.safe = value["read"], value["safe"]
+            self.save_state()
+        elif kind == "speech":
+            self.hub.speech(self.key, value)
+        elif kind == "phrase":
+            self._phrase(value, samples)
+        elif kind == "barge":
+            debug(f"mic: пользователь перебил агента, t={value:.2f}")
+            self.hub.interrupt(self.key[2], value)
+        elif kind == "silent":
+            from ..system import mute
 
-    def _push(self, state, start, chunk, ref):
-        """Кадры - нарезчику со временем по журналу; пока звучит ответ - следить за перебиванием."""
-        factor, whole = self.reader.factor, len(chunk)
-        # образец - голос агента или звук выхода (live, record слушают выход той же машины):
-        # голос агента играет на выходе и есть в обоих; без "out" перебивание молча не работало (#131)
-        watch = self.aec in ("said", "out") and self.hub.interrupting(self.key)
-        # остаток эха перебивание оценивает по голосу агента: в журнале выхода его может и не
-        # быть (say играет на другом устройстве), и тогда эхо принималось за речь пользователя
-        if watch:
-            barge_ref = ref if self.aec == "said" else \
-                self.hub.said.audio(self.key[2], self.reader.time_of(start), whole)
-        for i in range(0, whole, stt.FRAME):
-            end_index = start + (i + stt.FRAME) * factor
-            state.seg.clock = lambda idx=end_index: self.reader.time_of(idx)
-            self.frame_end = end_index
-            state.seg.push(chunk[i:i + stt.FRAME])
-            if watch:
-                self._watch_barge_in(state.barge, state.buf[i:i + stt.FRAME], chunk[i:i + stt.FRAME], state.seg,
-                                     end_index, barge_ref[i:i + stt.FRAME])
+            if not mute.active():  # выключили мы сами на время подсказки (say --mute-mic)
+                self.hub.source_note(self, silent_mic_note(self.name or self.kind))
 
-    def _watch_barge_in(self, barge, raw, after, seg, index, ref):
-        """Пользователь заговорил, пока звучит ответ агента: оборвать ответ."""
-        t = self.reader.time_of(index)
-        started = self.hub.said.playing(self.key[2], t)
-        if started is None:
-            barge.reset()
-            return
-        if t - started < echo.BARGE_GRACE_S:  # первая секунда: перебивать нельзя, но остаток эха - запомнить
-            barge.learn(raw, after, ref)
-            barge.reset()
-            return
-        if barge.push(raw, after, seg.threshold(), ref):
-            barge.reset()
-            debug(f"mic: пользователь перебил агента, t={t:.2f}")
-            self.hub.interrupt(self.key[2], t)
-
-    def _check_silence(self, data):
-        """Микрофон с начала отдаёт ровные нули: выключен или нет доступа (macOS - без разрешения)."""
-        if data.any():
-            self.heard = True
-            return
-        self.silent += len(data)
-        if self.silent < SILENT_MIC_S * stt.RATE:
-            return
-        self.heard = True  # сказать один раз
-        from ..system import mute
-
-        if not mute.active():  # выключили мы сами на время подсказки (say --mute-mic)
-            self.hub.source_note(self, silent_mic_note(self.name or self.kind))
-
-    def _out_ready(self, n):
-        """Сколько из n последних прочитанных сэмплов микрофона отдать подавителю эха по выходу.
-
-        Не ближе AEC_HOLD_S к концу и только то, для чего выход уже записан:
-        отставший захват выхода (перегрузка, ssh) дал бы подавителю тишину вместо образца,
-        и эхо ушло бы фразой. Последний звук выхода старше AEC_WAIT_S - не ждать его:
-        остановившийся захват выхода не держит микрофон. Отставание меряется по часам,
-        а не по накопленному куску микрофона: поток микрофона, который сам отстал,
-        читает сразу до секунды звука, и такой кусок не значит, что выход стоит.
-        """
-        usable = n - int(AEC_HOLD_S * stt.RATE)
-        if n == 0 or not self.ref or not self.ref._rate():
-            return usable
-        written_t = self.ref.time_of(self.ref.written())
-        if written_t < time.time() - AEC_WAIT_S:
-            return usable
-        factor = self.reader.factor
-        first = self.reader.position - n * factor  # сэмпл журнала микрофона у buf[0]
-        return min(usable, (self.reader.index_of(written_t) - first) // factor)
-
-    def _reference(self, start, whole):
-        """Образец для подавителя к куску микрофона с сэмпла start: звук выхода или голос агента.
-
-        Образец идёт сплошной лентой: кусок за куском без пропусков и повторов,
-        иначе подавитель каждый раз заново ищет задержку и пропускает эхо. С
-        часами микрофона он сверяется, но сдвигается, только если опоздал больше
-        RESYNC_S или опередил больше RESYNC_EARLY_S. Опережение не страшно:
-        подавитель вычитает эхо, пришедшее позже образца. А отметки часов журнала
-        ставятся при записи и на загруженной машине опаздывают на десятки мс:
-        пока их мало (первые секунды), оценка времени скачет, и сдвиг в обе
-        стороны на каждый скачок сбивал подавитель как раз на эхе.
-        """
-        now = self.reader.time_of(start)
-        if self.ref_t is None or self._drifted(self.ref_t - now):
-            self.ref_t, self.ref_index = now, None
-        t0 = self.ref_t
-        self.ref_t += whole / stt.RATE
-        if not self.ref:
-            return self.hub.said.audio(self.key[2], t0, whole)
-        if not self.ref._rate():  # захват выхода ещё не начал писать
-            return np.zeros(whole, dtype=np.float32)
-        expected = self.ref.index_of(t0)
-        factor = self.ref.factor
-        if self.ref_index is None or self._drifted((self.ref_index - expected) / self.ref.native):
-            self.ref_index = expected
-        ref = self.ref.samples(self.ref_index, whole)
-        self.ref_index += whole * factor
-        return ref
-
-    @staticmethod
-    def _drifted(lead):
-        """Образец опережает нужное место на lead с (меньше нуля - опаздывает) настолько, что его сдвинуть."""
-        return lead < -RESYNC_S or lead > RESYNC_EARLY_S
-
-    def _phrase(self, started, samples):
-        # первый сэмпл фразы - по её времени: длинную фразу нарезчик режет раньше текущего кадра
-        first = self.reader.index_of(started)
+    def _phrase(self, phrase, samples):
+        """Фраза отрезана: в очередь на распознавание, эхо - отбросить."""
+        volume = self.volume  # другой поток может уже возвращать громкость (release_volume)
+        if volume:
+            volume.observe(phrase["level"], phrase["peak"])
         with self.inflight_lock:
             self.serial += 1
             serial = self.serial
-            self.inflight[serial] = first
-        debug(f"{self.kind}: фраза {serial} отрезана, сэмплы {first}..{getattr(self, 'frame_end', '?')}, t={started:.2f}")
-        if self.volume:  # уровень речи фразы нарезчик только что запомнил
-            from ..voice import micvolume
-
-            micvolume.follow(self.volume, self.seg, samples)
-        self.hub.phrases.put((self, started, samples, getattr(self, "aec", False), serial))
+            if not phrase["echo"]:
+                self.inflight[serial] = phrase["first"]
+        debug(f"{self.kind}: фраза {serial} отрезана, {phrase}")
+        if not phrase["echo"]:
+            self.hub.phrases.put((self, phrase["started"], samples, phrase["subtracted"], serial))
 
     def done(self, serial):
         """Фраза отдана (или отброшена): позиция для нового рабочего может уйти дальше."""
@@ -562,35 +431,22 @@ class Source:
         if volume:
             volume.close()
 
+    def close_ear(self):
+        """Разбор больше не нужен; источник к этому времени остановлен (stop) или отказал."""
+        with self.ear_lock:
+            ear, self.ear = self.ear, None
+        if ear:
+            ear.close()
+
     def close(self):
         self.stop.set()
+        self.changed.set()
         self.close_capture()
         if self.thread.is_alive():
             self.thread.join(2)
+        self.close_ear()
         self.release_volume()
         models.remove_tree(self.path)  # звук разговора не храним
-
-
-class _ReadState:
-    """Состояние чтения источника между кусками журнала: нарезчик, хвост звука, подавитель."""
-
-    def __init__(self, seg):
-        self.seg = seg
-        self.buf = np.zeros(0, dtype=np.float32)  # в частоте stt.RATE
-        self.canceller = self.paired = None
-        self.barge = echo.BargeIn()
-        self.next_alive_check = 0.0
-        self.idle = False  # только запись: фразы никому не нужны
-
-    def wake(self, seg):
-        """Снова нужны фразы: нарезка с этого места, подавитель - заново."""
-        self.drop_canceller()
-        self.idle, self.seg, self.paired = False, seg, None
-
-    def drop_canceller(self):
-        canceller, self.canceller = self.canceller, None
-        if canceller:
-            canceller.close()
 
 
 class Hub:
@@ -601,8 +457,7 @@ class Hub:
     alive() и close().
     """
 
-    def __init__(self, recognize, is_playback, start_capture=None, echo_canceller=echo.EchoCanceller, adopt=(),
-                 embed=None, on_interrupt=None):
+    def __init__(self, recognize, is_playback, start_capture=None, adopt=(), embed=None, on_interrupt=None):
         """adopt - захваты, которые уже идут у сторожа (после перезапуска рабочего процесса);
         embed(samples) -> нормированный отпечаток голоса фразы (для подписки с voice);
         on_interrupt(host) - пользователь перебил агента на машине host: замолчать."""
@@ -612,7 +467,6 @@ class Hub:
         self.voices = {}  # id подписки -> (имя, отпечаток человека из справочника)
         self.speech_subs = {}  # ключ источника -> {id подписки: send}: начало и конец речи
         self.start_capture = start_capture or default_capture()
-        self.echo_canceller = echo_canceller  # None - без подавителя
         self.lock = threading.Lock()
         self.embed_lock = threading.Lock()  # отпечатки считают поток фраз и подписка
         self.sources = {}  # ключ -> Source
@@ -626,11 +480,13 @@ class Hub:
         for desc in adopt:
             key = (desc["kind"], desc.get("spec"), desc.get("host"), tuple(desc.get("flags") or ()))
             source = Source(self, key, desc["path"])
-            debug(f"{key[0]}: подхвачен с сэмпла {source.reader.position}")
+            debug(f"{key[0]}: подхвачен с сэмпла {source.position}")
             source.name = source.reader.info().get("name") or key[0]
             source.ready.set()
             self.sources[key] = source
             self.orphans[key] = time.time() + ADOPT_GRACE_S
+        # когда известны все: накопленный микрофон разбирается с первого сэмпла, и ему нужен звук выхода
+        for source in list(self.sources.values()):
             source.thread.start()
         threading.Thread(target=self._reap, daemon=True).start()
 
@@ -678,6 +534,7 @@ class Hub:
             for kind, spec, host in mic_first(specs):
                 key = (kind, spec, host, tuple(sorted(mic_flags)) if kind == "mic" else ())
                 source, fresh, missed, note = self._register(sid, key, send, asr, raw, speech, since, interrupt)
+                self._subscriptions_changed()
                 self._open(source, fresh, opening)
                 names[kind] = source.name or kind
                 paths[kind] = str(source.path)
@@ -773,7 +630,25 @@ class Hub:
         if self.on_interrupt:
             self.on_interrupt(host)
         else:
-            self.said.cut(host, t)
+            self._cut(host, t)
+
+    def _cut(self, host, t):
+        """Ответ на машине host оборван в момент t: и для слов ответа, и для разбора её микрофонов."""
+        self.said.cut(host, t)
+        for source in self._mics(host):
+            source.agent_cut(t)
+
+    def _subscriptions_changed(self):
+        """Источники - пересчитать, что им нужно от разбора."""
+        with self.lock:
+            sources = list(self.sources.values())
+        for source in sources:
+            source.changed.set()
+
+    def _mics(self, host):
+        """Источники - микрофоны машины host."""
+        with self.lock:
+            return [source for source in self.sources.values() if source.kind == "mic" and source.key[2] == host]
 
     def stopped(self, host, t=None):
         """Оборванный ответ агента смолк: образец и текст - только до этого момента.
@@ -784,7 +659,7 @@ class Hub:
         from ..system import audio, remote
 
         t = time.time() if t is None else t
-        self.said.cut(host, t + (remote.STOP_S if host else audio.PLAY_BUFFER_S))
+        self._cut(host, t + (remote.STOP_S if host else audio.PLAY_BUFFER_S))
 
     def unsubscribe(self, sid):
         closing = []
@@ -801,6 +676,7 @@ class Hub:
                     source = self.sources.pop(key, None)
                     if source:
                         closing.append(source)
+        self._subscriptions_changed()
         for source in closing:  # устройство закрывается: больше никто не слушает
             source.close()
 
@@ -847,6 +723,7 @@ class Hub:
             if send:
                 send({"error": error})
         source.close_capture()
+        source.close_ear()
         source.release_volume()
         models.remove_tree(source.path)
 
@@ -862,43 +739,10 @@ class Hub:
 
     def played(self, samples, rate, host=None, start=None, text=""):
         """Агент начинает играть samples (на машине host): образец для микрофона той машины."""
-        self.said.add(host, time.time() if start is None else start, echo.to_rate(samples, rate), text)
-
-    def _agent_voice(self, source, started, samples):
-        """Фраза микрофона, очищенного от голоса агента, - его остаток, а не речь пользователя."""
-        tail = int(echo.SAID_TAIL_S * stt.RATE)  # голос агента доходит до микрофона с задержкой
-        reference = self.said.audio(source.key[2], started - echo.SAID_TAIL_S, len(samples) + tail)
-        return self._residual(source, started, samples, reference, tail, "голос агента")
-
-    def _residual(self, source, started, samples, reference, tail, what):
-        """После подавителя во фразе остался только остаток вычтенного звука (reference - образец
-        с echo.SAID_TAIL_S до начала фразы, tail сэмплов запаса на задержку).
-
-        Остаток - если в каждом окне RESIDUAL_WINDOW_S, где что-то слышно, фраза и намного тише
-        образца (echo.AEC_RESIDUAL_DB), и намного тише сырого микрофона: подавитель срезал больше
-        echo.AEC_REMOVED_DB. Одного сравнения с образцом мало: это цифровой звук, а на тихом
-        микрофоне (массив микрофонов ноутбука) живой пользователь тоже тише его на 20 дБ и
-        больше. По окнам - потому что остаток эха и пользователь бывают одной фразой.
-        """
-        n = len(samples)
-        raw = journal.Reader(source.path, rate=stt.RATE).audio(started, started + n / stt.RATE)
-        step = int(RESIDUAL_WINDOW_S * stt.RATE)
-        verdicts = []
-        for i in range(0, n - step // 5, step):
-            after = echo.level_db(samples[i:i + step])
-            if after <= echo.QUIET_DB:
-                continue
-            ref_db = echo.level_db(reference[i:i + step + tail])
-            before = echo.level_db(raw[i:i + step]) if len(raw) > i else after
-            verdicts.append(ref_db > echo.QUIET_DB and after - ref_db < echo.AEC_RESIDUAL_DB
-                            and after - before < -echo.AEC_REMOVED_DB)
-            debug(f"mic: фраза {started:.2f} +{i / stt.RATE:.1f} с: после подавителя {after:.1f} дБ,"
-                  f" до {before:.1f} дБ, {what} {ref_db:.1f} дБ - {'остаток' if verdicts[-1] else 'речь'}")
-        if not verdicts:
-            # ни одного слышного окна: остаток (вычтено всё), только если образец в это время звучал;
-            # иначе это тихая речь при молчащем агенте и выходе - её выбрасывать нельзя
-            return echo.level_db(reference) > echo.QUIET_DB
-        return all(verdicts)
+        start, samples = time.time() if start is None else start, echo.to_rate(samples, rate)
+        self.said.add(host, start, samples, text)
+        for source in self._mics(host):
+            source.agent_said(start, samples)
 
     def paired_out(self, mic):
         """Источник выхода той же машины, что микрофон (для подавителя эха): с любыми флагами микрофона."""
@@ -917,24 +761,11 @@ class Hub:
         with self.embed_lock:
             return self.embed(samples)
 
-    def _echo_of_out(self, source, started, samples, aec):
-        """Фраза микрофона - эхо собеседника из динамиков."""
-
-        out = self.paired_out(source)
-        if out is None:
-            return False
-        end = started + len(samples) / stt.RATE
-        reader = journal.Reader(out.path, rate=stt.RATE)  # своё чтение: у потока выхода своя позиция
-        if aec == "out":  # микрофон уже очищен: остаток эха - намного тише выхода
-            reference = reader.audio(started - echo.SAID_TAIL_S, end)
-            return self._residual(source, started, samples, reference, int(echo.SAID_TAIL_S * stt.RATE), "выход")
-        return echo.echo_similarity(samples, reader.audio(started, end)) > echo.ECHO_ENVELOPE
-
     def _worker(self):
         while True:
-            source, started, samples, aec, serial = self.phrases.get()
+            source, started, samples, subtracted, serial = self.phrases.get()
             try:
-                self._handle(source, started, samples, aec, serial)
+                self._handle(source, started, samples, subtracted, serial)
             # одна фраза не должна остановить остальные; SystemExit - ошибка модели ("нет модели
             # распознавания"): непойманный, он молча завершил бы этот поток, и фразы пропали бы у всех
             except (Exception, SystemExit) as e:  # noqa: BLE001
@@ -942,34 +773,24 @@ class Hub:
             finally:
                 source.done(serial)
 
-    def _handle(self, source, started, samples, aec, serial):
-        """Одна отрезанная фраза: отсеять эхо, распознать, запомнить и разослать подписчикам."""
-        if self._is_echo(source, started, samples, aec) or self._raw_only(source):
-            return
-        # проверки эха выше - по сырому звуку, распознавание и отпечаток - по поднятому
-        samples = stt.normalize(samples) if source.gain else samples
-        texts = {None: self.recognize(samples, None)}  # и для памяти недавних фраз
+    def _handle(self, source, started, samples, subtracted, serial):
+        """Одна отрезанная фраза: отсеять голос агента, распознать, запомнить и разослать подписчикам."""
         end = started + len(samples) / stt.RATE
+        # для перебивания голос агента вычтен, и фразу, где только его остаток, разбор уже отбросил:
+        # по времени ответа выбрасывалась бы и та, которой пользователь его перебил (#131). Без
+        # перебивания - по времени ответа: эхо из динамиков ноутбука подавитель срезает на
+        # 2-5 дБ, и его обрывки проходили речью (#181)
+        if not subtracted and self.is_playback(started, end, source.key[2]):  # ответ на машине источника (#136)
+            return
+        if self._raw_only(source):
+            return
+        texts = {None: self.recognize(samples, None)}  # и для памяти недавних фраз
         if source.kind == "mic" and texts[None] and echo.repeats(texts[None], self.said.text(source.key[2], started, end)):
             debug(f"mic: фраза {serial} - слова агента, отброшена: {texts[None]}")
             return
         emb = self._phrase_print(source, samples) if texts[None] else None
         targets = self._remember(source, started, texts[None], emb, samples)
         self._deliver(source, started, samples, serial, targets, texts, emb)
-
-    def _is_echo(self, source, started, samples, aec):
-        """Фраза - ответ агента или звук выхода, услышанный микрофоном."""
-        end = started + len(samples) / stt.RATE
-        # с перебиванием голос агента вычтен: отбросить только его остаток, иначе фраза,
-        # которой пользователь перебил ответ, выбрасывалась бы вся вместе со временем
-        # воспроизведения (#131). Без перебивания - по времени ответа: эхо из динамиков
-        # ноутбука подавитель срезает на 2-5 дБ, и его обрывки проходили речью (#181)
-        if self.interrupting(source.key) and (aec == "said" or (aec == "out" and source.kind == "mic")):
-            if self._agent_voice(source, started, samples):
-                return True
-        elif self.is_playback(started, end, source.key[2]):  # ответ на машине источника (#136)
-            return True
-        return source.kind == "mic" and self._echo_of_out(source, started, samples, aec)
 
     def _raw_only(self, source):
         """Источник слушает только запись: распознавать некому."""

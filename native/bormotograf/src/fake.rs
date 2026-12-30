@@ -29,6 +29,8 @@ use crate::play::Sink;
 use crate::stream::{Outlet, Resampler, watch_stdin};
 
 const ENV: &str = "BORMOTOGRAF_FAKE_DEVICES";
+/// Вместо подавителя эха в `ear` - тише на столько дБ: комната, в которой он не сходится.
+const CANCELLER_ENV: &str = "BORMOTOGRAF_FAKE_CANCELLER";
 /// Частота файлов звука входов.
 const FILE_RATE: f64 = 48000.0;
 /// `mic` отдаёт звук кусками по столько.
@@ -42,6 +44,11 @@ pub fn dir() -> Option<PathBuf> {
     std::env::var_os(ENV)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+/// На сколько дБ срезает подменённый подавитель эха; None - настоящий.
+pub fn canceller_db() -> Option<f32> {
+    std::env::var(CANCELLER_ENV).ok()?.parse().ok()
 }
 
 #[derive(Debug, Deserialize)]

@@ -2,18 +2,16 @@
 
 * Подавитель WebRTC AEC3 (считает помощник bormotograf): вычитает из
   микрофона звук выхода или голос агента.
-* Said - что и когда сыграл агент: образец для подавителя и текст ответа;
+* Said - что и когда сыграл агент: звук и текст ответа;
   repeats - фраза микрофона повторяет слова ответа, это его эхо.
-* BargeIn - пользователь перебил ответ агента: речь громче ожидаемого
-  остатка эха.
 * Запись звонка по дорожкам: echo_similarity, drop_echo, cancel_echo -
   фразы собеседника, услышанные микрофоном.
 
-Пользуются фоновый процесс (hub.py, живой звук) и расшифровка записи
-(transcribe.py); здесь - только звук и текст, без устройств и подписок.
+Пользуются фоновый процесс (hub.py: Said и repeats) и расшифровка записи
+(transcribe.py); здесь - только звук и текст, без устройств и подписок. Живой
+микрофон от эха очищает разбор звука в помощнике (native/bormotograf/src/ear).
 """
 
-import collections
 import contextlib
 import re
 import threading
@@ -53,41 +51,7 @@ class EchoCanceller:
         self.engine.close()
 
 
-def level_db(samples):
-    return 10 * np.log10(np.mean(np.asarray(samples, dtype=np.float64) ** 2) + 1e-12)
-
-
-BARGE_FRAMES = 15  # перебивание: 0.45 с микрофона после подавителя
-
-
-BARGE_SPEECH = 0.7  # из них речь - не меньше такой доли кадров
-
-
-BARGE_GRACE_S = 1.0  # первую секунду ответа подавитель ещё не сошёлся: эхо проходит почти целиком
-
-
-ECHO_WINDOW = 5  # образец голоса агента к кадру микрофона - за столько кадров: эхо приходит позже и с отзвуком
-
-
-ECHO_FIT = 300  # остаток эха (микрофон после подавителя минус образец) - медиана по стольким кадрам, 9 с ответа
-
-
-ECHO_MIN_FIT = 30  # меньше кадров - остаток эха ещё не известен
-
-
-ECHO_MARGIN_DB = 6.0  # речь пользователя поверх ответа - громче ожидаемого остатка эха на столько
-
-
-RAW_NOISE_MARGIN_DB = 12.0  # без эха речь пользователя громче шума сырого микрофона на столько (как порог нарезчика)
-
-
-RAW_NOISE_ONLY_DB = 3.0  # кадр сырого микрофона не громче его шума на столько - это шум, а не речь
-
-
-RAW_QUIET_ECHO_DB = 3.0  # агент звучит, а сырой микрофон в среднем громче своего шума меньше чем на столько - эха нет
-
-
-SAID_KEEP_S = 120  # сыгранное агентом помнить столько: образец для вычитания из микрофона
+SAID_KEEP_S = 120  # сыгранное агентом помнить столько
 
 
 SAID_TAIL_S = 0.5  # звук агента доходит до микрофона с задержкой
@@ -121,12 +85,7 @@ def to_rate(samples, rate):
 
 
 class Said:
-    """Что сыграл агент (say) и когда, по машинам: образец голоса агента для подавителя эха.
-
-    Голос агента из динамиков попадает в микрофон. Его сэмплы известны точно,
-    поэтому микрофон очищается от них так же, как от звука собеседника, и
-    пользователь, перебивший агента, остаётся слышен.
-    """
+    """Что сыграл агент (say) и когда, по машинам: звук - образец для подавителя эха, и слова."""
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -143,32 +102,12 @@ class Said:
         while items and items[0][0] + len(items[0][1]) / stt.RATE < old:
             del items[0]
 
-    def active(self, host):
+    def recent(self, host):
+        """Недавние ответы на машине host: [(начало, звук)]."""
         with self.lock:
-            items = self.items.get(host)
-            if items:
-                self._prune(items)
-            return bool(items)
-
-    def audio(self, host, t0, n):
-        """Голос агента с момента t0, n сэмплов; тишина там, где он молчал."""
-        out = np.zeros(n, dtype=np.float32)
-        with self.lock:
-            items = list(self.items.get(host, ()))
-        for start, samples, _ in items:
-            a = int(round((start - t0) * stt.RATE))
-            lo, hi = max(a, 0), min(a + len(samples), n)
-            if lo < hi:
-                out[lo:hi] += samples[lo - a:hi - a]
-        return out
-
-    def playing(self, host, t):
-        """Начало ответа, который звучит в момент t, или None."""
-        with self.lock:
-            for start, samples, _ in self.items.get(host, ()):
-                if start <= t < start + len(samples) / stt.RATE:
-                    return start
-        return None
+            items = self.items.setdefault(host, [])
+            self._prune(items)
+            return [(start, samples) for start, samples, _ in items]
 
     def cut(self, host, t):
         """Ответ оборван в момент t: дальше его нет ни в образце, ни в тексте."""
@@ -232,102 +171,6 @@ def repeats(phrase, said):
     if not words or not known:
         return False
     return sum(_same_word(w, known) for w in words) >= REPEAT_SHARE * len(words)
-
-
-class BargeIn:
-    """Пользователь заговорил поверх ответа агента: микрофон после подавителя.
-
-    Перебил - если за BARGE_FRAMES кадров речь занимает BARGE_SPEECH кадров и
-    ответ звучит дольше BARGE_GRACE_S.
-
-    Пока остаток эха не известен (первые ECHO_MIN_FIT кадров), речь - ещё и
-    если подавитель срезал меньше AEC_REMOVED_DB: голос агента он срезает на
-    10-15 дБ от сырого микрофона, речь пользователя - на 1-5 дБ. Когда остаток
-    известен, это сравнение не нужно и мешает: в комнате с отзвуком AEC3 при
-    двойной речи срезает и пользователя на 9-13 дБ, а при громком динамике - на
-    15-20 дБ, и перебить не удавалось (#118).
-
-    Речь - кадр выше порога нарезчика и громче ожидаемого остатка эха на
-    ECHO_MARGIN_DB. Остаток эха - насколько микрофон после подавителя тише
-    образца голоса агента (медиана за ECHO_FIT кадров ответа, с первой его
-    секунды). Где подавитель не сходится (Mac mini, гарнитура на столе слышит
-    динамики громко, #92), эхо срезано на 0-5 дБ, выше порога нарезчика, и без
-    этой проверки ответ обрывался собственным голосом.
-
-    Эха нет (наушники) - подавитель этого ещё не знает и первые 6-7 с ответа
-    глушит самого пользователя (#251). Тогда речь видна в сыром микрофоне:
-    связь его с образцом (медиана, как у остатка эха) говорит, что эхо тише
-    порога речи (или микрофон при звучащем агенте не громче шума), значит, кадр громче порога, шума и эха - пользователь.
-
-    Постоянный шум подавитель то глушит, то отпускает, и отпущенный выше порога
-    нарезчика: речью считается только кадр громче шума сырого микрофона (#252).
-    """
-
-    def __init__(self):
-        self.frames = collections.deque(maxlen=BARGE_FRAMES)
-        self.refs = collections.deque(maxlen=ECHO_WINDOW)  # мощность образца последних кадров
-        self.residual = collections.deque(maxlen=ECHO_FIT)  # после подавителя минус образец, дБ
-        self.coupling = collections.deque(maxlen=ECHO_FIT)  # сырой микрофон минус образец, дБ
-        self.raw_levels = collections.deque(maxlen=ECHO_FIT)  # сырой микрофон, дБ: его шум
-
-    def learn(self, raw, after, ref):
-        """Кадр до и после подавителя и образец к нему, пока звучит ответ (и в первую секунду):
-        запомнить остаток эха. Возвращает (уровень после подавителя, ожидаемое эхо или None,
-        ожидаемое эхо в сыром микрофоне или None)."""
-        self.refs.append(np.mean(ref.astype(np.float64) ** 2))
-        ref_db = 10 * np.log10(max(self.refs) + 1e-12)
-        after_db, raw_db = level_db(after), level_db(raw)
-        self.raw_levels.append(raw_db)
-        if ref_db > QUIET_DB:  # агент звучит: в микрофоне его эхо (и, может быть, пользователь)
-            self.residual.append(after_db - ref_db)
-            self.coupling.append(raw_db - ref_db)
-        if len(self.residual) < ECHO_MIN_FIT or ref_db <= QUIET_DB:
-            return after_db, None, None
-        return after_db, ref_db + float(np.median(self.residual)), ref_db + float(np.median(self.coupling))
-
-    def _raw_noise_db(self):
-        """Шум сырого микрофона: пятая часть кадров ответа тише него."""
-        return sorted(self.raw_levels)[len(self.raw_levels) // 5]
-
-    def _heard_without_echo(self, raw, raw_echo_db, threshold):
-        """Эха в микрофоне не слышно (наушники), а кадр - громче порога речи, шума и ожидаемого эха."""
-        if raw_echo_db is None:
-            return False
-        noise_db, middle_db = self._raw_noise_db(), float(np.median(self.raw_levels))
-        # в шуме связь с образцом - это сам шум: эха нет, если агент не поднимает микрофон над шумом
-        if raw_echo_db >= threshold and middle_db >= noise_db + RAW_QUIET_ECHO_DB:
-            return False
-        return level_db(raw) > max(threshold, noise_db + RAW_NOISE_MARGIN_DB, raw_echo_db + ECHO_MARGIN_DB)
-
-    def push(self, raw, after, threshold, ref=None):
-        """Кадр до и после подавителя (и образец голоса агента к нему); True - пользователь говорит."""
-        after_db, echo_db, raw_echo_db = self.learn(raw, after, ref) if ref is not None \
-            else (level_db(after), None, None)
-        speech = after_db > threshold and (echo_db is None or after_db > echo_db + ECHO_MARGIN_DB)
-        if ref is not None:  # подавитель глушит и шум: отпущенный - не речь
-            speech = speech and level_db(raw) > self._raw_noise_db() + RAW_NOISE_ONLY_DB
-        speech = speech or self._heard_without_echo(raw, raw_echo_db, threshold)
-        self.frames.append((speech, np.mean(raw.astype(np.float64) ** 2),
-                            np.mean(after.astype(np.float64) ** 2), echo_db is not None))
-        if len(self.frames) < BARGE_FRAMES or sum(f[0] for f in self.frames) < BARGE_SPEECH * BARGE_FRAMES:
-            return False
-        if all(f[3] for f in self.frames):  # остаток эха известен во всём окне: речь уже громче его
-            return True
-        before = 10 * np.log10(sum(f[1] for f in self.frames) + 1e-12)
-        kept = 10 * np.log10(sum(f[2] for f in self.frames) + 1e-12)
-        return kept - before > -AEC_REMOVED_DB
-
-    def reset(self):
-        self.frames.clear()
-
-
-AEC_RESIDUAL_DB = -22.0
-
-
-AEC_REMOVED_DB = 10.0  # подавитель срезал больше - в окне остался только голос агента
-
-
-QUIET_DB = -50.0  # выход тише - собеседник молчит, сравнивать не с чем
 
 
 ECHO_GAP_S = 1.0  # эхо приходит почти одновременно с оригиналом

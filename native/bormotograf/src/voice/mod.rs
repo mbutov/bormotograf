@@ -15,9 +15,9 @@
 
 mod chunks;
 pub mod echo;
-mod exchange;
+pub mod exchange;
 mod noise;
-mod options;
+pub mod options;
 pub mod recognize;
 mod sherpa;
 pub mod split;

@@ -3,17 +3,19 @@
 Звучит "агент" (образец), микрофон слышит его эхо через модель комнаты: отзвук,
 искажения и полосу динамика, расхождение часов, шум. Пользователь говорит поверх.
 Проверяется обработка: WebRTC AEC3 (echo.EchoCanceller), решение о перебивании
-(echo.BargeIn) и очистка дорожки микрофона записи (echo.cancel_echo).
+(помощник, ear/barge.rs) и очистка дорожки микрофона записи (echo.cancel_echo).
 """
 
 import contextlib
+import tempfile
+import time
 import unittest
-from types import SimpleNamespace
 
 import numpy as np
 
-from bormotograf.service import hub
+from bormotograf.service.ear import Ear
 from bormotograf.voice import echo, stt
+from tests import journalwriter
 from tests.room import ROOMS, Room
 from tests.test_hub import voiced
 
@@ -54,35 +56,36 @@ def cancelled(raw, ref):
         return canceller.process(raw, ref)
 
 
-def barge_in(raw, after, ref):
-    """Когда сработало бы перебивание: сам Source._watch_barge_in из hub (#163), агент звучит с 0 с.
-    Время срабатывания или None."""
-    fired = []
-    said = SimpleNamespace(playing=lambda host, t: 0.0)
-    source = SimpleNamespace(key=("mic", None, None, ()), reader=SimpleNamespace(time_of=lambda index: index / R),
-                             hub=SimpleNamespace(said=said, interrupt=lambda host, t: fired.append(t)))
-    seg = stt.Segmenter(lambda *_: None, clock=lambda: 0.0)
-    barge = echo.BargeIn()
-    for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
-        frame = slice(k, k + stt.FRAME)
-        seg.push(after[frame])
-        hub.Source._watch_barge_in(source, barge, raw[frame], after[frame], seg, k + stt.FRAME, ref[frame])
-        if fired:
-            return fired[0]
-    return None
+def barge_in(raw, ref):
+    """Когда разбор звука (service/ear.py) заметил бы перебивание, если агент звучит с начала raw.
+    Время от начала или None."""
+    begin = time.time() - len(raw) / R
+    barges = []
+    with tempfile.TemporaryDirectory() as tmp:
+        writer = journalwriter.Writer(tmp)
+        for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
+            writer.write(raw[k:k + stt.FRAME], begin + (k + stt.FRAME) / R)
+        writer.close()
+        ear = Ear(tmp, lambda kind, value, _: barges.append(value - begin) if kind == "barge" else None)
+        ear.state(None, True, False)
+        ear.said(begin, ref)
+        ear.listen()
+        ear.finish()
+    return barges[0] if barges else None
 
 
 class RoomEchoTest(unittest.TestCase):
     def run_room(self, room, near=None):
         ref = agent()
         raw = room.mic(ref, near)
-        return ref, raw, cancelled(raw, ref)
+        return ref, raw
 
     def test_echo_removed(self):
         """Эхо срезано на 20 дБ, а в шуме - до уровня шума."""
         for name, room in ROOMS.items():
             with self.subTest(name):
-                _, raw, out = self.run_room(room)
+                ref, raw = self.run_room(room)
+                out = cancelled(raw, ref)
                 echo, left = stt.level_db(span(raw, ECHO_ONLY)), stt.level_db(span(out, ECHO_ONLY))
                 self.assertLess(left, max(echo - 20, room.noise_db + 6), f"эхо {echo:.1f}, осталось {left:.1f}")
 
@@ -95,16 +98,16 @@ class RoomEchoTest(unittest.TestCase):
                 continue  # эхо громче пользователя - test_loud_echo_user_barge_in
             with self.subTest(name):
                 near = user()
-                _, _, out = self.run_room(room, near)
-                self.assertGreater(kept_db(out, near, USER_SPAN), -4.5)
+                ref, raw = self.run_room(room, near)
+                self.assertGreater(kept_db(cancelled(raw, ref), near, USER_SPAN), -4.5)
 
     def test_loud_echo_user_barge_in(self):
         """Эхо на 5 дБ громче пользователя (громкий динамик рядом): AEC3 при двойной речи глушит
         и его, на 10-20 дБ, но перебить голосом можно - остаток эха известен (#118)."""
         near = user()
-        ref, raw, out = self.run_room(ROOMS["громкий динамик"], near)
-        self.assertLess(kept_db(out, near, USER_SPAN), -10)
-        at = barge_in(raw, out, ref)
+        ref, raw = self.run_room(ROOMS["громкий динамик"], near)
+        self.assertLess(kept_db(cancelled(raw, ref), near, USER_SPAN), -10)
+        at = barge_in(raw, ref)
         self.assertIsNotNone(at)
         self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
 
@@ -112,22 +115,22 @@ class RoomEchoTest(unittest.TestCase):
         """Один агент - не перебивание ни в одной комнате: ответ не обрывается своим голосом."""
         for name, room in ROOMS.items():
             with self.subTest(name):
-                ref, raw, out = self.run_room(room)
-                self.assertIsNone(barge_in(raw, out, ref))
+                ref, raw = self.run_room(room)
+                self.assertIsNone(barge_in(raw, ref))
 
     def test_user_barge_in(self):
         """Пользователь заговорил поверх агента: перебивание - в первую секунду его речи."""
         for name, room in ROOMS.items():
             with self.subTest(name):
-                ref, raw, out = self.run_room(room, user())
-                at = barge_in(raw, out, ref)
+                ref, raw = self.run_room(room, user())
+                at = barge_in(raw, ref)
                 self.assertIsNotNone(at)
                 self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
 
     def test_quiet_user_barge_in(self):
         """Тихий пользователь (на 10 дБ тише обычного) в обычной комнате - тоже перебивает."""
-        ref, raw, out = self.run_room(ROOMS["комната с отзвуком"], user(level=0.05))
-        self.assertIsNotNone(barge_in(raw, out, ref))
+        ref, raw = self.run_room(ROOMS["комната с отзвуком"], user(level=0.05))
+        self.assertIsNotNone(barge_in(raw, ref))
 
     def test_headphones_barge_in(self):
         """Наушники, эха нет: подавитель ещё не узнал путь эха и глушит пользователя, но
@@ -137,8 +140,8 @@ class RoomEchoTest(unittest.TestCase):
             for user_at in np.arange(1.5, 6.6, 0.5):
                 with self.subTest(noise_db=noise_db, user_at=user_at):
                     near = voiced([user_at, user_at + 0.6], AGENT_S, 210, seed=5)
-                    ref, raw, out = self.run_room(room, near)
-                    at = barge_in(raw, out, ref)
+                    ref, raw = self.run_room(room, near)
+                    at = barge_in(raw, ref)
                     self.assertIsNotNone(at)
                     self.assertTrue(user_at < at < user_at + 1.0, at)
 
@@ -147,8 +150,8 @@ class RoomEchoTest(unittest.TestCase):
         for coupling in (0.0, 0.001, 0.01, 0.03):
             for noise_db in (-45, -70, -120):
                 with self.subTest(coupling=coupling, noise_db=noise_db):
-                    ref, raw, out = self.run_room(Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3))
-                    self.assertIsNone(barge_in(raw, out, ref))
+                    ref, raw = self.run_room(Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3))
+                    self.assertIsNone(barge_in(raw, ref))
 
     def test_noise_not_barge_in(self):
         """Постоянный шум микрофона не обрывает ответ с паузами: подавитель глушит его и
@@ -158,9 +161,9 @@ class RoomEchoTest(unittest.TestCase):
             for coupling in (0.0, 0.15):
                 with self.subTest(noise_db=noise_db, coupling=coupling):
                     raw = Room(coupling=coupling, noise_db=noise_db, rt60_s=0.3).mic(ref)
-                    self.assertIsNone(barge_in(raw, cancelled(raw, ref), ref))
+                    self.assertIsNone(barge_in(raw, ref))
                     raw = raw + user()
-                    at = barge_in(raw, cancelled(raw, ref), ref)
+                    at = barge_in(raw, ref)
                     self.assertIsNotNone(at)
                     self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
 

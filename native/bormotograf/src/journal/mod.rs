@@ -1,8 +1,10 @@
-//! Журнал звука: захват (`capture`) пишет, рабочий процесс bormo читает.
+//! Журнал звука: захват (`capture`) пишет, разбор на фразы (`ear`, reader.rs) и bormo читают.
 //!
-//! Формат - в src/bormotograf/system/journal.py, там же чтение. Каталог одного
+//! Формат - в src/bormotograf/system/journal.py. Каталог одного
 //! источника: сегменты `NNNNNN.pcm` (int16, моно), отметки часов `clock`,
 //! `info.json`, `notes`, `error` и `end`.
+
+pub mod reader;
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;

@@ -33,9 +33,16 @@ pub fn read_phrase(input: &mut impl BufRead, name: &str) -> Result<Option<Vec<f3
         .strip_prefix(name)
         .and_then(|rest| rest.strip_prefix(' '))
         .and_then(|count| count.parse().ok())
-        .filter(|count| *count <= MAX_SAMPLES)
         .ok_or_else(|| wrong(&line))?;
-    read_bytes(input, count * SAMPLE_BYTES).map(|bytes| Some(samples(&bytes)))
+    read_samples(input, count).map(Some)
+}
+
+/// Ровно count отсчётов float32 (little-endian).
+pub fn read_samples(input: &mut impl BufRead, count: usize) -> Result<Vec<f32>, String> {
+    if count > MAX_SAMPLES {
+        return Err(format!("слишком длинный звук, отсчётов: {count}"));
+    }
+    read_bytes(input, count * SAMPLE_BYTES).map(|bytes| samples(&bytes))
 }
 
 /// Отсчёты из байтов; неполный последний отбрасывается.

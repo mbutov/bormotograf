@@ -205,7 +205,7 @@ class AdoptTest(unittest.TestCase):
                 writer.write(signal[i:i + stt.FRAME])  # упавший рабочий не успел это прочитать
             (path / "state.json").write_text(json.dumps({"position": 0}))
             with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
-                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=None, echo_canceller=None,
+                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=None,
                             adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
                 self.addCleanup(h.close)
                 remembered(h, 2)  # журнал дочитан без подписчиков: фразы запомнены
@@ -236,7 +236,7 @@ class AdoptTest(unittest.TestCase):
                 writer.write(signal[i:i + stt.FRAME])
             (path / "state.json").write_text(json.dumps({"position": 0}))
             with mock.patch.object(hub, "SupervisedCapture", FakeAdopted):
-                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=no_device, echo_canceller=None,
+                h = hub.Hub(lambda s, asr: "фраза", lambda a, b, host=None: False, start_capture=no_device,
                             adopt=[{"kind": "mic", "spec": None, "host": None, "path": str(path)}])
                 srv = daemon.Server(lambda *a: ("", 1), lambda *a: False, lambda *a: None, hub=h)
                 thread = threading.Thread(target=srv.run, daemon=True)

@@ -326,8 +326,9 @@ devices` - какие устройства по умолчанию, при не�
 - [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise):
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
 - [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py):
-  звук в фоновом процессе: подписки `chat` и `live`, фразы;
-  [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) - эхо: подавитель, перебивание, эхо собеседника,
+  звук в фоновом процессе: подписки `chat` и `live`, рассылка фраз;
+  [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear) - нарезка на фразы, подавитель эха, перебивание,
+  [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) - слова агента и собеседника в микрофоне,
   [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) - отметки воспроизведения ответов.
 - [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py):
   MCP-сервер `bormo mcp`.

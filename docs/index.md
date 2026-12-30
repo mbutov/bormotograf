@@ -1961,15 +1961,20 @@ uv sync
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
   [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/procs.py) - как узнать процесс bormo.
 * [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py) -
-  звук в фоновом процессе: подписки `chat` и `live`, фразы.
+  звук в фоновом процессе: подписки `chat` и `live`, рассылка фраз.
+* [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear) -
+  живой звук - фразами: нарезка по паузам, подавитель эха WebRTC AEC3,
+  перебивание агента;
+  [ear.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/ear.py) -
+  как к нему обращается рабочий процесс.
 * [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) -
-  эхо: подавитель WebRTC AEC3, сыгранное агентом, перебивание, эхо
-  собеседника на дорожках записи.
+  эхо: сыгранное агентом и его слова в микрофоне, эхо собеседника на дорожках
+  записи.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов: по ним отсеивается их эхо, а расшифровка
   записи выбрасывает подсказки агента.
 * [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
-  журнал звука: чтение того, что пишет процесс захвата.
+  журнал звука: чтение того, что пишет процесс захвата, для записи звонка.
 * [mute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/mute.py),
   [sysmute.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/sysmute.py) -
   `say --mute-mic`: микрофон выключен на время фразы;

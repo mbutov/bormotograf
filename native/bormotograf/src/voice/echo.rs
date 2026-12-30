@@ -22,7 +22,7 @@ use super::options::Options;
 
 const RATE: u32 = 16000;
 /// Подавитель работает кадрами по 10 мс.
-const FRAME: usize = 160;
+pub const FRAME: usize = 160;
 
 /// Команда `echo`.
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -42,7 +42,8 @@ fn serve(
 ) -> Result<(), String> {
     exchange::write_ready(output, FRAME)?;
     while let Some(sound) = exchange::read_phrase(input, "phrase")? {
-        match canceller.clean(&sound) {
+        let (mic, speaker) = sound.split_at(sound.len() / 2);
+        match canceller.clean(mic, speaker) {
             Ok(clean) => exchange::write_samples(output, "clean", &clean)?,
             Err(reason) => exchange::write_error(output, &reason)?,
         }
@@ -50,12 +51,12 @@ fn serve(
     Ok(())
 }
 
-struct Canceller {
+pub struct Canceller {
     processing: AudioProcessing,
 }
 
 impl Canceller {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let mono = StreamConfig::new(RATE, 1);
         let config = Config {
             echo_canceller: Some(EchoCanceller::default()),
@@ -71,15 +72,15 @@ impl Canceller {
         }
     }
 
-    /// Микрофон без эха; в sound - микрофон и следом звук динамиков той же длины.
-    fn clean(&mut self, sound: &[f32]) -> Result<Vec<f32>, String> {
-        if !sound.len().is_multiple_of(2 * FRAME) {
+    /// Микрофон без эха; speaker - звук динамиков за то же время.
+    pub fn clean(&mut self, mic: &[f32], speaker: &[f32]) -> Result<Vec<f32>, String> {
+        if mic.len() != speaker.len() || !mic.len().is_multiple_of(FRAME) {
             return Err(format!(
-                "нужно поровну микрофона и динамиков, кадрами по {FRAME}: всего отсчётов {}",
-                sound.len()
+                "нужно поровну микрофона и динамиков, кадрами по {FRAME}: отсчётов {} и {}",
+                mic.len(),
+                speaker.len()
             ));
         }
-        let (mic, speaker) = sound.split_at(sound.len() / 2);
         let mut clean = Vec::with_capacity(mic.len());
         let mut out = [0.0; FRAME];
         for (mic, speaker) in mic
@@ -132,9 +133,7 @@ mod tests {
         let speaker = noise(RATE as usize * SECONDS);
         let mut mic = vec![0.0; DELAY];
         mic.extend(speaker[..speaker.len() - DELAY].iter().map(|x| x * 0.2));
-        let clean = Canceller::new()
-            .clean(&[mic.clone(), speaker].concat())
-            .unwrap();
+        let clean = Canceller::new().clean(&mic, &speaker).unwrap();
         assert_eq!(clean.len(), mic.len());
         let last = mic.len() - RATE as usize;
         assert!(power(&clean[last..]) < power(&mic[last..]) / 100.0);
