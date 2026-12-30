@@ -1,141 +1,230 @@
 """Каталог моделей: откуда берутся, что считается скачанным, запасные источники; сама загрузка - test_fetch.py."""
 
-import hashlib
 import io
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
-from hubserver import HubServer
+from hubserver import REVISION, HubServer, ask, catalog, hub, web
 
-from bormotograf.core import models
+from bormotograf.core import helper, models
+
+ESPEAK = ("phondata", "phonindex", "phontab", "intonations", "ru_dict", "en_dict", "lang", "voices")
+ASR = ("encoder.int8.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt")
+CONFIG = json.dumps({"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
+                     "inference": {"noise_scale": 0.5, "noise_w": 0.333},
+                     "phoneme_id_map": {"_": [0], "a": [14], "aɪ": [161], " ": [3]}}).encode()
+VOICE = "ru_RU-x-medium.onnx"
+PIPER = {f"ru/{VOICE}": b"model of voice", f"ru/{VOICE}.json": CONFIG, "ru/MODEL_CARD": b"License: CC0"}
 
 
-class LegacyTest(unittest.TestCase):
-    """Прежний каталог моделей bormo и недоступный Hugging Face."""
+def packed(name, files):
+    """Архив tar.bz2 с каталогом name."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:bz2") as tar:
+        for file in files:
+            info = tarfile.TarInfo(f"{name}/{file}")
+            info.size = 1
+            tar.addfile(info, io.BytesIO(b"x"))
+    return data.getvalue()
+
+
+def closed_rights(path):
+    """Права закрыты для других - сами права: в Windows - без группы "Пользователи", иначе - без группы и прочих."""
+    if sys.platform != "win32":
+        return "" if path.stat().st_mode & 0o077 else oct(path.stat().st_mode)
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = Path(tmp) / "acl"
+        subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True, check=True)
+        sddl = saved.read_text(encoding="utf-16-le")
+    return "" if ";;;BU)" in sddl else sddl
+
+
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
+class ModelTest(unittest.TestCase):
+    """Команда `model` помощника на своём каталоге и сервере; репозиторий на нём - org/model."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        patcher = mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.root / "hf")})
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.home = self.root / "home"
+        self.home.mkdir()
+        if sys.platform == "win32":  # каталог теста закрыт сам, домашний - как у пользователя
+            subprocess.run(["icacls", str(self.home), "/inheritance:r", "/grant", "*S-1-5-32-545:(OI)(CI)F"],
+                           capture_output=True, check=True)
+        patcher = mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.root / "hf"), "BORMO_MODELS": str(self.home)})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.addCleanup(self.tmp.cleanup)
-        self.model = models.HfModel("voice", "org/voice", "c0ffee", ["voice.onnx", "tokens.txt", "data/**"], "tts")
+        os.environ.pop("HF_HUB_OFFLINE", None)
+
+    def serve(self, files, **known):
+        """Сервер с files; known - модели каталога, с адресом сервера в аргументе."""
+        server = HubServer(files)
+        server.__enter__()
+        self.addCleanup(server.__exit__)
+        patcher = mock.patch.dict(os.environ, catalog(self.root / "catalog.json",
+                                                      **{name: model(server.url) for name, model in known.items()}))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return server
+
+    def asr(self, archive):
+        """Модель распознавания: в репозитории её нет, архив на "GitHub" - archive."""
+        return lambda url: {"x": {"hub": hub(list(ASR), "model-x"), "archive": web(url, "model-x.tar.bz2", archive)}}
+
+    def voice(self, on_github=PIPER):
+        """Голос Piper 1.5; on_github - что обещают суммы запасного источника."""
+        return lambda url: {"x": {"format": "piper", "hub": hub(list(on_github), "piper-x"), "github": [
+            web(url, path.split("/")[1], data) for path, data in on_github.items()]}}
+
+    def espeak(self, _url):
+        return {"hub": hub(["espeak-ng-data/**"], "espeak"),
+                "archive": {"name": "espeak-ng-data.tar.bz2", "url": "", "sha256": ""}}
+
+    def espeak_here(self):
+        """Словарь, распакованный из архива раньше."""
+        folder = self.home / "espeak-ng-data"
+        folder.mkdir()
+        for name in ESPEAK:
+            (folder / name).write_bytes(b"x")
+        return folder
+
+    def hub_down(self):
+        (self.home / "hf-unavailable").touch()
+
+    def left(self):
+        return sorted(p.name for p in self.home.iterdir() if p.name != "hf-unavailable")
 
     def test_hf_down_uses_complete_legacy_without_network(self):
-        legacy_home = self.root / "bormo"
-        (legacy_home / "voice" / "data").mkdir(parents=True)
-        for name in ("voice.onnx", "tokens.txt"):
-            (legacy_home / "voice" / name).write_bytes(b"x")
-        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(legacy_home)}):
-            models._hf_down_marker().touch()
-            with mock.patch.object(models.fetch, "_run", side_effect=AssertionError("сеть")):
-                self.assertIsNone(models._from_hf(self.model))
+        legacy = self.home / "model-x"
+        legacy.mkdir()
+        for name in ASR:
+            (legacy / name).write_bytes(b"x")
+        self.hub_down()
+        server = self.serve({}, asr=self.asr(b""))
+        answer, errors = ask("model", "asr", "x")
+        self.assertEqual(Path(answer["tokens"]), legacy / "tokens.txt")
+        self.assertEqual((errors, server.tokens), ("", []))  # к серверу не обращались
 
-    def test_hf_down_espeak_from_archive_without_network(self):
-        """Словарь espeak из архива: при недоступном HF его не спрашивают каждый раз (#142)."""
-        home = self.root / "bormo"
-        archived = home / "espeak-ng-data"
-        archived.mkdir(parents=True)
-        for name in models.REQUIRED_IN["espeak-ng-data"]:
-            (archived / name).write_bytes(b"x")
-        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(home)}):
-            models._hf_down_marker().touch()
-            with mock.patch.object(models.fetch, "_run", side_effect=AssertionError("сеть")), \
-                    mock.patch.object(models, "_from_hf", side_effect=AssertionError("HF")):
-                self.assertEqual(models.espeak_data(), archived)
+    def test_archive_when_hf_unavailable(self):
+        """Запасной источник: каталог из архива, с обычными правами: скачанное администратором читает и
+        пользователь (#253)."""
+        archive = packed("model-x", ASR)
+        self.serve({"model-x.tar.bz2": archive}, asr=self.asr(archive))
+        answer, errors = ask("model", "asr", "x")
+        self.assertIn("# Hugging Face недоступен", errors)
+        self.assertEqual(Path(answer["encoder"]).read_bytes(), b"x")
+        self.assertEqual(closed_rights(Path(answer["encoder"])), "")
+        self.assertEqual(self.left(), ["model-x"])
 
+    def test_replaced_archive_rejected(self):
+        self.serve({"model-x.tar.bz2": b"other"}, asr=self.asr(packed("model-x", ASR)))
+        with self.assertRaises(OSError) as e:
+            models.gigaam("x")
+        self.assertIn("контрольная сумма", str(e.exception))
+        self.assertEqual(self.left(), [])
 
-class DownloadTest(unittest.TestCase):
-    """Файлы не с Hugging Face: закреплённые суммы, HF_HUB_OFFLINE, распаковка, неполный каталог (#48)."""
+    def test_partial_legacy_replaced(self):
+        """Прерванная прежней версией распаковка - не модель."""
+        (self.home / "model-x").mkdir()
+        (self.home / "model-x" / "tokens.txt").write_bytes(b"old")
+        archive = packed("model-x", ASR)
+        self.serve({"model-x.tar.bz2": archive}, asr=self.asr(archive))
+        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}), self.assertRaises(SystemExit) as e:
+            models.gigaam("x")
+        self.assertIn("скачана не полностью", str(e.exception))
+        answer, _ = ask("model", "asr", "x")
+        self.assertEqual(Path(answer["tokens"]).read_bytes(), b"x")
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+    def test_single_file(self):
+        server = self.serve({"vad.onnx": b"weights"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
+        self.assertEqual(Path(models.vad()), self.home / "vad.onnx")
+        self.assertEqual((self.home / "vad.onnx").read_bytes(), b"weights")
+        models.vad()
+        self.assertEqual(server.requests, ["vad.onnx"])
 
-    def test_every_non_hf_file_pinned(self):
-        names = [models.VAD, "silero-v5_5_ru.pt", models.EMBEDDING.name,
-                 *(f"{m.name}.tar.bz2" for m in models.ASR.values()),
-                 *(f"{m[0].name}.tar.bz2" for m in models.VOICES.values() if m[0].release),
-                 "espeak-ng-data.tar.bz2",
-                 *(f"ru_RU-{n}-medium.{ext}" for n in models.PIPER_SHA256 for ext in ("onnx.json", "MODEL_CARD"))]
-        self.assertEqual(sorted(names), sorted(models.SHA256))
-        # голоса Piper 1.5 - с Hugging Face, но сверяются сами: файл модели меняется при переводе
-        self.assertEqual(sorted(models.PIPER_SHA256),
-                         sorted(n for n, m in models.VOICES.items() if m[0].repo == models.PIPER_REPO))
-        from bormotograf.voice import silero
-
-        self.assertTrue(silero.URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
-
-    def test_checksum_mismatch_rejected(self):
-        with HubServer({"model.onnx": b"weights"}) as server:
-            url, target = f"{server.url}/model.onnx", self.root / "got"
-            models.download(url, target, hashlib.sha256(b"weights").hexdigest())
-            self.assertEqual(target.read_bytes(), b"weights")
-            with self.assertRaises(OSError) as e:
-                models.download(url, target, hashlib.sha256(b"other").hexdigest())
-            self.assertIn("контрольная сумма", str(e.exception))
-            with mock.patch.dict(os.environ, {"BORMO_MODELS": str(self.root / "home")}), \
-                    mock.patch.dict(models.SHA256, {"vad.onnx": "0" * 64}):
-                with self.assertRaises(OSError):
-                    models._file(models.home() / "vad.onnx", url)
-                self.assertEqual(list(models.home().iterdir()), [])  # подменённый файл не остался
+    def test_replaced_file_rejected(self):
+        self.serve({"vad.onnx": b"other"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
+        with self.assertRaises(OSError) as e:
+            models.vad()
+        self.assertIn("контрольная сумма", str(e.exception))
+        self.assertEqual(self.left(), [])
 
     def test_offline_does_not_download(self):
-        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "1"}):
+        server = self.serve({"vad.onnx": b"weights"}, vad=lambda url: web(url, "vad.onnx", b"weights"))
+        for value in ("1", "ON", "true"):
+            with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": value}), self.assertRaises(SystemExit) as e:
+                models.vad()
+            self.assertIn("HF_HUB_OFFLINE", str(e.exception))
+        self.assertEqual(server.requests, [])
+        with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": "0"}):
+            models.vad()
+
+    def test_unknown_names(self):
+        for find, known in ((models.gigaam, models.ASR), (models.voice, models.VOICES)):
             with self.assertRaises(SystemExit) as e:
-                models.download("https://example.org/model.onnx", self.root / "got")
-        self.assertIn("HF_HUB_OFFLINE", str(e.exception.code))
-        self.assertFalse((self.root / "got").exists())
+                find("никто")
+            self.assertIn("никто, есть: ", str(e.exception))
+            self.assertEqual(set(str(e.exception).split("есть: ")[1].split(", ")), set(known))
 
-    def test_partial_espeak_data_incomplete(self):
-        model = models.HfModel("voice", "org/voice", "c0ffee", ["voice.onnx", "espeak-ng-data/**"], "tts")
-        data = self.root / "espeak-ng-data"
-        data.mkdir()
-        (self.root / "voice.onnx").write_bytes(b"x")
-        (data / "phondata").write_bytes(b"x")
-        self.assertFalse(models.complete(self.root, model))  # загрузку прервали на середине каталога
-        for name in models.REQUIRED_IN["espeak-ng-data"]:
-            (data / name).write_bytes(b"x")
-        self.assertTrue(models.complete(self.root, model))
+    def check_voice(self, answer):
+        self.assertTrue(Path(answer["model"]).read_bytes().startswith(b"model of voice\x72"))
+        # дифтонг одним символом sherpa-onnx не читает - его нет
+        self.assertEqual(sorted(Path(answer["tokens"]).read_text(encoding="utf-8").splitlines()),
+                         ["  3", "_ 0", "a 14"])
+        self.assertEqual((answer["noise"], answer["noise_w"], answer["length"]), (0.5, 0.333, 1.0))
+        folder = Path(answer["model"]).parent
+        self.assertEqual((folder / "MODEL_CARD").read_text(encoding="utf-8"), "License: CC0")
+        self.assertEqual(closed_rights(folder), "")
+        self.assertEqual(closed_rights(folder / "model.onnx"), "")
+        self.assertEqual([p.name for p in folder.parent.iterdir()], [f"ru_RU-x-medium-{REVISION}"])  # без временных
 
-    def test_extract_without_data_filter(self):
-        """Python до 3.11.4 без filter="data": пути наружу и ссылки отвергаются."""
-        import tarfile
+    def test_voice_converted(self):
+        """Голос Piper 1.5 в формат sherpa-onnx (#78)."""
+        everything = {**PIPER, **{f"espeak-ng-data/{name}": b"x" for name in ESPEAK}}
+        server = self.serve(everything, voices=self.voice(), espeak=self.espeak)
+        self.check_voice(models.voice("x"))
+        asked = len(server.tokens)
+        self.check_voice(models.voice("x"))
+        self.assertEqual(len(server.tokens), asked)
+        self.assertEqual(self.left(), ["piper"])
 
-        def archive(*members):
-            buf = io.BytesIO()
-            with tarfile.open(fileobj=buf, mode="w") as tar:
-                for name, kind in members:
-                    info = tarfile.TarInfo(name)
-                    info.type = kind
-                    data = b"x" if kind == tarfile.REGTYPE else b""
-                    info.size = len(data)
-                    if kind == tarfile.SYMTYPE:
-                        info.linkname = "/etc/passwd"
-                    tar.addfile(info, io.BytesIO(data))
-            buf.seek(0)
-            return tarfile.open(fileobj=buf)
+    def test_voice_not_pinned_rejected(self):
+        """В репозитории не тот голос, что закреплён: не берём."""
+        self.serve({**PIPER, f"ru/{VOICE}": b"another voice"}, voices=self.voice(), espeak=self.espeak)
+        with self.assertRaises(SystemExit) as e:
+            models.voice("x")
+        self.assertIn("не совпадает с закреплённой суммой", str(e.exception))
+        self.assertEqual(self.left(), [])
 
-        old = SimpleNamespace(**{k: getattr(tarfile, k) for k in dir(tarfile) if k != "data_filter"})
-        with mock.patch.object(models, "tarfile", old):
-            models._extract(archive(("m/model.onnx", tarfile.REGTYPE)), self.root / "ok")
-            self.assertTrue((self.root / "ok" / "m" / "model.onnx").is_file())
-            for bad in (("../evil", tarfile.REGTYPE), ("m/link", tarfile.SYMTYPE)):
-                with self.assertRaises(OSError):
-                    models._extract(archive(bad), self.root / "bad")
-        self.assertFalse((self.root / "evil").exists())
+    def test_hf_down_voice_from_github(self):
+        """HF недоступен - голос из релиза проекта на GitHub (#93), словарь - распакованный раньше: HF не
+        спрашивается при каждой загрузке голоса (#142)."""
+        espeak = self.espeak_here()
+        github = {path.split("/")[1]: data for path, data in PIPER.items()}
+        server = self.serve(github, voices=self.voice(), espeak=self.espeak)
+        answer = models.voice("x")
+        self.check_voice(answer)
+        self.assertEqual(Path(answer["espeak"]), espeak)
+        asked = len(server.tokens)
+        models.voice("x")
+        self.assertEqual(len(server.tokens), asked)
+        self.assertEqual(self.left(), ["espeak-ng-data", "piper"])  # временные удалены
 
+    def test_both_sources_down(self):
+        self.serve({VOICE: b"model of voice", f"{VOICE}.json": b"{}"}, voices=self.voice(), espeak=self.espeak)
+        with self.assertRaises(SystemExit) as e:
+            models.voice("x")
+        self.assertIn("GitHub", str(e.exception))
+        self.assertIn("HF_ENDPOINT", str(e.exception))
+        self.assertEqual(self.left(), [])
 
 
 class WriteJsonTest(unittest.TestCase):
@@ -150,140 +239,6 @@ class WriteJsonTest(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"key": "секрет"})
             self.assertEqual(list(Path(tmp).glob("*.tmp")), [])
-
-
-def closed_rights(path):
-    """Права закрыты для других - сами права: в Windows - без группы "Пользователи", иначе - без группы и прочих."""
-    if sys.platform != "win32":
-        return "" if path.stat().st_mode & 0o077 else oct(path.stat().st_mode)
-    with tempfile.TemporaryDirectory() as tmp:
-        saved = Path(tmp) / "acl"
-        subprocess.run(["icacls", str(path), "/save", str(saved)], capture_output=True, check=True)
-        sddl = saved.read_text(encoding="utf-16-le")
-    return "" if ";;;BU)" in sddl else sddl
-
-
-class ModelRightsTest(unittest.TestCase):
-    """Готовый каталог модели - с обычными правами: скачанное администратором читает и пользователь (#253)."""
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.home = self.root / "home"
-        self.home.mkdir()
-        if sys.platform == "win32":  # каталог теста закрыт сам, домашний - как у пользователя
-            subprocess.run(["icacls", str(self.home), "/inheritance:r", "/grant", "*S-1-5-32-545:(OI)(CI)F"],
-                           capture_output=True, check=True)
-
-    def test_archive(self):
-        source = self.root / "model-x"
-        source.mkdir()
-        (source / "a.onnx").write_bytes(b"a")
-        (self.root / "rel").mkdir()
-        with tarfile.open(self.root / "rel" / "model-x.tar.bz2", "w:bz2") as tar:
-            tar.add(source, "model-x")
-        files = {"rel/model-x.tar.bz2": (self.root / "rel" / "model-x.tar.bz2").read_bytes()}
-        with HubServer(files) as server, mock.patch.object(models, "home", return_value=self.home), \
-                mock.patch.object(models, "RELEASES", server.url):
-            path = models._archive("rel", "model-x")
-        self.assertEqual(closed_rights(path / "a.onnx"), "")
-        self.assertEqual([p.name for p in self.home.iterdir()], ["model-x"])
-
-    def test_piper(self):
-        source, target = self.root / "src", self.home / "piper" / "ru_RU-x-medium"
-        source.mkdir()
-        (source / "ru_RU-x-medium.onnx").write_bytes(b"model")
-        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050}, "phoneme_id_map": {}}
-        (source / "ru_RU-x-medium.onnx.json").write_text(json.dumps(config), encoding="utf-8")
-        (source / "MODEL_CARD").write_text("License: CC0", encoding="utf-8")
-        with mock.patch.dict(models.PIPER_SHA256, {"x": hashlib.sha256(b"model").hexdigest()}):
-            models._convert_piper(source, "x", target)
-        self.assertEqual(closed_rights(target), "")
-        self.assertEqual(closed_rights(target / "model.onnx"), "")
-
-
-class PiperConvertTest(unittest.TestCase):
-    """Голос Piper 1.5 в формат sherpa-onnx (#78)."""
-
-    def test_metadata_is_protobuf_field_14(self):
-        """Байты разбираются как ModelProto.metadata_props: поле 14, внутри key = 1 и value = 2."""
-        data = models.onnx_metadata({"comment": "piper", "n_speakers": 1, "длинное": "x" * 200})
-
-        def varint(buf, pos):
-            value, shift = 0, 0
-            while True:
-                byte = buf[pos]
-                value, pos, shift = value | (byte & 0x7F) << shift, pos + 1, shift + 7
-                if not byte & 0x80:
-                    return value, pos
-
-        def field(buf, pos, number):
-            self.assertEqual(buf[pos], number << 3 | 2)  # поле с длиной
-            size, pos = varint(buf, pos + 1)
-            return buf[pos:pos + size], pos + size
-
-        entries, i = [], 0
-        while i < len(data):
-            entry, i = field(data, i, 14)
-            key, j = field(entry, 0, 1)
-            value, j = field(entry, j, 2)
-            self.assertEqual(j, len(entry))
-            entries.append((key.decode(), value.decode()))
-        self.assertEqual(entries, [("comment", "piper"), ("n_speakers", "1"), ("длинное", "x" * 200)])
-
-    def test_convert(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            source, target = Path(tmp) / "src", Path(tmp) / "piper" / "ru_RU-x-medium"
-            source.mkdir()
-            (source / "ru_RU-x-medium.onnx").write_bytes(b"model")
-            config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
-                      "inference": {"noise_scale": 0.5, "noise_w": 0.333},
-                      "phoneme_id_map": {"_": [0], "a": [14], "aɪ": [161], " ": [3]}}
-            (source / "ru_RU-x-medium.onnx.json").write_text(json.dumps(config), encoding="utf-8")
-            (source / "MODEL_CARD").write_text("License: CC0", encoding="utf-8")
-            with self.assertRaises(SystemExit):  # сумма не совпала - не берём
-                with mock.patch.dict(models.PIPER_SHA256, {"x": "0" * 64}):
-                    models._convert_piper(source, "x", target)
-            self.assertFalse(target.exists())
-            with mock.patch.dict(models.PIPER_SHA256, {"x": hashlib.sha256(b"model").hexdigest()}):
-                models._convert_piper(source, "x", target)
-            self.assertTrue((target / "model.onnx").read_bytes().startswith(b"model\x72"))
-            # дифтонг одним символом sherpa-onnx не читает - его нет
-            self.assertEqual((target / "tokens.txt").read_text(encoding="utf-8"), "_ 0\na 14\n  3\n")
-            self.assertEqual(models._inference(target / "config.json")["noise_w"], 0.333)
-            self.assertTrue((target / "MODEL_CARD").is_file())
-            self.assertEqual([p.name for p in target.parent.iterdir()], ["ru_RU-x-medium"])  # без временных
-
-    def test_hf_down_voice_from_github(self):
-        """HF недоступен - голос из релиза проекта на GitHub, с проверкой сумм (#93)."""
-        config = {"espeak": {"voice": "ru"}, "num_speakers": 1, "audio": {"sample_rate": 22050},
-                  "phoneme_id_map": {"_": [0], "a": [14]}}
-        files = {"ru_RU-x-medium.onnx": b"model", "ru_RU-x-medium.onnx.json": json.dumps(config).encode(),
-                 "ru_RU-x-medium.MODEL_CARD": b"License: CC0"}
-        sums = {file: hashlib.sha256(data).hexdigest() for file, data in files.items()}
-        model = models.HfModel("piper-ru_RU-x-medium", models.PIPER_REPO, "c0ffee" * 7,
-                               ["ru/ru_RU/x/medium/ru_RU-x-medium.onnx"], None)
-        with tempfile.TemporaryDirectory() as tmp, HubServer(files) as server:
-            root = Path(tmp)
-            with mock.patch.dict(os.environ, {"BORMO_MODELS": str(root / "home")}), \
-                    mock.patch.object(models, "_from_hf", return_value=None), \
-                    mock.patch.object(models, "espeak_data", return_value=root / "espeak-ng-data"), \
-                    mock.patch.object(models, "VOICES_RELEASE", server.url), \
-                    mock.patch.dict(models.PIPER_SHA256, {"x": sums["ru_RU-x-medium.onnx"]}), \
-                    mock.patch.dict(models.SHA256, {k: v for k, v in sums.items() if not k.endswith(".onnx")}):
-                voice = models.piper_files("x", model)
-                self.assertTrue(voice.model.read_bytes().startswith(b"model"))
-                self.assertEqual((voice.model.parent / "MODEL_CARD").read_text(encoding="utf-8"), "License: CC0")
-                self.assertEqual([p.name for p in (root / "home").iterdir()], ["piper"])  # временные удалены
-                # и GitHub недоступен (здесь - подменённый файл): ошибка с причиной, без голоса
-                server.files["ru_RU-x-medium.onnx.json"] = b"{}"
-                shutil.rmtree(voice.model.parent)
-                with self.assertRaises(SystemExit) as e:
-                    models.piper_files("x", model)
-                self.assertIn("GitHub", str(e.exception.code))
-                self.assertIn("HF_ENDPOINT", str(e.exception.code))
-                self.assertEqual([p.name for p in (root / "home" / "piper").iterdir()], [])
 
 
 if __name__ == "__main__":

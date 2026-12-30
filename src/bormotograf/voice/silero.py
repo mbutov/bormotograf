@@ -24,15 +24,10 @@ from .engine import threads
 from .speech import speakable
 from .stress import Accentor
 
-URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
 RATE = 48000
 CHUNK_CHARS = 600
 LEAD_S = 0.15  # тишина в начале: устройство вывода просыпается и съедает первый слог
 PAUSE_S = 0.25
-
-
-def model():
-    return models._file(models.home() / "silero-v5_5_ru.pt", URL)
 
 
 def prepare():
@@ -40,7 +35,7 @@ def prepare():
     from ..system.uvtool import ensure_silero
 
     ensure_silero()
-    path = model()
+    path = models.silero()
     if models.stress() is None:
         print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
     return path

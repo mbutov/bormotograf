@@ -35,11 +35,9 @@ class Recognizer:
     """
 
     def __init__(self, model=None):
-        path = models.gigaam(model)
         self.engine = engine.Engine(
-            engine.command("recognize", encoder=path / "encoder.int8.onnx", decoder=path / "decoder.onnx",
-                           joiner=path / "joiner.onnx", tokens=path / "tokens.txt", vad=models.vad(),
-                           threads=engine.threads()), "распознавание", engine.PHRASE_BYTE_S)
+            engine.command("recognize", **models.gigaam(model), vad=models.vad(), threads=engine.threads()),
+            "распознавание", engine.PHRASE_BYTE_S)
 
     def __call__(self, audio):
         return self.engine.text(*engine.phrase(audio))

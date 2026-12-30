@@ -1,11 +1,13 @@
 //! Ход загрузки: сколько получено, сколько всего и давно ли был последний байт.
+//!
+//! Показывается в stderr: в терминале - на месте, агенту и в журнал фонового процесса - строкой на
+//! каждые 10%. О мелких файлах не пишет: они скачиваются мгновенно.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Не чаще: мелкие файлы не должны засыпать читателя событиями.
-const REPORT_EVERY: Duration = Duration::from_millis(200);
+const MEGABYTE: u64 = 1 << 20;
 
 pub struct Meter {
     state: Mutex<State>,
@@ -15,7 +17,8 @@ struct State {
     done: u64,
     total: u64,
     moved: Instant,
-    reported: Option<(Instant, u64)>,
+    /// Показано последним: мегабайты и десятые доли.
+    shown: (u64, u64),
 }
 
 impl Default for Meter {
@@ -25,7 +28,7 @@ impl Default for Meter {
                 done: 0,
                 total: 0,
                 moved: Instant::now(),
-                reported: None,
+                shown: (0, 0),
             }),
         }
     }
@@ -62,23 +65,31 @@ impl Meter {
         state.moved.elapsed()
     }
 
-    /// Строка о ходе загрузки, если он изменился.
+    /// Показать ход загрузки, если он изменился.
     pub fn report(&self) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let finished = state.done == state.total;
-        let due = match state.reported {
-            None => state.done > 0,
-            Some((when, done)) => done != state.done && (finished || when.elapsed() > REPORT_EVERY),
+        if state.total < MEGABYTE {
+            return;
+        }
+        let now = (state.done / MEGABYTE, state.done * 10 / state.total);
+        let text = format!("  {} / {} МБ", now.0, state.total / MEGABYTE);
+        let mut stderr = std::io::stderr().lock();
+        let _ = if stderr.is_terminal() && now.0 != state.shown.0 {
+            write!(stderr, "\r{text}").and_then(|()| stderr.flush())
+        } else if !stderr.is_terminal() && now.1 > state.shown.1 {
+            writeln!(stderr, "{text}")
+        } else {
+            return;
         };
-        if due {
-            state.reported = Some((Instant::now(), state.done));
-            event(&serde_json::json!({"done": state.done, "total": state.total}));
+        state.shown = now;
+    }
+
+    /// Загрузка кончилась: дальше писать с новой строки.
+    pub fn finish(&self) {
+        self.report();
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.shown.0 > 0 && std::io::stderr().is_terminal() {
+            eprintln!();
         }
     }
-}
-
-/// Событие строкой JSON; читателя уже нет - не беда, об этом скажет stdin.
-pub fn event(value: &serde_json::Value) {
-    let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{value}").and_then(|()| stdout.flush());
 }

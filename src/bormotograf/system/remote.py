@@ -377,7 +377,8 @@ def _download_wheel_binary(wanted, tag, target):
         raise SystemExit(f"--ssh: на PyPI нет помощника bormotograf-native {wanted} для {tag}")
     with tempfile.TemporaryDirectory() as tmp:
         wheel = Path(tmp) / match[0]["filename"]
-        models.download(match[0]["url"], wheel, match[0]["digests"]["sha256"])
+        print(f"скачиваю {match[0]['url']} - один раз", file=sys.stderr, flush=True)
+        fetch.file(match[0]["url"], wheel, match[0]["digests"]["sha256"])
         with zipfile.ZipFile(wheel) as archive:
             data = archive.read("bormotograf_native/bormotograf")
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,158 +1,138 @@
 //! Скачивание файлов и моделей (#235).
 //!
-//! * `bormotograf fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С]` - один файл;
-//! * `bormotograf hub --repo ИМЯ --revision КОММИТ --cache КАТАЛОГ [--endpoint URL]
-//!   [--legacy ПУТЬ] [--timeout С] ФАЙЛ...` - файлы репозитория Hugging Face в его общий
-//!   кэш (hub.rs); `каталог/**` - каталог целиком.
-//!
-//! Ход загрузки - в stdout, строка JSON на событие: `{"done":байт,"total":байт}`,
-//! `{"imported":файлов}` - столько взято из прежнего каталога, `{"waiting":true}` - тот же файл
-//! скачивает другая программа. Причина отказа - в stderr, код 1.
-//! --timeout - столько секунд без единого байта считаются обрывом.
+//! `bormotograf fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С]` - один файл. Ответ -
+//! `{}` или отказ (reply), ход загрузки - в stderr. --timeout - столько секунд без единого байта
+//! считаются обрывом. Модели скачивает команда `model` (models/mod.rs).
 //!
 //! Прокси - из переменных окружения (HTTPS_PROXY, NO_PROXY), сертификаты проверяет система.
+//!
+//! Зависшее соединение остаётся в своём потоке и держит замок файла, поэтому скачивает всегда
+//! отдельный процесс: отказал - вышел.
 
 mod hash;
 mod hub;
 mod meter;
 mod transfer;
 
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use hash::Hash;
-use meter::Meter;
+use serde_json::{Value, json};
+
+use crate::models::HubModel;
 use transfer::Network;
 
-const DEFAULT_TIMEOUT_S: u64 = 60;
+pub use hash::Hash;
+pub use meter::Meter;
+
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const TICK: Duration = Duration::from_millis(50);
 
-/// Параметры обеих команд: --имя значение, остальное - файлы.
-#[derive(Default)]
-struct Arguments {
-    named: std::collections::HashMap<String, String>,
-    files: Vec<String>,
+/// Почему скачать не вышло.
+#[derive(Debug)]
+pub enum Failure {
+    /// Сеть или диск: повторить можно.
+    Download(String),
+    /// Повтор не поможет: нет такой модели, сеть запрещена.
+    Refused(String),
 }
 
-impl Arguments {
-    fn parse(args: &[String], known: &[&str]) -> Result<Self, String> {
-        let mut parsed = Self::default();
-        let mut rest = args.iter();
-        while let Some(arg) = rest.next() {
-            match arg.strip_prefix("--") {
-                Some(name) if known.contains(&name) => {
-                    let value = rest.next().ok_or(format!("{arg}: нужно значение"))?;
-                    parsed.named.insert(name.into(), value.clone());
-                }
-                Some(_) => return Err(format!("непонятный параметр {arg:?}")),
-                None => parsed.files.push(arg.clone()),
-            }
+/// Ответ команды строкой JSON; отказ - `{"failed": "причина", "download": true}` и код 1,
+/// download - виновата сеть или диск, а не просьба.
+pub fn reply(answer: Result<Value, Failure>) -> Result<(), String> {
+    let (reason, download) = match answer {
+        Ok(answer) => {
+            println!("{answer}");
+            return Ok(());
         }
-        Ok(parsed)
-    }
-
-    fn take(&mut self, name: &str) -> Result<String, String> {
-        self.named
-            .remove(name)
-            .ok_or(format!("нужно --{name} ЗНАЧЕНИЕ"))
-    }
-
-    fn timeout(&mut self) -> Result<Duration, String> {
-        match self.named.remove("timeout") {
-            Some(text) => text
-                .parse()
-                .map(Duration::from_secs)
-                .map_err(|_| format!("--timeout: не число {text:?}")),
-            None => Ok(Duration::from_secs(DEFAULT_TIMEOUT_S)),
-        }
-    }
+        Err(Failure::Download(reason)) => (reason, true),
+        Err(Failure::Refused(reason)) => (reason, false),
+    };
+    println!("{}", json!({"failed": reason, "download": download}));
+    Err(String::new()) // причина уже в ответе
 }
 
 /// Команда `fetch`.
-pub fn run_file(args: &[String]) -> Result<(), String> {
-    let mut options = Arguments::parse(args, &["url", "to", "sha256", "timeout"])?;
-    let timeout = options.timeout()?;
-    let url = options.take("url")?;
-    let target = PathBuf::from(options.take("to")?);
-    let hash = match options.named.remove("sha256") {
-        Some(sum) => Some(Hash::parse(&sum).ok_or(format!("--sha256: не сумма {sum:?}"))?),
-        None => None,
-    };
+pub fn run(args: &[String]) -> Result<(), String> {
+    let (mut url, mut target, mut sum, mut timeout) = (None, None, None, DEFAULT_TIMEOUT);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let value = rest.next().ok_or(format!("{arg}: нужно значение"))?;
+        match arg.as_str() {
+            "--url" => url = Some(value.clone()),
+            "--to" => target = Some(PathBuf::from(value)),
+            "--sha256" => {
+                sum = Some(Hash::parse(value).ok_or(format!("--sha256: не сумма {value:?}"))?);
+            }
+            "--timeout" => timeout = Duration::from_secs(crate::number(arg, Some(value))?),
+            other => return Err(format!("непонятный параметр {other:?}")),
+        }
+    }
+    let url = url.ok_or("fetch: нужно --url URL")?;
+    let target = target.ok_or("fetch: нужно --to ФАЙЛ")?;
+    exit_with_owner();
+    let done = from_web(&url, &target, sum, timeout);
+    reply(done.map(|()| json!({})).map_err(Failure::Download))
+}
+
+/// Выйти, когда закрыт stdin: запустивший процесс пропал, скачивать не для кого.
+pub fn exit_with_owner() {
+    std::thread::spawn(|| {
+        let mut block = [0; 256];
+        let mut stdin = std::io::stdin().lock();
+        while matches!(stdin.read(&mut block), Ok(read) if read > 0) {}
+        std::process::exit(1);
+    });
+}
+
+/// Скачать url в target; sum - сверить.
+pub fn from_web(
+    url: &str,
+    target: &Path,
+    sum: Option<Hash>,
+    timeout: Duration,
+) -> Result<(), String> {
+    let (url, target) = (url.to_string(), target.to_path_buf());
     watched(timeout, move |meter| {
         let network = Network::new(&url, None);
         // прежний недокачанный файл мог быть от другой версии: сумма известна, но начинаем заново
         let _ = std::fs::remove_file(&target);
-        transfer::download(&network, &url, &target, None, hash.as_ref(), meter)
+        transfer::download(&network, &url, &target, None, sum.as_ref(), meter)
     })
 }
 
-/// Команда `hub`.
-pub fn run_hub(args: &[String]) -> Result<(), String> {
-    let known = ["repo", "revision", "cache", "endpoint", "legacy", "timeout"];
-    let mut options = Arguments::parse(args, &known)?;
-    let timeout = options.timeout()?;
-    let snapshot = hub::Snapshot {
-        repo: options.take("repo")?,
-        revision: options.take("revision")?,
-        cache: PathBuf::from(options.take("cache")?),
-        endpoint: hub::endpoint(options.named.remove("endpoint")),
-        legacy: options.named.remove("legacy").map(PathBuf::from),
-        files: options.files,
-    };
+/// Файлы модели - в общий кэш Hugging Face. legacy - файл или каталог модели, скачанной прежними
+/// версиями: совпавшее по сумме берётся оттуда; возвращает, сколько файлов взято.
+pub fn from_hub(
+    model: &HubModel,
+    legacy: Option<PathBuf>,
+    timeout: Duration,
+) -> Result<usize, String> {
+    let snapshot = hub::Snapshot::new(model.clone(), legacy);
     watched(timeout, move |meter| snapshot.get(meter))
 }
 
 /// Выполнить work в своём потоке, показывая ход загрузки. Ни байта за timeout - обрыв: у ureq
 /// срок бывает только на загрузку целиком, а большая модель вправе скачиваться долго.
-fn watched(
+fn watched<T: Send + 'static>(
     timeout: Duration,
-    work: impl FnOnce(&Meter) -> Result<(), String> + Send + 'static,
-) -> Result<(), String> {
-    let orphan = crate::stream::watch_stdin();
+    work: impl FnOnce(&Meter) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let meter = Arc::new(Meter::default());
     let inner = meter.clone();
     let worker = std::thread::spawn(move || work(&inner));
     while !worker.is_finished() {
         std::thread::sleep(TICK);
         meter.report();
-        if orphan.load(Ordering::SeqCst) {
-            return Err("запустивший процесс пропал".into());
-        }
         if meter.idle() > timeout {
+            meter.finish();
             return Err(format!("нет ответа {} с", timeout.as_secs()));
         }
     }
-    meter.report();
+    meter.finish();
     worker
         .join()
         .unwrap_or_else(|_| Err("сбой загрузки".into()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn arguments() {
-        let known = ["repo", "timeout"];
-        let mut parsed =
-            Arguments::parse(&args(&["--repo", "a/b", "x.onnx", "d/**"]), &known).unwrap();
-        assert_eq!(parsed.take("repo").unwrap(), "a/b");
-        assert!(parsed.take("repo").is_err());
-        assert_eq!(parsed.files, ["x.onnx", "d/**"]);
-        assert_eq!(
-            parsed.timeout().unwrap(),
-            Duration::from_secs(DEFAULT_TIMEOUT_S)
-        );
-        assert!(Arguments::parse(&args(&["--repo"]), &known).is_err());
-        assert!(Arguments::parse(&args(&["--loud", "1"]), &known).is_err());
-        let mut parsed = Arguments::parse(&args(&["--timeout", "x"]), &known).unwrap();
-        assert!(parsed.timeout().is_err());
-    }
 }

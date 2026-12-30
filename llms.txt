@@ -357,7 +357,9 @@ devices` - какие устройства по умолчанию, при не�
   проверка новой версии и `bormo update`;
   [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка torch для Silero.
 - [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py):
-  где лежат модели и откуда качаются.
+  файлы моделей; где они лежат и откуда качаются, решает помощник
+  (`bormotograf model`), перечень моделей -
+  [catalog.json](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/models/catalog.json).
 
 ## Optional
 

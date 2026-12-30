@@ -1,13 +1,17 @@
-"""Сервер для тестов загрузки: файлы по адресу /ИМЯ и репозиторий Hugging Face org/model."""
+"""Сервер для тестов загрузки: файлы по адресу /ИМЯ и репозиторий Hugging Face org/model; каталог моделей
+с этого сервера и команды помощника, которые по нему работают."""
 
 import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import quote, unquote
+
+from bormotograf.core import helper
 
 REPO, REVISION = "org/model", "c0ffee"
 LFS_FROM = 10  # файл не меньше стольких байт - в LFS, с sha256
@@ -20,6 +24,45 @@ def git_sha1(data):
 def digest(data):
     """Сумма файла, как её называет Hugging Face; она же - имя файла в blobs."""
     return hashlib.sha256(data).hexdigest() if len(data) >= LFS_FROM else git_sha1(data)
+
+
+def hub(files, name="model"):
+    """Модель каталога с Hugging Face: файлы files репозитория org/model."""
+    return {"name": name, "repo": REPO, "revision": REVISION, "files": files}
+
+
+def web(url, name, data):
+    """Файл каталога не с Hugging Face; data - содержимое, которого ждёт сумма."""
+    return {"name": name, "url": f"{url}/{name}", "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def catalog(path, **models):
+    """Каталог моделей в файле path; чего нет среди models - пустое."""
+    nothing = {"name": "нет", "url": "", "sha256": ""}
+    packed = {"hub": hub([]), "archive": nothing}
+    everything = {"asr": {}, "voices": {}, "espeak": packed, "speakers": {"hub": hub([]), "file": nothing},
+                  "stress": hub([]), "vad": nothing, "silero": nothing}
+    path.write_text(json.dumps({**everything, **models}), encoding="utf-8")
+    return {"BORMOTOGRAF_CATALOG": str(path)}
+
+
+def start(*args):
+    """Команда помощника; работает, пока открыт её stdin."""
+    return subprocess.Popen([str(helper.required()), *map(str, args)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, encoding="utf-8")
+
+
+def finish(process):
+    """(ответ команды, её stderr); отказ - ответ {"failed": ..., "download": ...}."""
+    with process:
+        answer, errors = process.stdout.read(), process.stderr.read()
+    if (process.returncode != 0) != ("failed" in (json.loads(answer or "{}") or {})):
+        raise AssertionError(f"код {process.returncode}: {answer} {errors}")
+    return json.loads(answer), errors
+
+
+def ask(*args):
+    return finish(start(*args))
 
 
 class HubServer:

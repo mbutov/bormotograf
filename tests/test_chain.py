@@ -38,7 +38,7 @@ class ChainTest(unittest.TestCase):
         home, runtime, sound = self.tmp / "home", self.tmp / "run", self.tmp / "audio"
         for path in (home, runtime, sound):
             path.mkdir()
-        shutil.copy(models.vad(), home / models.VAD)  # детектор речи настоящий, без новой загрузки
+        shutil.copy(models.vad(), home)  # детектор речи настоящий, без новой загрузки
         # микрофон: вспышка "речи" каждые 2 с, 60 с, в частоте захвата 48 кГц
         signal_16k = bursts(list(np.arange(1.0, 59.0, 2.0)), 60.0)
         self.devices = fakedevices.FakeDevices([("out", "Динамики")], [("mic", "Гарнитура")], directory=sound)

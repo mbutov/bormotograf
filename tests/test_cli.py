@@ -75,9 +75,9 @@ class SetupTest(unittest.TestCase):
                 mock.patch("bormotograf.core.models.voice", side_effect=record("voice")), \
                 mock.patch("bormotograf.core.models.embedding", side_effect=record("speakers")), \
                 mock.patch("bormotograf.system.uvtool.ensure_silero", side_effect=record("torch")), \
-                mock.patch("bormotograf.voice.silero.model", side_effect=record("silero")), \
+                mock.patch("bormotograf.core.models.silero", side_effect=record("silero")), \
                 mock.patch("bormotograf.core.models.stress", side_effect=record("stress")), \
-                mock.patch("bormotograf.core.models.home", return_value="home"):
+                mock.patch("bormotograf.core.models.listing", return_value={"home": "home", "hub": "hub"}):
             code, _, err = run("setup", *argv, env=env)
         self.assertEqual(code, 0, err)
         return calls
@@ -144,7 +144,7 @@ class SayTest(unittest.TestCase):
     def test_voice_chooses_engine_and_silero_installs_here(self):
         with mock.patch("bormotograf.client.server.answer", return_value={"ok": True}) as answer, \
                 mock.patch("bormotograf.system.uvtool.ensure_silero") as packages, \
-                mock.patch("bormotograf.voice.silero.model") as model, \
+                mock.patch("bormotograf.core.models.silero") as model, \
                 mock.patch("bormotograf.core.models.stress") as stress:
             run("say", "--voice", "xenia", "текст")
         self.assertEqual(answer.call_args.kwargs["engine"], "silero")

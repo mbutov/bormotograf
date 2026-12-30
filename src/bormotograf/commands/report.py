@@ -196,17 +196,12 @@ def _size(path):
 
 def _models():
     """Модели bormo в кэше HF и содержимое каталога bormotograf; чужие модели кэша не показываются."""
-    known = [(f"распознавание {name}", model) for name, model in models.ASR.items()]
-    known += [(f"голос {name}", entry[0]) for name, entry in models.VOICES.items()]
-    known += [("словарь espeak", models.ESPEAK), ("отпечатки голосов", models.EMBEDDING)]
-    lines = []
-    for label, model in known:
-        try:
-            path = models._cached(model)
-        except Exception as e:  # noqa: BLE001 - отчёт собирается и при сломанном кэше
-            lines.append(f"* {label}: ошибка проверки {type(e).__name__}: {e}")
-            continue
-        lines.append(f"* {label}: {'есть' if path else 'нет'} в кэше HF")
+    kinds = {"asr": "распознавание", "voice": "голос", "espeak": "словарь espeak", "speakers": "отпечатки голосов"}
+    try:
+        lines = [f"* {kinds[m['kind']]} {m['name']}".rstrip() + f": {'есть' if m['cached'] else 'нет'} в кэше HF"
+                 for m in models.listing()["models"]]
+    except (OSError, SystemExit) as e:  # отчёт собирается и без помощника
+        lines = [f"* модели: ошибка проверки: {e}"]
     with contextlib.suppress(OSError):
         for entry in sorted(models.home().iterdir()):
             if entry.name in ("voices", "said", "server.json"):  # биометрия, отметки записей, ключ

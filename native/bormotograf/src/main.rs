@@ -46,8 +46,8 @@
 //! * `bormotograf voiceprint --library ФАЙЛ --model ФАЙЛ` - отпечатки голоса фраз из stdin,
 //!   в voice/voiceprint.rs (#234)
 //! * `bormotograf echo` - микрофон без звука динамиков: оба - в stdin, в voice/echo.rs (#234)
-//! * `bormotograf fetch --url URL --to ФАЙЛ`, `bormotograf hub --repo ИМЯ --revision КОММИТ
-//!   --cache КАТАЛОГ ФАЙЛ...` - скачать файл или модель с Hugging Face, в fetch/mod.rs (#235)
+//! * `bormotograf model ЧТО [ИМЯ]` - файлы модели, недостающее - скачать, в models/mod.rs (#235)
+//! * `bormotograf fetch --url URL --to ФАЙЛ` - скачать файл, в fetch/mod.rs (#235)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
 //!   код выхода - команды
@@ -62,6 +62,7 @@ mod ear;
 mod fake;
 mod fetch;
 mod journal;
+mod models;
 mod remote;
 mod stream;
 mod supervise;
@@ -133,7 +134,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | hub --repo ИМЯ --revision КОММИТ --cache КАТАЛОГ [--endpoint URL] [--legacy ПУТЬ] [--timeout С] ФАЙЛ... | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -356,8 +357,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("split") => voice::split::run(&args[1..]),
         Some("voiceprint") => voice::voiceprint::run(&args[1..]),
         Some("echo") => voice::echo::run(&args[1..]),
-        Some("fetch") => fetch::run_file(&args[1..]),
-        Some("hub") => fetch::run_hub(&args[1..]),
+        Some("fetch") => fetch::run(&args[1..]),
+        Some("model") => models::run(&args[1..]),
         Some("listen") => {
             let (rate, output) = parse_listen(&args[1..])?;
             listen_here(rate, output)

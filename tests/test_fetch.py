@@ -1,20 +1,17 @@
 """Загрузка помощником: общий кэш Hugging Face, докачка, суммы, сбои сети (#235)."""
 
 import hashlib
-import io
 import os
-import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from hubserver import REPO, REVISION, HubServer, digest
+from hubserver import REVISION, HubServer, ask, catalog, digest, finish, hub, start
 
-from bormotograf.core import fetch, helper
+from bormotograf.core import fetch, helper, models
 
 BIG = bytes(range(256)) * 4096 * 3  # 3 МБ
 FILES = {"voice.onnx": BIG, "tokens.txt": b"a 1\n", "data/ru_dict": b"dictionary", "data/!v/Alex": b"alex",
@@ -24,26 +21,42 @@ WANTED = ["voice.onnx", "tokens.txt", "data/**"]
 
 @unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class FetchTest(unittest.TestCase):
+    """Модель из одного репозитория, без запасного источника: такая у bormo - ударения."""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        patcher = mock.patch.dict(os.environ, {"HF_HUB_CACHE": str(self.root / "hf")})
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.use(WANTED)
+        for name in ("HF_TOKEN", "HF_HUB_DISABLE_SYMLINKS", "HF_HUB_OFFLINE"):
+            os.environ.pop(name, None)
+
+    def use(self, files):
+        """Файлы модели - files."""
+        env = {"HF_HUB_CACHE": str(self.root / "hf"), "BORMO_MODELS": str(self.home),
+               **catalog(self.root / "catalog.json", stress=hub(files))}
+        patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name in ("HF_TOKEN", "HF_HUB_DISABLE_SYMLINKS"):
-            os.environ.pop(name, None)
-        self.errors = io.StringIO()
-        output = mock.patch("sys.stderr", self.errors)
-        output.start()
-        self.addCleanup(output.stop)
 
-    def get(self, legacy=None):
-        return fetch.hub(REPO, REVISION, WANTED, legacy)
+    def get(self, *options):
+        """stderr команды; модель должна найтись."""
+        answer, errors = ask("model", *options, "stress")
+        self.assertEqual(Path(answer["folder"]), self.snapshot)
+        return errors
+
+    def refused(self, *options):
+        """stderr команды; модели нет."""
+        answer, errors = ask("model", *options, "stress")
+        self.assertIsNone(answer)
+        self.assertIn("# Hugging Face недоступен: ", errors)
+        return errors
 
     @property
     def snapshot(self):
-        return fetch.hub_snapshot(REPO, REVISION)
+        return self.root / "hf" / "models--org--model" / "snapshots" / REVISION
 
     @property
     def blobs(self):
@@ -58,7 +71,7 @@ class FetchTest(unittest.TestCase):
 
     def test_snapshot_in_shared_cache(self):
         with HubServer(FILES) as server:
-            self.assertEqual(self.get(), 0)
+            self.get()
             self.check_snapshot()
             self.assertEqual(sorted(server.requests), ["data/!v/Alex", "data/ru_dict", "tokens.txt", "voice.onnx"])
             self.get()  # всё на месте - содержимое не запрашивается
@@ -81,7 +94,8 @@ class FetchTest(unittest.TestCase):
     def test_resumed_after_cut(self):
         """Связь оборвалась - продолжение с того же места, а не ошибка и не скачивание заново (#163)."""
         with HubServer({"voice.onnx": BIG}, cut=2) as server:
-            fetch.hub(REPO, REVISION, ["voice.onnx"])
+            self.use(["voice.onnx"])
+            self.get()
             self.assertEqual((self.snapshot / "voice.onnx").read_bytes(), BIG)
             self.assertEqual(server.ranges, [None, f"bytes={len(BIG) // 2}-", f"bytes={len(BIG) * 3 // 4}-"])
 
@@ -104,14 +118,13 @@ class FetchTest(unittest.TestCase):
 
     def test_wrong_content_rejected(self):
         with HubServer(FILES, broken=True):
-            with self.assertRaises(OSError) as e:
-                self.get()
-        self.assertIn("контрольная сумма", str(e.exception))
+            self.assertIn("контрольная сумма", self.refused())
         self.assertFalse(self.snapshot.exists())  # прерванная загрузка не похожа на готовую модель
 
     def test_server_busy(self):
         with HubServer({"voice.onnx": BIG}, failing=1):
-            fetch.hub(REPO, REVISION, ["voice.onnx"])
+            self.use(["voice.onnx"])
+            self.get()
             self.assertEqual((self.snapshot / "voice.onnx").read_bytes(), BIG)
 
     def test_mirror_without_sums(self):
@@ -121,25 +134,21 @@ class FetchTest(unittest.TestCase):
 
     def test_missing_file(self):
         with HubServer({"tokens.txt": b"a 1\n"}):
-            with self.assertRaises(OSError) as e:
-                self.get()
-        self.assertIn("voice.onnx", str(e.exception))
+            self.assertIn("voice.onnx", self.refused())
 
     def test_unavailable(self):
         with HubServer({}) as server:
             url = server.url
         with mock.patch.dict(os.environ, {"HF_ENDPOINT": url, "NO_PROXY": "127.0.0.1"}):
             started = time.time()
-            with self.assertRaises(OSError):
-                self.get()
+            self.refused()
         self.assertLess(time.time() - started, 5)  # запасной источник не ждёт повторов
 
     def test_stalled_connection(self):
-        with HubServer({"voice.onnx": BIG}, hang=True), mock.patch.object(fetch, "STALL_S", 1):
+        self.use(["voice.onnx"])
+        with HubServer({"voice.onnx": BIG}, hang=True):
             started = time.time()
-            with self.assertRaises(OSError) as e:
-                fetch.hub(REPO, REVISION, ["voice.onnx"])
-        self.assertIn("нет ответа 1 с", str(e.exception))
+            self.assertIn("нет ответа 1 с", self.refused("--timeout", 1))
         self.assertLess(time.time() - started, 5)
 
     def test_token_for_mirror(self):
@@ -148,73 +157,64 @@ class FetchTest(unittest.TestCase):
             self.assertEqual(set(server.tokens), {"Bearer abc"})
 
     def test_legacy_files_linked_others_downloaded(self):
-        """Модель, скачанная прежними версиями: совпавшее по сумме не скачивается, каталог цел."""
-        legacy = self.root / "voice"
+        """Модель, скачанная прежними версиями: совпавшее по сумме не скачивается, прежний каталог убран."""
+        legacy = self.home / "model"
         (legacy / "data").mkdir(parents=True)
         (legacy / "voice.onnx").write_bytes(b"old model")  # в репозитории другая версия
         (legacy / "tokens.txt").write_bytes(b"a 1\n")
         (legacy / "data" / "ru_dict").write_bytes(b"dictionary")
         (legacy / "script.sh").write_bytes(b"echo")  # не из списка файлов модели
         with HubServer(FILES) as server:
-            self.assertEqual(self.get(legacy), 2)
+            self.assertIn("в кэш Hugging Face перенесено файлов - 2", self.get())
             self.check_snapshot()
             self.assertEqual(sorted(server.requests), ["data/!v/Alex", "voice.onnx"])
-        self.assertEqual((legacy / "tokens.txt").read_bytes(), b"a 1\n")
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_legacy_single_file(self):
-        legacy = self.root / "voice.onnx"
-        legacy.write_bytes(BIG)
-        with HubServer(FILES) as server:
-            self.assertEqual(fetch.hub(REPO, REVISION, ["voice.onnx"], legacy), 1)
+        name = "voice.onnx"
+        (self.home / name).write_bytes(BIG)
+        one = catalog(self.root / "catalog.json", stress=hub([name], name=name))
+        with HubServer(FILES) as server, mock.patch.dict(os.environ, one):
+            self.get()
             self.assertEqual(server.requests, [])
-        self.assertEqual((self.snapshot / "voice.onnx").read_bytes(), BIG)
+        self.assertEqual((self.snapshot / name).read_bytes(), BIG)
+        self.assertEqual(list(self.home.iterdir()), [])
 
     def test_two_programs_at_once(self):
-        """Ту же модель скачивают сразу двое: содержимое скачивается один раз."""
-        failed = []
-
-        def get():
-            try:
-                self.get()
-            except OSError as e:
-                failed.append(e)
-
+        """Ту же модель скачивают сразу трое: содержимое скачивается один раз."""
         with HubServer(FILES) as server:
-            threads = [threading.Thread(target=get) for _ in range(3)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-            self.assertEqual(failed, [])
+            for process in [start("model", "stress") for _ in range(3)]:
+                answer, _ = finish(process)
+                self.assertEqual(Path(answer["folder"]), self.snapshot)
             self.check_snapshot()
             self.assertEqual(server.requests.count("voice.onnx"), 1)
 
     def test_lock_shared_with_other_programs(self):
         """Файл держит другая программа (замок huggingface_hub) - ждём и берём готовое."""
-        lock = self.snapshot.parent.parent.parent / ".locks" / "models--org--model" / f"{digest(BIG)}.lock"
+        lock = self.root / "hf" / ".locks" / "models--org--model" / f"{digest(BIG)}.lock"
         lock.parent.mkdir(parents=True)
+        self.use(["voice.onnx"])
         with HubServer({"voice.onnx": BIG}) as server, open(lock, "wb") as held:
             hold(held)
-            waiting = threading.Thread(target=fetch.hub, args=(REPO, REVISION, ["voice.onnx"]))
-            waiting.start()
-            deadline = time.time() + 10
-            while "жду" not in self.errors.getvalue() and time.time() < deadline:
-                time.sleep(0.05)
-            self.assertIn("жду", self.errors.getvalue())
+            process = start("model", "stress")
+            while "жду" not in process.stderr.readline():  # помощник вышел - пустая строка навсегда
+                self.assertIsNone(process.poll())
             (self.blobs / digest(BIG)).write_bytes(BIG)
             held.close()
-            waiting.join(10)
+            finish(process)
             self.assertEqual(server.requests, [])
         self.assertEqual((self.snapshot / "voice.onnx").read_bytes(), BIG)
 
     def test_progress_without_terminal(self):
         """Агенту и в журнал фонового процесса - строками, не чаще чем на каждые 10%, без \\r."""
         with HubServer({"model.onnx": BIG}) as server:
-            fetch.file(f"{server.url}/model.onnx", self.root / "got", hashlib.sha256(BIG).hexdigest())
-        lines = self.errors.getvalue().splitlines()
-        self.assertEqual(lines[-1], "  3 / 3 МБ")
-        self.assertLessEqual(len(lines), 10)
-        self.assertNotIn("\r", self.errors.getvalue())
+            answer, errors = ask("fetch", "--url", f"{server.url}/model.onnx", "--to", self.root / "got",
+                                 "--sha256", hashlib.sha256(BIG).hexdigest())
+        self.assertEqual(answer, {})
+        self.assertEqual((self.root / "got").read_bytes(), BIG)
+        self.assertEqual(errors.splitlines()[-1], "  3 / 3 МБ")
+        self.assertLessEqual(len(errors.splitlines()), 10)
+        self.assertNotIn("\r", errors)
 
     def test_file_without_sum_must_be_whole(self):
         with HubServer({"model.onnx": BIG}, cut=1) as server:
@@ -232,14 +232,14 @@ class FetchTest(unittest.TestCase):
     def test_helper_stops_with_its_owner(self):
         """bormo сняли - загрузка не продолжается без него."""
         with HubServer({"voice.onnx": BIG}, hang=True) as server:
-            process = subprocess.Popen([str(helper.required()), "fetch", "--url", f"{server.url}/voice.onnx",
-                                        "--to", str(self.root / "got")], stdin=subprocess.PIPE,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            process = start("fetch", "--url", f"{server.url}/voice.onnx", "--to", self.root / "got")
             deadline = time.time() + 10
             while not server.requests and time.time() < deadline:
                 time.sleep(0.05)
             process.stdin.close()
             process.wait(10)
+            process.stdout.close()
+            process.stderr.close()
 
 
 def hold(file):
@@ -254,13 +254,14 @@ def hold(file):
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class EnvironmentTest(unittest.TestCase):
-    """Переменные huggingface_hub: кэш и работа без сети."""
+    """Переменные окружения: где кэш и откуда прокси."""
 
     def cache(self, **env):
         with mock.patch.dict(os.environ, {"HOME": os.path.abspath("/h"), "USERPROFILE": os.path.abspath("/h"), **env},
                              clear=True):
-            return fetch.hub_cache().as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
+            return Path(models.listing()["hub"]).as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
 
     def test_cache(self):
         self.assertEqual(self.cache(), "h/.cache/huggingface/hub")
@@ -269,11 +270,18 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(self.cache(HF_HOME="y", HUGGINGFACE_HUB_CACHE="old"), "old")
         self.assertEqual(self.cache(HF_HOME="y", HF_HUB_CACHE="z", HUGGINGFACE_HUB_CACHE="old"), "z")
         self.assertEqual(self.cache(HF_HOME="~/m"), "h/m/hub")
+        self.assertEqual(self.cache(HF_HUB_CACHE="$W/x", W="z"), "z/x")
 
-    def test_offline(self):
-        for value, expected in (("1", True), ("ON", True), ("true", True), ("0", False), ("", False)):
-            with mock.patch.dict(os.environ, {"HF_HUB_OFFLINE": value}):
-                self.assertEqual(fetch.offline(), expected, value)
+    def test_home_same_in_helper(self):
+        """Служебный каталог bormo: Python и помощник ищут его в одном месте."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for env in ({"XDG_CACHE_HOME": tmp, "LOCALAPPDATA": tmp}, {"HOME": tmp, "USERPROFILE": tmp},
+                        {"HOME": tmp, "USERPROFILE": tmp, "XDG_CACHE_HOME": "", "BORMO_MODELS": ""},
+                        {"BORMO_MODELS": tmp}):
+                with mock.patch.dict(os.environ, env):
+                    for name in {"XDG_CACHE_HOME", "LOCALAPPDATA", "BORMO_MODELS"} - set(env):
+                        os.environ.pop(name, None)
+                    self.assertEqual(Path(models.listing()["home"]), models.home(), env)
 
     def test_proxy_from_system_settings(self):
         """Прокси, заданный в настройках Windows или macOS, помощник получает переменной."""

@@ -114,7 +114,7 @@ class PrepareTest(unittest.TestCase):
 
         errors = io.StringIO()
         with mock.patch("bormotograf.system.uvtool.ensure_silero") as install, \
-                mock.patch.object(silero, "model", return_value=Path("m")), \
+                mock.patch("bormotograf.core.models.silero", return_value=Path("m")), \
                 mock.patch("bormotograf.core.models.stress", return_value=None), \
                 contextlib.redirect_stderr(errors):
             self.assertEqual(silero.prepare(), Path("m"))

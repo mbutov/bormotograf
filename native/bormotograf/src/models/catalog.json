@@ -1,0 +1,210 @@
+{
+  "asr": {
+    "ru-en": {
+      "hub": {
+        "name": "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28",
+        "repo": "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28",
+        "revision": "963201ca6ea635f0c37efa8b1d1ab62f9b47cdb1",
+        "files": [
+          "encoder.int8.onnx",
+          "decoder.onnx",
+          "joiner.onnx",
+          "tokens.txt",
+          "LICENSE",
+          "README.md"
+        ]
+      },
+      "archive": {
+        "name": "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-11-28.tar.bz2",
+        "sha256": "e4221f872c942dd8b552df3c855eb7a7a01ab11893a0aceae7578bef2b5b2b23"
+      }
+    },
+    "ru": {
+      "hub": {
+        "name": "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+        "repo": "csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+        "revision": "a6039be7cee829a9044a69ac0ebaf1c191217c97",
+        "files": [
+          "encoder.int8.onnx",
+          "decoder.onnx",
+          "joiner.onnx",
+          "tokens.txt",
+          "LICENSE",
+          "README.md"
+        ]
+      },
+      "archive": {
+        "name": "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2",
+        "sha256": "f9620a0099019c6afcee26525ef9ed3297fa50dd5691c1902af0c948fc1a470b"
+      }
+    }
+  },
+  "voices": {
+    "dmitri": {
+      "about": "мужской, данные CC0, основа - Hi-Fi TTS (CC BY 4.0, нужна ссылка)",
+      "format": "piper",
+      "hub": {
+        "name": "piper-ru_RU-dmitri-medium",
+        "repo": "rhasspy/piper-voices",
+        "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+        "files": [
+          "ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx",
+          "ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json",
+          "ru/ru_RU/dmitri/medium/MODEL_CARD"
+        ]
+      },
+      "github": [
+        {
+          "name": "ru_RU-dmitri-medium.onnx",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-dmitri-medium.onnx",
+          "sha256": "9ed9941bac7373f2ec1be36627e0e71a349a59ca5522d4363fd50701db05193a"
+        },
+        {
+          "name": "ru_RU-dmitri-medium.onnx.json",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-dmitri-medium.onnx.json",
+          "sha256": "c3741c9c1558fc38e902fd80d39155c32a7d019d7d17e3a43eac66b7bd3fbe09"
+        },
+        {
+          "name": "MODEL_CARD",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-dmitri-medium.MODEL_CARD",
+          "sha256": "4da875aca6642bd96f0327705e874cbbcc44bc1790ee1d08b3fc0eb266523e5d"
+        }
+      ]
+    },
+    "denis": {
+      "about": "мужской, вся цепочка CC0",
+      "format": "piper",
+      "hub": {
+        "name": "piper-ru_RU-denis-medium",
+        "repo": "rhasspy/piper-voices",
+        "revision": "3aa81dc90fa03bbac332095ba85e1f705d495d13",
+        "files": [
+          "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx",
+          "ru/ru_RU/denis/medium/ru_RU-denis-medium.onnx.json",
+          "ru/ru_RU/denis/medium/MODEL_CARD"
+        ]
+      },
+      "github": [
+        {
+          "name": "ru_RU-denis-medium.onnx",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-denis-medium.onnx",
+          "sha256": "879bc365cb14d1380e3f5ed6044162ccf54c99f6161871569b7f830aec3ce841"
+        },
+        {
+          "name": "ru_RU-denis-medium.onnx.json",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-denis-medium.onnx.json",
+          "sha256": "5891b94580ae739a8cdc5d17591db6800333f85164d13599aca893883d99b9eb"
+        },
+        {
+          "name": "MODEL_CARD",
+          "url": "https://github.com/mbutov/bormotograf/releases/download/voices-piper15/ru_RU-denis-medium.MODEL_CARD",
+          "sha256": "917110d5056810771fd3daea2644bbadf1341816b7631f2043b33be245903432"
+        }
+      ]
+    },
+    "irina": {
+      "about": "женский, лицензия данных неизвестна, основа lessac - только некоммерческое",
+      "format": "sherpa",
+      "hub": {
+        "name": "vits-piper-ru_RU-irina-medium",
+        "repo": "csukuangfj/vits-piper-ru_RU-irina-medium",
+        "revision": "b095bed45c39813266edf14ffa2bade5ebfc929c",
+        "files": [
+          "ru_RU-irina-medium.onnx",
+          "ru_RU-irina-medium.onnx.json",
+          "tokens.txt",
+          "MODEL_CARD",
+          "espeak-ng-data/**"
+        ]
+      },
+      "archive": {
+        "name": "vits-piper-ru_RU-irina-medium.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-irina-medium.tar.bz2",
+        "sha256": "1fc0f54e5e084fe287c07909f2f6e0ba6d857864cf800e3ab80286a4e8233008"
+      }
+    },
+    "ruslan": {
+      "about": "мужской, CC BY-NC-SA, основа lessac - только некоммерческое",
+      "format": "sherpa",
+      "hub": {
+        "name": "vits-piper-ru_RU-ruslan-medium",
+        "repo": "csukuangfj/vits-piper-ru_RU-ruslan-medium",
+        "revision": "22c226825c24319e30cbf8a3844a240b9f6b1951",
+        "files": [
+          "ru_RU-ruslan-medium.onnx",
+          "ru_RU-ruslan-medium.onnx.json",
+          "tokens.txt",
+          "MODEL_CARD",
+          "espeak-ng-data/**"
+        ]
+      },
+      "archive": {
+        "name": "vits-piper-ru_RU-ruslan-medium.tar.bz2",
+        "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-ruslan-medium.tar.bz2",
+        "sha256": "0690b1cad01f86e8db9ba988af24898bdc1af774e23cb2e46b9c730269b6fd83"
+      }
+    }
+  },
+  "espeak": {
+    "hub": {
+      "name": "piper-espeak-ng-data",
+      "repo": "csukuangfj/vits-piper-ru_RU-dmitri-medium",
+      "revision": "51cc3e9ea521e33ef3771f11e02b29ecb42a91f1",
+      "files": [
+        "espeak-ng-data/**"
+      ]
+    },
+    "archive": {
+      "name": "espeak-ng-data.tar.bz2",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/espeak-ng-data.tar.bz2",
+      "sha256": "4135ccf82e1f40613491c0874d4945ae9e9c7840933d8e25a6f9e003d9ebf533"
+    }
+  },
+  "speakers": {
+    "hub": {
+      "name": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "repo": "csukuangfj/speaker-embedding-models",
+      "revision": "a8055d6daef723a6a4ecf4de233708575bf4994f",
+      "files": [
+        "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+      ]
+    },
+    "file": {
+      "name": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+      "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b"
+    }
+  },
+  "stress": {
+    "name": "ruaccent-accentuator-v2",
+    "repo": "ruaccent/accentuator-v2",
+    "revision": "570b67d7dd5f76feeccaee992aada4b3cd7aac3a",
+    "files": [
+      "homograph_small/cands.json",
+      "homograph_small/ctx_multi.onnx",
+      "homograph_small/majority.json",
+      "homograph_small/meta.json",
+      "homograph_small/morph_pick.json.gz",
+      "homograph_small/morphdict.json.gz",
+      "homograph_small/var_table.npy",
+      "homograph_small/variants.json",
+      "homograph_small/tokenizer/tokenizer.json",
+      "homograph_small/tokenizer/tokenizer_config.json",
+      "stress_small/meta.json",
+      "stress_small/model.onnx",
+      "stress_patch.json.gz"
+    ]
+  },
+  "vad": {
+    "name": "silero_vad.onnx",
+    "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+    "sha256": "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+  },
+  "silero": {
+    "name": "silero-v5_5_ru.pt",
+    "url": "https://models.silero.ai/models/tts/ru/v5_5_ru.pt",
+    "sha256": "50081637b602126ee06cb3bc8a744d25651d2da149ee8864b9a379bfdd934437"
+  }
+}

@@ -96,7 +96,7 @@ class Relay:
     """
 
     SHOWN = re.compile(r"скачиваю |\s+\d+ / \d+ МБ$|# Hugging Face недоступен|# .*в кэш Hugging Face"
-                       r"|# macOS ждёт ответа на запрос")
+                       r"|# эту модель уже скачивает|# macOS ждёт ответа на запрос")
 
     def __init__(self, path=None, stream=None):
         self.path = Path(path or log_path())

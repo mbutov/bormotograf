@@ -1533,8 +1533,8 @@ MCP-сервер - `bormo agents --install-mcp` (см. [Подключение M
   модель скачивается из релизов
   [sherpa-onnx на GitHub](https://github.com/k2-fsa/sherpa-onnx/releases) в
   каталог `bormotograf`.
-  После такой неудачи `bormo` час не обращается к Hugging Face.
-  Когда Hugging Face снова доступен, модель переносится в его кэш.
+  За уже скачанной так моделью `bormo` час не обращается к Hugging Face, а когда
+  он снова доступен, модель переносится в его кэш.
 * Silero VAD всегда скачивается с GitHub:
   нужной версии этого детектора речи на Hugging Face нет.
   Silero TTS скачивается с сайта `models.silero.ai`.
@@ -2011,7 +2011,10 @@ uv sync
   проверка новой версии и `bormo update`;
   [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка пакетов Silero.
 * [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py) -
-  где лежат модели и откуда скачиваются.
+  файлы моделей для остального кода; где они лежат, откуда скачиваются и что
+  с ними делать после загрузки, решает помощник (`bormotograf model`,
+  [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models)):
+  перечень моделей с закреплёнными версиями и суммами - `catalog.json`.
 * [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/config.py) -
   настройки пользователя (`config.json`).
 * [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/native.py),

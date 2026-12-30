@@ -9,7 +9,7 @@ import traceback
 from . import clihelp, installed_version
 from .commands import mcpsetup
 from .commands.report import BUG_FIELDS, IDEA_FIELDS
-from .core import fetch, models
+from .core import models
 
 INTERRUPTED = "пользователь перебил: ответ оборван, что он сказал - в bormo chat"
 
@@ -385,7 +385,8 @@ def _setup(parser, args):
     except OSError as e:  # нет сети: сообщение, а не трассировка (#145)
         raise SystemExit(f"не удалось скачать модели: {e}\n"
                          "проверьте сеть и место на диске; зеркало Hugging Face - переменная HF_ENDPOINT") from None
-    print(f"bormotograf {installed_version()}, модели в {fetch.hub_cache()} и {models.home()}")
+    found = models.listing()
+    print(f"bormotograf {installed_version()}, модели в {found['hub']} и {found['home']}")
 
 
 def _devices(parser, args):

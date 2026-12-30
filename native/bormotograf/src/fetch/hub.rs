@@ -15,8 +15,9 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use super::hash::Hash;
-use super::meter::{Meter, event};
+use super::meter::Meter;
 use super::transfer::{Network, download};
+use crate::models::{HubModel, hub_cache};
 
 const DEFAULT_ENDPOINT: &str = "https://huggingface.co";
 /// Файлов одновременно: в словаре espeak-ng их больше трёхсот, почти все мелкие.
@@ -25,15 +26,12 @@ const LOCK_PAUSE: Duration = Duration::from_millis(200);
 
 /// Что скачать и куда.
 pub struct Snapshot {
-    pub repo: String,
-    pub revision: String,
-    pub cache: PathBuf,
-    pub endpoint: String,
+    model: HubModel,
+    cache: PathBuf,
+    endpoint: String,
     /// Модель, скачанная прежними версиями bormo: файл или каталог. Совпавшее по сумме берётся
     /// отсюда, сам он не меняется.
-    pub legacy: Option<PathBuf>,
-    /// Файлы репозитория, `каталог/**` - каталог целиком.
-    pub files: Vec<String>,
+    legacy: Option<PathBuf>,
 }
 
 /// Ответ `api/models/ИМЯ/revision/КОММИТ?blobs=true`.
@@ -66,7 +64,7 @@ struct Item {
 }
 
 /// Адрес сервера без косой черты на конце; пустой - как не заданный.
-pub fn endpoint(given: Option<String>) -> String {
+fn endpoint(given: Option<String>) -> String {
     let given = given.unwrap_or_default();
     match given.trim_end_matches('/') {
         "" => DEFAULT_ENDPOINT.into(),
@@ -80,7 +78,17 @@ fn token(endpoint: &str, given: Option<String>) -> Option<String> {
 }
 
 impl Snapshot {
-    pub fn get(&self, meter: &Meter) -> Result<(), String> {
+    pub fn new(model: HubModel, legacy: Option<PathBuf>) -> Self {
+        Self {
+            model,
+            cache: hub_cache(),
+            endpoint: endpoint(std::env::var("HF_ENDPOINT").ok()),
+            legacy,
+        }
+    }
+
+    /// Скачать недостающее; сколько файлов взято из legacy.
+    pub fn get(&self, meter: &Meter) -> Result<usize, String> {
         let network = Network::new(
             &self.endpoint,
             token(&self.endpoint, std::env::var("HF_TOKEN").ok()),
@@ -91,9 +99,6 @@ impl Snapshot {
         // положенное сюда этим запуском: без ссылок оно в snapshots, а здесь лишнее
         let created = Mutex::new(HashSet::new());
         let imported = self.import(&items, &created, meter)?;
-        if imported > 0 {
-            event(&serde_json::json!({"imported": imported}));
-        }
         let mut seen = HashSet::new();
         let wanted: Vec<&Item> = items
             .iter()
@@ -102,11 +107,12 @@ impl Snapshot {
         meter.set_total(wanted.iter().map(|item| item.size).sum());
         self.download_all(&network, &wanted, &created, meter)?;
         let created = created.into_inner().unwrap_or_else(|e| e.into_inner());
-        self.place(&items, &created)
+        self.place(&items, &created)?;
+        Ok(imported)
     }
 
     fn folder(&self) -> String {
-        format!("models--{}", self.repo.replace('/', "--"))
+        format!("models--{}", self.model.repo.replace('/', "--"))
     }
 
     fn store(&self) -> PathBuf {
@@ -114,7 +120,7 @@ impl Snapshot {
     }
 
     fn pointer(&self, path: &str) -> PathBuf {
-        let mut pointer = self.store().join("snapshots").join(&self.revision);
+        let mut pointer = self.store().join("snapshots").join(&self.model.revision);
         pointer.extend(path.split('/'));
         pointer
     }
@@ -123,8 +129,8 @@ impl Snapshot {
         format!(
             "{}/{}/resolve/{}/{}",
             self.endpoint,
-            self.repo,
-            self.revision,
+            self.model.repo,
+            self.model.revision,
             encoded(path)
         )
     }
@@ -133,11 +139,11 @@ impl Snapshot {
     fn missing(&self, network: &Network, meter: &Meter) -> Result<Vec<Item>, String> {
         let url = format!(
             "{}/api/models/{}/revision/{}?blobs=true",
-            self.endpoint, self.repo, self.revision
+            self.endpoint, self.model.repo, self.model.revision
         );
         let revision: Revision = serde_json::from_slice(&network.text(&url, meter)?)
             .map_err(|e| format!("{url}: непонятный ответ, {e}"))?;
-        select(&self.files, &revision.siblings)?
+        select(&self.model.files, &revision.siblings)?
             .into_iter()
             .filter(|sibling| !self.pointer(&sibling.rfilename).exists())
             .map(|sibling| self.describe(network, sibling))
@@ -280,7 +286,7 @@ impl Snapshot {
                 Ok(()) => return Some(file),
                 Err(TryLockError::WouldBlock) => {
                     if !told {
-                        event(&serde_json::json!({"waiting": true}));
+                        eprintln!("# эту модель уже скачивает другая программа, жду её");
                         told = true;
                     }
                     meter.beat();

@@ -37,31 +37,6 @@ class CleanupTest(unittest.TestCase):
             speakers.forget_old_records()
             self.assertEqual(sorted(p.name for p in voices.iterdir()), ["reference.json", "новая.json"])
 
-    def test_truncated_download_is_error(self):
-        """Связь оборвалась посреди файла: ошибка, а не обрезок на месте модели."""
-        import contextlib
-        import io
-        import socket
-        import threading
-
-        from bormotograf.core import models
-
-        srv = socket.create_server(("127.0.0.1", 0))
-
-        def serve():
-            conn, _ = srv.accept()
-            conn.recv(65536)
-            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n" + b"x" * 1000)
-            conn.close()
-
-        threading.Thread(target=serve, daemon=True).start()
-        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
-            path = Path(tmp) / "model.onnx"
-            with self.assertRaises(OSError):
-                models._file(path, f"http://127.0.0.1:{srv.getsockname()[1]}/model.onnx")
-            self.assertEqual(list(Path(tmp).iterdir()), [])  # ни модели, ни .part
-        srv.close()
-
     @unittest.skipIf(os.name == "nt", "в Windows временный каталог пользователя свой")
     def test_journals_not_in_foreign_tmp_dir(self):
         """Без XDG_RUNTIME_DIR каталог журналов в /tmp берётся, только если он наш и не ссылка."""
@@ -78,25 +53,6 @@ class CleanupTest(unittest.TestCase):
                 (Path(tmp) / "bormotograf-он").symlink_to(other)  # подставленная ссылка
                 self.assertEqual(models.journals(), Path(tmp) / "home" / "runtime" / "journal")
             self.assertEqual(list(other.iterdir()), [])
-
-    def test_concurrent_model_download(self):
-        import threading
-
-        from bormotograf.core import models
-
-        def download(url, target, sha256=None):
-            time.sleep(0.1)
-            Path(target).write_bytes(b"x" * 1000)
-
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(models, "download", download):
-            path = Path(tmp) / "model.onnx"
-            threads = [threading.Thread(target=models._file, args=(path, "url")) for _ in range(4)]
-            for t in threads:
-                t.start()
-            for t in threads:
-                t.join()
-            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["model.onnx"])  # без .part
-            self.assertEqual(path.stat().st_size, 1000)
 
 
 if __name__ == "__main__":
