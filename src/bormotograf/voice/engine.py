@@ -4,7 +4,7 @@
 
 Помощник (native/bormotograf/src/voice) загружает модель один раз и отвечает на запросы, пока
 открыт его stdin. Модель считает библиотека sherpa-onnx: помощник открывает её файл из пакета
-sherpa-onnx-core, в сам помощник она не входит.
+sherpa-onnx-core, в сам помощник она не входит. Silero тем же обменом отвечает процесс Python (silero.py).
 """
 
 import contextlib
@@ -57,7 +57,7 @@ class Engine:
     """Модель в помощнике: один запрос - один ответ.
 
     Помощник упал на запросе или завис - ошибка с причиной (SystemExit, "what: причина"), следующий
-    запрос запустит его заново. Срок ответа - answer_s и ещё byte_s на байт запроса.
+    запрос запустит его заново. Убит между запросами (системе не хватило памяти) - запустится сразу. Срок ответа - answer_s и ещё byte_s на байт запроса.
     value - что помощник сказал о модели: частота звука, размер отпечатка.
     """
 
@@ -91,6 +91,8 @@ class Engine:
 
     def _ask(self, header, data, unit):
         with self.lock:
+            if self.proc is not None and self.proc.poll() is not None:  # убит, пока ждал: фраза не виновата
+                self._stop()
             if self.proc is None:
                 self._start()
             with self._deadline(self.answer_s + len(data) * self.byte_s):
@@ -164,6 +166,22 @@ class Engine:
         if not keep_errors:
             self.errors.close()
         return code
+
+
+LETTER_S = 0.1  # срок синтеза - на байт текста: обычно буква синтезируется за миллисекунды
+
+
+class Voice:
+    """Голос Piper (piper.py) или Silero (silero.py): текст, как его написали, - в звук float32 с частотой rate."""
+
+    def __init__(self, cmd):
+        self.engine = Engine(cmd, "синтез", LETTER_S)
+        self.rate = self.engine.value
+
+    def __call__(self, text, speed=1.0):
+        """Скорость - в запросе: одна модель на голос при любых --speed; Silero её не меняет."""
+        data = text.encode("utf-8", "ignore")  # суррогаты (битый ввод терминала) не читаются
+        return self.engine.samples(f"say {speed} {len(data)}", data)
 
 
 PHRASE_BYTE_S = 1 / (16000 * SAMPLE_BYTES)  # срок для фразы растёт на её длительность

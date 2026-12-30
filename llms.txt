@@ -346,7 +346,9 @@ devices` - какие устройства по умолчанию, при не�
 - [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py):
   распознавание GigaAM (в помощнике), нарезка на фразы.
 - [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py):
-  синтез Piper и Silero.
+  выбор голоса, запись в файл.
+- [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py):
+  голоса Silero, отдельный процесс Python с torch.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py):
   устройства, запись, воспроизведение.
 - [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py):

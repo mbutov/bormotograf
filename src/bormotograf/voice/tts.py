@@ -3,88 +3,21 @@
 По умолчанию - голоса Piper, их синтезирует помощник (piper.py). Silero
 (`--engine silero`, голоса xenia, baya, kseniya, aidar, eugene) звучит лучше,
 но требует torch (ставится при первом использовании) и под лицензией
-CC BY-NC-SA 4.0 - только некоммерческое использование.
+CC BY-NC-SA 4.0 - только некоммерческое использование; его синтезирует свой
+процесс Python (silero.py).
 """
 
-import re
 import wave
 from pathlib import Path
 
 import numpy as np
 
 from ..core import models
-from . import piper
-from .engine import threads
+from . import piper, silero
+from .engine import Voice
 from .speech import speakable
 
-SILERO_URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
-SILERO_RATE = 48000
 SILERO_VOICES = models.SILERO_VOICES
-
-
-def _words(text, limit):
-    """Кусок длиннее limit - по словам; слово длиннее limit - как есть."""
-    piece = ""
-    for word in text.split():
-        if piece and len(piece) + 1 + len(word) > limit:
-            yield piece
-            piece = ""
-        piece = f"{piece} {word}".strip()
-    if piece:
-        yield piece
-
-
-def _pieces(text, limit):
-    """Предложения; длиннее limit - по запятым и точкам с запятой, а что и так длиннее - по словам (#163)."""
-    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
-        if len(sentence) <= limit:
-            yield sentence
-            continue
-        for part in re.split(r"(?<=[,;:])\s+", sentence):
-            yield from _words(part, limit) if len(part) > limit else [part]
-
-
-def chunks(text, limit=600):
-    """Текст для Silero кусками до limit символов по предложениям: длинный кусок - долгий и памятью.
-
-    У Piper то же делает помощник (voice/chunks.rs).
-    """
-    parts, current = [], ""
-    for sentence in _pieces(text, limit):
-        if current and len(current) + 1 + len(sentence) > limit:  # +1 - пробел между ними
-            parts.append(current)
-            current = ""
-        current = f"{current} {sentence}".strip()
-    if current:
-        parts.append(current)
-    return parts
-
-
-def silero_model():
-    return models._file(models.home() / "silero-v5_5_ru.pt", SILERO_URL)
-
-
-class Silero:
-    def __init__(self, voice="xenia"):
-        from ..system.uvtool import ensure_silero
-
-        ensure_silero()
-        import torch
-
-        from .stress import Accentor
-
-        path = silero_model()
-        torch.set_num_threads(threads())
-        self._model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
-        self._model.to(torch.device("cpu"))
-        self.voice = voice if voice in SILERO_VOICES else "xenia"
-        self.rate = SILERO_RATE
-        self._stress = Accentor()
-
-    def __call__(self, text, speed=1.0):  # скорость - только у Piper
-        text = engine_text("silero", text, self._stress)
-        parts = [self._model.apply_tts(text=p, speaker=self.voice, sample_rate=self.rate).numpy() for p in chunks(text)]
-        return _join(parts, self.rate)
 
 
 def engine_text(engine, text, accentor=None):
@@ -94,13 +27,6 @@ def engine_text(engine, text, accentor=None):
     """
     text = speakable(text, engine)
     return accentor(text) if accentor and engine == "silero" else text
-
-
-def _join(parts, rate):
-    # Тишина в начале: устройство вывода просыпается и съедает первый слог.
-    lead = np.zeros(int(rate * 0.15), dtype=np.float32)
-    pause = np.zeros(int(rate * 0.25), dtype=np.float32)
-    return np.concatenate([lead] + [x for p in parts for x in (p, pause)])
 
 
 def resolve(engine=None, voice=None):
@@ -132,7 +58,7 @@ def engine(name="piper", voice=None):
     if testing.models_faked():
         return testing.Synth()
     name, voice = voice_key(name, voice)
-    return Silero(voice) if name == "silero" else piper.Piper(piper.command(voice))
+    return Voice((silero if name == "silero" else piper).command(voice))
 
 
 # say -o: wav пишет модуль wave, остальное - помощник (audiofile.encode, #232);

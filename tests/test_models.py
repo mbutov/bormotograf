@@ -73,9 +73,9 @@ class DownloadTest(unittest.TestCase):
         # голоса Piper 1.5 - с Hugging Face, но сверяются сами: файл модели меняется при переводе
         self.assertEqual(sorted(models.PIPER_SHA256),
                          sorted(n for n, m in models.VOICES.items() if m[0].repo == models.PIPER_REPO))
-        from bormotograf.voice import tts
+        from bormotograf.voice import silero
 
-        self.assertTrue(tts.SILERO_URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
+        self.assertTrue(silero.URL.endswith("v5_5_ru.pt"))  # другая версия Silero - новая сумма
 
     def test_checksum_mismatch_rejected(self):
         with HubServer({"model.onnx": b"weights"}) as server:

@@ -123,12 +123,9 @@ def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
     if speakers or full:
         models.embedding()
     if silero or full or any(v in models.SILERO_VOICES for v in voices):
-        from .system import uvtool
-        from .voice.tts import silero_model
+        from .voice.silero import prepare
 
-        uvtool.ensure_silero()
-        silero_model()
-        models.stress()
+        prepare()
 
 
 def main():
@@ -415,7 +412,7 @@ def _dry_run_accentor(engine):
         return None
     from .voice.stress import Accentor
 
-    return Accentor(download=False)
+    return Accentor()
 
 
 def _say(parser, args):
@@ -430,12 +427,9 @@ def _say(parser, args):
         return
     out = _say_target(args.out)
     if args.engine == "silero":  # torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
-        from .system import uvtool
-        from .voice.tts import silero_model
+        from .voice.silero import prepare
 
-        uvtool.ensure_silero()
-        silero_model()
-        models.stress()
+        prepare()
     if not speakable(text).strip():  # нечего произносить (эмодзи, разметка) - и не играть тишину
         print("say: нечего произносить", file=sys.stderr)
         return

@@ -12,7 +12,7 @@ from unittest import mock
 import numpy as np
 
 from bormotograf.core import helper
-from bormotograf.voice import engine, piper, stt
+from bormotograf.voice import engine, stt
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = textwrap.dedent("""
@@ -37,7 +37,7 @@ FAKE = textwrap.dedent("""
 
 class PiperTest(unittest.TestCase):
     def setUp(self):
-        self.voice = piper.Piper([sys.executable, "-c", FAKE])
+        self.voice = engine.Voice([sys.executable, "-c", FAKE])
         self.addCleanup(self.voice.engine.close)
 
     def assert_sound(self, samples, expected):
@@ -64,9 +64,10 @@ class PiperTest(unittest.TestCase):
     def test_helper_killed_between_phrases(self):
         self.voice.engine.proc.kill()
         self.voice.engine.proc.wait()
-        with self.assertRaises(SystemExit):
-            self.voice("да")
         self.assert_sound(self.voice("да"), [1.0] * 2)
+
+    def test_killed_on_phrase_is_told(self):
+        self.assertIn("не хватило памяти", helper.error("помощник: старое\n".encode(), helper.KILLED))
 
     def test_hung_helper_stopped_and_next_phrase_restarts(self):
         """Модель зависла: ошибка у одной фразы, очередь не стоит (#264)."""

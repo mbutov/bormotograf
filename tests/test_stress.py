@@ -29,8 +29,8 @@ class AccentorTest(unittest.TestCase):
     def test_without_model_text_unchanged(self):
         with mock.patch("bormotograf.core.models.stress", return_value=None) as model, \
                 mock.patch.dict(sys.modules, {"ruaccent": mock.MagicMock()}):
-            accentor = stress.Accentor(download=False)
-        model.assert_called_once_with(False)
+            accentor = stress.Accentor()
+        model.assert_called_once_with(download=False)
         self.assertEqual(accentor("замок"), "замок")
 
     def test_marks_text_for_silero(self):
@@ -48,7 +48,7 @@ class AccentorTest(unittest.TestCase):
 
         if models.stress(download=False) is None:
             self.skipTest("модель ударений не скачана: bormo setup --silero")
-        accentor = stress.Accentor(download=False)
+        accentor = stress.Accentor()
         self.assertIn("з+амок", accentor("Старинный замок на холме."))
         self.assertIn("зам+ок", accentor("Дверной замок сломался."))
         self.assertIn("втор+ой", accentor("Это второй вариант."))

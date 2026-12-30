@@ -1,0 +1,143 @@
+"""Голоса Silero: синтез в своём процессе Python (#235).
+
+    python -m bormotograf.voice.silero --model ФАЙЛ --voice ИМЯ
+
+Обмен - тот же, что у голоса Piper в помощнике (native/bormotograf/src/voice/synth.rs): `ready ЧАСТОТА`,
+на запрос `say СКОРОСТЬ N` и N байт текста - `audio N` и отсчёты float32 или `error ПРИЧИНА`; stdin
+закрыт - конец. torch - только здесь: ни его память, ни его сбой фоновый процесс не задевают.
+
+Пакеты и модели ставит и скачивает тот, кто запускает (prepare): у него терминал, а первая
+установка torch дольше срока ответа модели.
+"""
+
+import argparse
+import os
+import re
+import sys
+import warnings
+
+import numpy as np
+
+from ..core import models
+from ..core.programs import python
+from .engine import threads
+from .speech import speakable
+from .stress import Accentor
+
+URL = "https://models.silero.ai/models/tts/ru/v5_5_ru.pt"
+RATE = 48000
+CHUNK_CHARS = 600
+LEAD_S = 0.15  # тишина в начале: устройство вывода просыпается и съедает первый слог
+PAUSE_S = 0.25
+
+
+def model():
+    return models._file(models.home() / "silero-v5_5_ru.pt", URL)
+
+
+def prepare():
+    """Поставить и скачать всё, что нужно Silero; файл модели."""
+    from ..system.uvtool import ensure_silero
+
+    ensure_silero()
+    path = model()
+    if models.stress() is None:
+        print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
+    return path
+
+
+def command(voice):
+    """Команда процесса с голосом voice."""
+    return python(__name__, "--model", str(prepare()), "--voice", voice)
+
+
+def _words(text, limit):
+    """Кусок длиннее limit - по словам; слово длиннее limit - как есть."""
+    piece = ""
+    for word in text.split():
+        if piece and len(piece) + 1 + len(word) > limit:
+            yield piece
+            piece = ""
+        piece = f"{piece} {word}".strip()
+    if piece:
+        yield piece
+
+
+def _pieces(text, limit):
+    """Предложения; длиннее limit - по запятым и точкам с запятой, а что и так длиннее - по словам (#163)."""
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if len(sentence) <= limit:
+            yield sentence
+            continue
+        for part in re.split(r"(?<=[,;:])\s+", sentence):
+            yield from _words(part, limit) if len(part) > limit else [part]
+
+
+def chunks(text, limit=CHUNK_CHARS):
+    """Текст для Silero кусками до limit символов по предложениям: длинный кусок - долгий и памятью.
+
+    У Piper то же делает помощник (voice/chunks.rs).
+    """
+    parts, current = [], ""
+    for sentence in _pieces(text, limit):
+        if current and len(current) + 1 + len(sentence) > limit:  # +1 - пробел между ними
+            parts.append(current)
+            current = ""
+        current = f"{current} {sentence}".strip()
+    if current:
+        parts.append(current)
+    return parts
+
+
+class Silero:
+    """Модель на все голоса: текст, как его написали, - в звук float32."""
+
+    def __init__(self, path, voice):
+        import torch
+
+        torch.set_num_threads(threads())
+        self._model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
+        self._model.to(torch.device("cpu"))
+        self._voice = voice
+        self._stress = Accentor()
+
+    def __call__(self, text):
+        words = self._stress(speakable(text, "silero"))
+        pause = np.zeros(int(RATE * PAUSE_S), dtype=np.float32)
+        sound = [np.zeros(int(RATE * LEAD_S), dtype=np.float32)]
+        for piece in chunks(words):
+            sound += [self._model.apply_tts(text=piece, speaker=self._voice, sample_rate=RATE).numpy(), pause]
+        return np.concatenate(sound)
+
+
+def serve(synthesize, source, sink):
+    """Отвечать на запросы, пока source не закрыт."""
+    sink.write(b"ready %d\n" % RATE)
+    sink.flush()
+    while line := source.readline():
+        _say, _speed, size = line.split()  # скорость - только у Piper
+        text = source.read(int(size)).decode("utf-8")
+        try:
+            samples = np.asarray(synthesize(text), dtype="<f4")
+            answer = b"audio %d\n" % len(samples) + samples.tobytes()
+        except (Exception, SystemExit) as e:  # ошибка - одной фразы  # noqa: BLE001
+            reason = " ".join(f"{type(e).__name__}: {e}".split())
+            answer = f"error {reason}\n".encode()
+        sink.write(answer)
+        sink.flush()
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="silero")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--voice", required=True, choices=models.SILERO_VOICES)
+    args = parser.parse_args()
+    warnings.simplefilter("ignore")  # иначе причиной сбоя назовётся предупреждение torch из stderr
+    # ответы - в свой дескриптор: что напечатают torch и ruaccent, уйдёт в stderr, а не в звук
+    answers = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    serve(Silero(args.model, args.voice), sys.stdin.buffer, answers)
+
+
+if __name__ == "__main__":
+    main()

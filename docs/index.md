@@ -1064,7 +1064,9 @@ bormo serve --stop       # остановить
   раз в 2 секунды проверяет, что тот отвечает,
   и перезапускает при падении или зависании
   (больше пяти падений за минуту - сдаётся);
-* рабочий процесс - модели, синтез, распознавание;
+* рабочий процесс - очереди озвучки и распознавания, ответы командам;
+  модели считают отдельные процессы, по одному на модель,
+  и сбой модели остальных не задевает;
 * процессы захвата звука - по одному на устройство,
   их запускает сторож по просьбе рабочего: устройство открыто,
   только пока его слушают `chat` или `live`.
@@ -1940,9 +1942,11 @@ uv sync
   Команды `recognize`, `split`, `voiceprint`, `synth` и отсев шума -
   в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice).
 * [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
-  выбор голоса и движка, синтез Silero, запись в файл.
+  выбор голоса и движка, запись в файл.
 * [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
   голоса Piper: их синтезирует помощник (`bormotograf synth`).
+* [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py) -
+  голоса Silero: свой процесс Python с torch, обмен как у Piper.
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу; правила чтения - в помощнике
   (`bormotograf speakable`,

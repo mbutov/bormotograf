@@ -11,7 +11,6 @@ Piper плюс не понимает (speech.speakable), ему разметка
 без разметки, как раньше.
 """
 
-import sys
 import threading
 
 from ..core import models
@@ -26,8 +25,8 @@ STRESS_UNSURE = 0.7
 class Accentor:
     """Расстановка ударений RUAccent; без пакета или модели - текст как есть."""
 
-    def __init__(self, download=True):
-        self._ruaccent = _load(download)
+    def __init__(self):
+        self._ruaccent = _load()
         self._lock = threading.Lock()
 
     @property
@@ -43,15 +42,13 @@ class Accentor:
             return self._ruaccent.process_all(text)
 
 
-def _load(download):
-    """RUAccent с моделью из каталога bormotograf; None - пакета или модели нет."""
+def _load():
+    """RUAccent со скачанной моделью; None - пакета или модели нет."""
     try:
         from ruaccent import RUAccent
     except ImportError:
         return None
-    root = models.stress(download)
+    root = models.stress(download=False)  # скачивает silero.prepare
     if root is None:
-        if download:
-            print("# модели ударений нет, Silero ставит ударения сам", file=sys.stderr, flush=True)
         return None
     return RUAccent().load(model=STRESS_TIER, workdir=str(root), conservative=STRESS_UNSURE)
