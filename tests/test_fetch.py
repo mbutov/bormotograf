@@ -12,6 +12,7 @@ from unittest import mock
 from hubserver import REVISION, HubServer, ask, catalog, digest, finish, hub, start
 
 from bormotograf.core import helper
+from bormotograf.voice import stress
 
 BIG = bytes(range(256)) * 4096 * 3  # 3 МБ
 FILES = {"voice.onnx": BIG, "tokens.txt": b"a 1\n", "data/ru_dict": b"dictionary", "data/!v/Alex": b"alex",
@@ -68,6 +69,13 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(found, {name: data for name, data in FILES.items() if name != "script.sh"})
         left = [p.name for p in self.blobs.iterdir() if p.suffix]
         self.assertEqual(left, [])  # ни недокачанного, ни временного
+
+    def test_silero_asks_for_downloaded_model(self):
+        """Вопрос о скачанной модели отвечает и с закрытым вводом: скачивать не просили."""
+        self.assertIsNone(stress.model_dir())
+        with HubServer(FILES):
+            self.get()
+        self.assertEqual(Path(stress.model_dir()), self.snapshot)
 
     def test_snapshot_in_shared_cache(self):
         with HubServer(FILES) as server:

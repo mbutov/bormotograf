@@ -106,7 +106,7 @@ class ManTest(unittest.TestCase):
             page = Path(folder, "share", "man", "man1", "bormo.1")
             text_of("mcp", program=program)
             self.assertFalse(page.exists())
-            text_of("devices", program=program)
+            text_of("voices", program=program)
             self.assertTrue(page.read_text(encoding="utf-8").startswith(f'.\\" bormo {VERSION}:'))
 
 
