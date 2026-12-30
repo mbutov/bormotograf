@@ -36,7 +36,7 @@ def bormo(*argv, env=None, program="bormo", **known):
     # stop находит все процессы bormo пользователя, а не только тестовые: остановил бы и настоящий
     assert argv[:1] != ("stop",) or "--help" in argv, "bormo stop в тестах не запускать"
     with tempfile.TemporaryDirectory() as folder:
-        return subprocess.run(["bormo", *argv], executable=str(helper.required()),
+        return subprocess.run(["bormo", *argv], executable=str(helper.required()), stdin=subprocess.DEVNULL,
                               env=environment(folder, env, program, **known), capture_output=True, text=True,
                               encoding="utf-8", timeout=TIMEOUT_S, check=False)
 

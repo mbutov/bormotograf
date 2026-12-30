@@ -91,6 +91,7 @@ impl Keys {
         let mut keys = Vec::new();
         // SAFETY: функции среды C без условий на память; _getwch не ждёт: клавиша уже нажата.
         while std::io::stdin().is_terminal() && unsafe { _kbhit() } != 0 {
+            // SAFETY: то же условие
             keys.push(unsafe { _getwch() });
         }
         is_stop(&String::from_utf16_lossy(&keys))

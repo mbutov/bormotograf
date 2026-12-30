@@ -42,6 +42,18 @@ struct Request {
     timeout: Duration,
 }
 
+impl Request {
+    /// Ответ может потребовать загрузки; остальным всё равно, открыт ли stdin.
+    fn may_download(&self) -> bool {
+        self.kind != "list" && !self.is_cached_only()
+    }
+
+    /// `stress cached`: только уже скачанное.
+    fn is_cached_only(&self) -> bool {
+        self.kind == "stress" && self.name.as_deref() == Some("cached")
+    }
+}
+
 /// Названия моделей распознавания.
 pub fn recognizers() -> Result<Vec<String>, String> {
     Ok(Catalog::load()?.asr.into_keys().collect())
@@ -65,7 +77,9 @@ pub fn listed() -> Result<Value, String> {
 /// Команда `model`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let request = parse(args)?;
-    crate::fetch::exit_with_owner();
+    if request.may_download() {
+        crate::fetch::exit_with_owner();
+    }
     crate::fetch::reply(answer(&request))
 }
 
@@ -108,7 +122,7 @@ fn answer(request: &Request) -> Result<Value, Failure> {
         "vad" => Ok(json!({"model": models.store.file(&models.catalog.vad)?})),
         "silero" => Ok(json!({"model": models.store.file(&models.catalog.silero)?})),
         "speakers" => Ok(json!({"model": models.store.single(&models.catalog.speakers)?})),
-        "stress" => Ok(models.stress(name == "cached")),
+        "stress" => Ok(models.stress(request.is_cached_only())),
         other => Err(Failure::Refused(format!("нет вида моделей {other}"))),
     }
 }
