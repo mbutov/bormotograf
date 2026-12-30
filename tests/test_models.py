@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -195,6 +196,19 @@ class ModelTest(unittest.TestCase):
         self.check_voice(models.voice("x"))
         self.assertEqual(len(server.tokens), asked)
         self.assertEqual(self.left(), ["piper"])
+
+    def test_voice_from_read_only_cache(self):
+        """Файлы в кэше Hugging Face - только для чтения: голос переводится, его файлы - обычные."""
+        self.serve({**PIPER, **{f"espeak-ng-data/{name}": b"x" for name in ESPEAK}}, voices=self.voice(),
+                   espeak=self.espeak)
+        folder = Path(models.voice("x")["model"]).parent
+        shutil.rmtree(folder)
+        for file in (self.root / "hf").rglob("*"):
+            if file.is_file():
+                file.chmod(0o444)
+                self.addCleanup(file.chmod, 0o644)  # Windows не удаляет файл только для чтения
+        self.check_voice(models.voice("x"))
+        self.assertTrue(all(os.access(file, os.W_OK) for file in folder.iterdir()))
 
     def test_voice_not_pinned_rejected(self):
         """В репозитории не тот голос, что закреплён: не берём."""

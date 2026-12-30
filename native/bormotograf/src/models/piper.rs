@@ -3,6 +3,7 @@
 //! Голоса переобучены без lessac: его записи не разрешают коммерческое использование. sherpa-onnx
 //! ждёт в модели свои метаданные, а таблицу фонем - отдельным файлом. Переводится голос один раз.
 
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -108,16 +109,19 @@ fn write(
     fresh: &Path,
 ) -> std::io::Result<()> {
     std::fs::create_dir(fresh)?;
-    let converted = fresh.join("model.onnx");
-    std::fs::copy(model, &converted)?;
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(&converted)?
-        .write_all(&metadata(settings))?;
+    copy(model, &fresh.join("model.onnx"))?.write_all(&metadata(settings))?;
     std::fs::write(fresh.join("tokens.txt"), tokens(&settings.phoneme_id_map))?;
-    std::fs::copy(config, fresh.join("config.json"))?;
-    std::fs::copy(card, fresh.join("MODEL_CARD"))?;
+    copy(config, &fresh.join("config.json"))?;
+    copy(card, &fresh.join("MODEL_CARD"))?;
     Ok(())
+}
+
+/// Копия, открытая на запись: права источника, в отличие от std::fs::copy, не переносятся - в кэше
+/// Hugging Face файлы бывают только для чтения.
+fn copy(from: &Path, to: &Path) -> std::io::Result<File> {
+    let mut target = File::create(to)?;
+    std::io::copy(&mut File::open(from)?, &mut target)?;
+    Ok(target)
 }
 
 /// Строки "знак номер". Дифтонги ("aɪ") Piper 1.5 записал одним символом, sherpa-onnx берёт только
