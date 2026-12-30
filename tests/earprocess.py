@@ -8,12 +8,16 @@ ear/mod.rs и ear/requests.rs).
 import json
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 import numpy as np
 
-from bormotograf.system import native
+from bormotograf.core import helper
+from tests import journalwriter
+from tests.signals import FRAME
+from tests.signals import RATE as R
 
 CLOSE_S = 2
 
@@ -27,7 +31,7 @@ class Ear:
         self.started = time.monotonic()
         self.lock = threading.Lock()  # просьба - целиком: строка и звук за ней
         self.proc = subprocess.Popen(
-            [str(native.required()), "ear", "--journal", str(journal), "--position", str(position),
+            [str(helper.required()), "ear", "--journal", str(journal), "--position", str(position),
              "--gain", str(int(gain)), "--typing", str(int(typing)), "--silent-s", str(silent_s)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, **window)
         self.reader = threading.Thread(target=self._read, daemon=True)
@@ -97,3 +101,28 @@ class Ear:
                 if len(data) < count * 4:  # помощник упал посреди фразы
                     return
                 self.on_event(kind, value, np.frombuffer(data, dtype="<f4").astype(np.float32))
+
+
+def heard(signal, begin, out=None, **options):
+    """События разбора готового журнала микрофона: [(вид, значение, звук)]; out - звук выхода."""
+    events = []
+    with tempfile.TemporaryDirectory() as tmp:
+        paths = {}
+        for name, sound in (("mic", signal), ("out", out)):
+            if sound is None:
+                continue
+            paths[name] = f"{tmp}/{name}"
+            writer = journalwriter.Writer(paths[name])
+            for k in range(0, len(sound) - FRAME + 1, FRAME):
+                writer.write(sound[k:k + FRAME], begin + (k + FRAME) / R)
+            writer.close()
+        ear = Ear(paths["mic"], lambda *event: events.append(event), **options)
+        ear.state(paths.get("out"), False, False)
+        ear.listen()
+        ear.finish()
+        assert ear.exit_code() == 0
+    return events
+
+
+def phrases(events):
+    return [(value, sound) for kind, value, sound in events if kind == "phrase"]

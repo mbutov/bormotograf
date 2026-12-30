@@ -12,7 +12,7 @@
 //! Отказ - `{"failed": "причина", "download": true}` и код 1; download - виновата сеть или диск,
 //! а не просьба. Ход загрузки - в stderr.
 
-mod catalog;
+pub mod catalog;
 mod piper;
 mod place;
 mod store;
@@ -23,7 +23,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub use catalog::HubModel;
-pub use place::{home, hub_cache, offline};
+pub use place::{home, hub_cache, journals, offline};
 
 use catalog::{Catalog, Packed, Voice};
 use store::Store;
@@ -45,6 +45,21 @@ struct Request {
 /// Названия моделей распознавания.
 pub fn recognizers() -> Result<Vec<String>, String> {
     Ok(Catalog::load()?.asr.into_keys().collect())
+}
+
+/// Файлы модели, недостающие - скачать: ответ команды `model ВИД [ИМЯ]`. Отказ сети оставляет
+/// занятый файл: после него процесс должен выйти.
+pub fn get(kind: &str, name: Option<&str>) -> Result<Value, Failure> {
+    answer(&Request {
+        kind: kind.into(),
+        name: name.map(str::to_owned),
+        timeout: crate::fetch::DEFAULT_TIMEOUT,
+    })
+}
+
+/// Каталоги моделей и что из них уже есть: ответ команды `model list`.
+pub fn listed() -> Result<Value, String> {
+    Catalog::load().map(|catalog| list(&catalog))
 }
 
 /// Команда `model`.

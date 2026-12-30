@@ -11,7 +11,7 @@ from unittest import mock
 
 from hubserver import REVISION, HubServer, ask, catalog, digest, finish, hub, start
 
-from bormotograf.core import fetch, helper, models
+from bormotograf.core import helper
 
 BIG = bytes(range(256)) * 4096 * 3  # 3 МБ
 FILES = {"voice.onnx": BIG, "tokens.txt": b"a 1\n", "data/ru_dict": b"dictionary", "data/!v/Alex": b"alex",
@@ -218,16 +218,8 @@ class FetchTest(unittest.TestCase):
 
     def test_file_without_sum_must_be_whole(self):
         with HubServer({"model.onnx": BIG}, cut=1) as server:
-            with self.assertRaises(OSError) as e:
-                fetch.file(f"{server.url}/model.onnx", self.root / "got")
-        self.assertIn("оборвалась", str(e.exception))
-
-    def test_json(self):
-        with HubServer({"answer": '{"версия": [1, 2]}'.encode()}) as server:
-            self.assertEqual(fetch.json_from(f"{server.url}/answer", 10), {"версия": [1, 2]})
-            with self.assertRaises(OSError) as e:
-                fetch.json_from(f"{server.url}/none", 10)
-        self.assertIn("404", str(e.exception))
+            answer, _ = ask("fetch", "--url", f"{server.url}/model.onnx", "--to", self.root / "got")
+        self.assertIn("оборвалась", answer["failed"])
 
     def test_helper_stops_with_its_owner(self):
         """bormo сняли - загрузка не продолжается без него."""
@@ -261,7 +253,7 @@ class EnvironmentTest(unittest.TestCase):
     def cache(self, **env):
         with mock.patch.dict(os.environ, {"HOME": os.path.abspath("/h"), "USERPROFILE": os.path.abspath("/h"), **env},
                              clear=True):
-            return Path(models.listing()["hub"]).as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
+            return Path(ask("model", "list")[0]["hub"]).as_posix().removeprefix(Path(os.path.abspath("/")).as_posix())
 
     def test_cache(self):
         self.assertEqual(self.cache(), "h/.cache/huggingface/hub")
@@ -272,25 +264,17 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(self.cache(HF_HOME="~/m"), "h/m/hub")
         self.assertEqual(self.cache(HF_HUB_CACHE="$W/x", W="z"), "z/x")
 
-    def test_home_same_in_helper(self):
-        """Служебный каталог bormo: Python и помощник ищут его в одном месте."""
+    def test_home(self):
+        """Служебный каталог bormo: своя переменная, иначе - каталог кэша пользователя."""
         with tempfile.TemporaryDirectory() as tmp:
-            for env in ({"XDG_CACHE_HOME": tmp, "LOCALAPPDATA": tmp}, {"HOME": tmp, "USERPROFILE": tmp},
-                        {"HOME": tmp, "USERPROFILE": tmp, "XDG_CACHE_HOME": "", "BORMO_MODELS": ""},
-                        {"BORMO_MODELS": tmp}):
+            own = Path(tmp) if sys.platform == "win32" else Path(tmp, ".cache")
+            for env, home in (({"XDG_CACHE_HOME": tmp, "LOCALAPPDATA": tmp}, Path(tmp, "bormotograf")),
+                              ({"HOME": tmp, "LOCALAPPDATA": tmp, "BORMO_MODELS": ""}, own / "bormotograf"),
+                              ({"BORMO_MODELS": tmp}, Path(tmp))):
                 with mock.patch.dict(os.environ, env):
                     for name in {"XDG_CACHE_HOME", "LOCALAPPDATA", "BORMO_MODELS"} - set(env):
                         os.environ.pop(name, None)
-                    self.assertEqual(Path(models.listing()["home"]), models.home(), env)
-
-    def test_proxy_from_system_settings(self):
-        """Прокси, заданный в настройках Windows или macOS, помощник получает переменной."""
-        with mock.patch.dict(os.environ, {}, clear=True), \
-                mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128", "ftp": "http://f"}):
-            self.assertEqual(fetch.environment(), {"https_proxy": "http://p:3128"})
-        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://own:1"}, clear=True), \
-                mock.patch("urllib.request.getproxies", return_value={"https": "http://p:3128"}):
-            self.assertEqual(fetch.environment(), {"HTTPS_PROXY": "http://own:1"})
+                    self.assertEqual(Path(ask("model", "list")[0]["home"]), home, env)
 
 
 if __name__ == "__main__":

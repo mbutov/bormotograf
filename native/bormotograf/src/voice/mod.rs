@@ -18,7 +18,7 @@ pub mod exchange;
 mod noise;
 pub mod options;
 pub mod recognize;
-mod recording;
+pub mod recording;
 mod sherpa;
 mod split;
 pub mod synth;

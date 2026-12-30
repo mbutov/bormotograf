@@ -3,160 +3,135 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
-from pathlib import Path
-from unittest import mock
 
-from bormotograf.commands import agentscan, mcpsetup
+from fakeprograms import Machine
+from test_agents import PLUGIN, shared, skill
 
-SKILL = '---\nname: bormo\ndescription: тест\nmetadata:\n  version: "0.14.0"\n---\n'
+from bormotograf.core import helper
+
+OPENCODE = ".config/opencode/opencode.jsonc"
 
 
-@unittest.skipUnless(sys.platform.startswith("linux"), "пути настроек приложений - как в Linux")
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class InstallMcpTest(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name).resolve()
-        self.programs = {}
-        env = {"HOME": str(self.home), "BORMO_MODELS": str(self.home / "m")}
-        for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
-            env[name] = ""
-        for patcher in (mock.patch.dict(os.environ, env),
-                        mock.patch("shutil.which", side_effect=self.programs.get),
-                        mock.patch.object(mcpsetup, "program", return_value="/opt/bin/bormo"),
-                        mock.patch.object(agentscan, "claude_plugin", return_value=None)):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-        self.run_calls = []
-        patcher = mock.patch.object(mcpsetup.subprocess, "run", side_effect=self.fake_run)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.machine = Machine(self)
+        self.home = self.machine.home
+        self.bormo = str(self.machine.add("bormo"))
+        self.machine.known = {"program": self.bormo}
 
-    def fake_run(self, command, **kw):
-        self.run_calls.append(command)
-        return mock.Mock(returncode=0, stdout="", stderr="")
+    def install(self, *names):
+        return self.machine.lines("agents", "--install-mcp", *names)
 
-    def desktop_config(self):
-        return self.home / ".config" / "Claude" / "claude_desktop_config.json"
+    def status(self):
+        return [line for line in self.machine.lines("agents") if line.startswith("MCP в ")]
+
+    def servers(self, path):
+        return json.loads((self.home / path).read_text(encoding="utf-8"))["mcpServers"]
 
     def test_all_found_skips_agents_with_skill(self):
-        self.programs["claude"] = "/usr/bin/claude"
-        skill = self.home / ".claude" / "skills" / "bormo" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        skill.write_text(SKILL, encoding="utf-8")
+        self.machine.add("claude")
+        self.machine.write(shared(".claude"), skill("0.14.0"))
         (self.home / ".cursor").mkdir()
-        self.desktop_config().parent.mkdir(parents=True)
-        self.desktop_config().write_text(json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": 1}),
-                                         encoding="utf-8")
-        lines = mcpsetup.install()
-        self.assertEqual(self.run_calls, [])  # у Claude Code уже скилл: claude mcp add не звали
+        config = self.machine.application("Claude") / "claude_desktop_config.json"
+        self.machine.write(config, json.dumps({"mcpServers": {"other": {"command": "x"}}, "theme": 1}))
+        lines = self.install()
+        self.assertEqual([call for call in self.machine.calls("claude") if call[0] == "mcp"], [])  # у него уже скилл
         self.assertTrue(any("Claude Code: уже есть скилл" in line for line in lines), lines)
-        cursor = json.loads((self.home / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
-        self.assertEqual(cursor["mcpServers"]["bormo"], {"command": "/opt/bin/bormo", "args": ["mcp"]})
-        desktop = json.loads(self.desktop_config().read_text(encoding="utf-8"))
-        self.assertEqual(set(desktop["mcpServers"]), {"other", "bormo"})  # чужое на месте
-        self.assertEqual(desktop["theme"], 1)
-        self.assertEqual(len(list((self.home / "m" / "backups").glob("claude_desktop_config-*.json"))), 1)
+        self.assertEqual(self.servers(".cursor/mcp.json")["bormo"], {"command": self.bormo, "args": ["mcp"]})
+        self.assertEqual(list(self.servers(config)), ["other", "bormo"])  # чужое на месте
+        self.assertEqual(json.loads(config.read_text(encoding="utf-8"))["theme"], 1)
+        self.assertEqual(len(self.machine.backups("claude_desktop_config-*.json")), 1)
         self.assertIn("новой сессии", lines[-1])
-        again = mcpsetup.install()
-        self.assertEqual(sum("уже зарегистрирован" in line for line in again), 2)
+        self.assertEqual(sum("уже зарегистрирован" in line for line in self.install()), 2)
 
     def test_named_agent_with_skill_gets_mcp_by_its_command(self):
-        self.programs.update(claude="/usr/bin/claude", codex="/usr/bin/codex", code="/usr/bin/code")
-        skill = self.home / ".claude" / "skills" / "bormo" / "SKILL.md"
-        skill.parent.mkdir(parents=True)
-        skill.write_text(SKILL, encoding="utf-8")
-        mcpsetup.install(["claude-code", "codex", "vscode", "gemini"])
-        self.assertEqual(self.run_calls[0], ["/usr/bin/claude", "mcp", "add", "--scope", "user", "bormo", "--",
-                                             "/opt/bin/bormo", "mcp"])
-        self.assertEqual(self.run_calls[1], ["/usr/bin/codex", "mcp", "add", "bormo", "--", "/opt/bin/bormo", "mcp"])
-        self.assertEqual(self.run_calls[2][:2], ["/usr/bin/code", "--add-mcp"])
-        self.assertEqual(json.loads(self.run_calls[2][2]), {"name": "bormo", "command": "/opt/bin/bormo",
-                                                            "args": ["mcp"]})
-        self.assertEqual(len(self.run_calls), 3)  # gemini здесь нет
+        for name in ("claude", "codex", "code"):
+            self.machine.add(name)
+        self.machine.write(shared(".claude"), skill("0.14.0"))
+        lines = self.install("claude-code", "codex", "vscode", "gemini")
+        self.assertEqual(self.machine.calls("claude")[-1],
+                         ["mcp", "add", "--scope", "user", "bormo", "--", self.bormo, "mcp"])
+        self.assertEqual(self.machine.calls("codex"), [["mcp", "add", "bormo", "--", self.bormo, "mcp"]])
+        ((option, described),) = self.machine.calls("code")
+        self.assertEqual(option, "--add-mcp")
+        self.assertEqual(json.loads(described), {"name": "bormo", "command": self.bormo, "args": ["mcp"]})
+        self.assertIn("MCP в Gemini CLI: Gemini CLI здесь не найден", lines)
 
     def test_unreadable_json_left_alone(self):
-        config = self.home / ".cursor" / "mcp.json"
-        config.parent.mkdir()
-        config.write_text("{ // комментарий\n}", encoding="utf-8")
-        lines = mcpsetup.install(["cursor"])
+        config = self.machine.write(".cursor/mcp.json", "{ // комментарий\n}")
+        lines = self.install("cursor")
         self.assertEqual(config.read_text(encoding="utf-8"), "{ // комментарий\n}")
         self.assertTrue(any("не читается как JSON" in line and '"bormo"' in line for line in lines), lines)
 
+    @unittest.skipIf(sys.platform == "win32", "ссылки и права Unix")
     def test_keeps_mode_and_symlink(self):
-        """Настройки - ссылка в dotfiles с правами 600: ссылка и права остаются, *.tmp нет (#208)."""
-        real = self.home / "dotfiles" / "cursor-mcp.json"
-        real.parent.mkdir()
-        real.write_text(json.dumps({"mcpServers": {"other": {"env": {"TOKEN": "x"}}}}), encoding="utf-8")
+        """Настройки - ссылка в dotfiles с правами 600: ссылка и права остаются, временных файлов нет (#208)."""
+        real = self.machine.write("dotfiles/cursor.json", '{"mcpServers": {"other": {"env": {"TOKEN": "x"}}}}')
         real.chmod(0o600)
         link = self.home / ".cursor" / "mcp.json"
         link.parent.mkdir()
         link.symlink_to(real)
-        lines = mcpsetup.install(["cursor"])
-        self.assertTrue(any("зарегистрирован" in line for line in lines), lines)
+        self.assertIn("зарегистрирован", self.install("cursor")[0])
         self.assertTrue(link.is_symlink())
-        data = json.loads(real.read_text(encoding="utf-8"))
-        self.assertEqual(set(data["mcpServers"]), {"other", "bormo"})
+        self.assertEqual(set(self.servers(real)), {"other", "bormo"})
         self.assertEqual(real.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(list(real.parent.glob("*.tmp")) + list(link.parent.glob("*.tmp")), [])
+        self.assertEqual([p.name for folder in (real.parent, link.parent) for p in folder.iterdir()],
+                         [real.name, link.name])
 
     def test_bom_and_empty_file(self):
         """Файл с BOM (Блокнот) и пустой файл - это JSON, bormo регистрируется (#208)."""
-        config = self.home / ".cursor" / "mcp.json"
-        config.parent.mkdir()
-        for text in ("\ufeff" + json.dumps({"mcpServers": {}}), ""):
-            config.write_text(text, encoding="utf-8")
-            lines = mcpsetup.install(["cursor"])
-            self.assertTrue(any("зарегистрирован" in line for line in lines), lines)
-            self.assertIn("bormo", json.loads(config.read_text(encoding="utf-8"))["mcpServers"])
+        for text in ("\ufeff" + '{"mcpServers": {}}', ""):
+            self.machine.write(".cursor/mcp.json", text)
+            self.assertIn("зарегистрирован", self.install("cursor")[0])
+            self.assertIn("bormo", self.servers(".cursor/mcp.json"))
 
     def test_opencode_registered_only_in_mcp_section(self):
         """opencode: "bormo" в другом разделе - не регистрация; jsonc с комментариями читается (#208)."""
-        config = self.home / ".config" / "opencode" / "opencode.jsonc"
-        config.parent.mkdir(parents=True)
-        config.write_text('{\n  // "bormo": здесь не считается\n  "agent": {"bormo": {}},\n'
-                          '  "url": "https://example.com/x",\n}\n', encoding="utf-8")
-        self.assertFalse(mcpsetup._registered_opencode())
-        config.write_text('{\n  /* мои серверы */\n  "mcp": {\n    "bormo": {"type": "local"},\n  },\n}\n',
-                          encoding="utf-8")
-        self.assertTrue(mcpsetup._registered_opencode())
+        self.machine.write(OPENCODE, '{\n  // "bormo": здесь не считается\n  "agent": {"bormo": {}},\n'
+                                     '  "url": "https://example.com/x",\n}\n')
+        self.assertEqual(self.status(), ["MCP в OpenCode: нет"])
+        self.machine.write(OPENCODE, '{\n  /* мои серверы */\n  "mcp": {\n    "bormo": {"type": "local"},\n  },\n}\n')
+        self.assertEqual(self.status(), ["MCP в OpenCode: есть"])
 
-    def test_registered_and_extensions_untouched(self):
-        self.programs["claude"] = "/usr/bin/claude"
-        (self.home / ".claude.json").write_text(json.dumps({"mcpServers": {"bormo": {}}}), encoding="utf-8")
-        self.assertEqual(mcpsetup.install(["claude-code"]), ["MCP в Claude Code: уже зарегистрирован"])
-        with mock.patch.object(agentscan, "claude_plugin", return_value=("bormo@bormotograf", "0.14.0")):
-            self.assertIn("даёт плагин", mcpsetup.install(["claude-code"])[0])
-            self.assertIn("MCP в Claude Code: даёт плагин bormo@bormotograf", mcpsetup.status())
-        self.assertEqual(self.run_calls, [])
+    def test_registered_and_plugin_untouched(self):
+        self.machine.add("claude")
+        self.machine.write(".claude.json", '{"mcpServers": {"bormo": {}}}')
+        self.assertEqual(self.install("claude-code"), ["MCP в Claude Code: уже зарегистрирован"])
+        self.machine.add("claude", {"plugin list --json": PLUGIN})
+        self.assertIn("bormo уже даёт плагин", self.install("claude-code")[0])
+        self.assertEqual(self.status(), ["MCP в Claude Code: даёт плагин bormo@bormotograf"])
+        self.assertEqual({call[0] for call in self.machine.calls("claude")}, {"plugin"})
 
     def test_failed_command_reported(self):
-        self.programs["codex"] = "/usr/bin/codex"
-        with mock.patch.object(mcpsetup.subprocess, "run",
-                               return_value=mock.Mock(returncode=1, stdout="", stderr="нет прав")):
-            lines = mcpsetup.install(["codex"])
-        self.assertIn("не зарегистрирован (нет прав)", lines[0])
-        self.assertIn("codex mcp add bormo -- /opt/bin/bormo mcp", lines[0])
+        self.machine.add("codex", code=1, said="нет прав")
+        (line,) = self.install("codex")
+        self.assertIn("не зарегистрирован (нет прав)", line)
+        self.assertIn(f"mcp add bormo -- {self.bormo} mcp", line)
 
     def test_nothing_found(self):
-        self.assertIn("агентов с MCP не нашёл", mcpsetup.install()[0])
+        (line,) = self.install()
+        self.assertIn("агентов с MCP не нашёл", line)
+        self.assertIn("claude-code|codex", line)
 
     def test_status(self):
-        self.programs["codex"] = "/usr/bin/codex"
-        (self.home / ".codex").mkdir()
-        (self.home / ".codex" / "config.toml").write_text('[mcp_servers.bormo]\ncommand = "bormo"\n',
-                                                         encoding="utf-8")
-        self.assertEqual(mcpsetup.status(), ["MCP в Codex: есть"])
+        self.machine.add("codex")
+        self.machine.write(".codex/config.toml", '[mcp_servers.bormo]\ncommand = "bormo"\n')
+        self.assertEqual(self.status(), ["MCP в Codex: есть"])
 
-
-class ProgramTest(unittest.TestCase):
-    def test_program_is_absolute_path_of_running_bormo(self):
-        with mock.patch.object(sys, "argv", ["bormo", "agents"]):
-            self.assertTrue(os.path.isabs(mcpsetup.program()))
-        with mock.patch.object(sys, "argv", ["/x/python", "-m"]), mock.patch("shutil.which", return_value=None):
-            self.assertEqual(mcpsetup.program(), "bormo")
+    def test_started_bormo_registered(self):
+        """Регистрируется тот bormo, который запущен, а не найденный в PATH; нет обоих - просто bormo."""
+        (self.home / ".cursor").mkdir()
+        started = self.home / "своё" / "bormo"
+        other = self.home / "cli.py"  # python -m bormotograf.cli
+        for program, folder, expected in ((started, self.machine.bin, started), (other, self.machine.bin, self.bormo),
+                                          (other, self.home, "bormo")):
+            self.machine.known = {"program": program}
+            self.machine.lines("agents", "--install-mcp", "cursor", PATH=str(folder))
+            command = self.servers(".cursor/mcp.json")["bormo"]["command"]
+            self.assertEqual(os.path.normcase(command), os.path.normcase(expected))  # расширение - из PATHEXT, .CMD
+            (self.home / ".cursor" / "mcp.json").unlink()
 
 
 if __name__ == "__main__":

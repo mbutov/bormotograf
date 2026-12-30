@@ -1,13 +1,21 @@
-"""Где лежит помощник bormotograf (пакет bormotograf-native); что он умеет - в system/native.py."""
+"""Где лежит помощник bormotograf (пакет bormotograf-native) и вызов его команд."""
 
+import importlib.util
 import json
 import os
 import subprocess
+import sys
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
+
+from .. import PACKAGE_DIR, __version__
 
 NO_HELPER = ("нет помощника bormotograf (пакет bormotograf-native): без него bormo не слышит, не играет "
              "звук и не скачивает модели - переустановите bormotograf")
 KILLED = -9  # код процесса, снятого сигналом KILL
+ENTRY = "BORMO_ENTRY"  # для помощника: откуда запущен bormo (entry.rs)
+LIBRARIES = {"win32": "sherpa-onnx-c-api.dll", "darwin": "libsherpa-onnx-c-api.dylib"}
+LINUX_LIBRARY = "libsherpa-onnx-c-api.so"
 
 
 def path():
@@ -28,6 +36,34 @@ def required():
     if found is None:
         raise SystemExit(NO_HELPER)
     return found
+
+
+def library():
+    """Файл библиотеки sherpa-onnx из пакета sherpa-onnx-core или None: модели помощник считает ею."""
+    name = LIBRARIES.get(sys.platform, LINUX_LIBRARY)
+    spec = importlib.util.find_spec("sherpa_onnx")
+    for folder in spec.submodule_search_locations if spec else ():
+        found = Path(folder) / "lib" / name
+        if found.is_file():
+            return found
+    return None
+
+
+def packages_dir():
+    """Каталог пакетов этого окружения; у bormo из исходников сам пакет лежит не там."""
+    try:
+        return Path(distribution("bormotograf").locate_file(""))
+    except PackageNotFoundError:
+        return PACKAGE_DIR.parent
+
+
+def environment():
+    """Окружение помощника, который выполняет команду bormo или говорит с фоновым процессом."""
+    found = library()
+    entry = {"version": __version__, "program": os.path.abspath(sys.argv[0]), "python": sys.executable,
+             "pid": os.getpid(), "package": str(PACKAGE_DIR), "packages": str(packages_dir()),
+             "library": found and str(found)}
+    return {**os.environ, ENTRY: json.dumps(entry)}
 
 
 def error(stderr, code):

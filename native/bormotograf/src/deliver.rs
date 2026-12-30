@@ -16,9 +16,6 @@ use crate::{USAGE, models, ssh};
 const FOLDER: &str = "${XDG_CACHE_HOME:-$HOME/.cache}/bormotograf/helper";
 /// Помощник bormo, поставленного на той машине `uv tool install`.
 const INSTALLED: &str = "${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools/bormotograf/lib/python3*/site-packages/bormotograf_native/bormotograf";
-const PYPI: &str = "https://pypi.org";
-/// Другой адрес вместо PyPI - для тестов.
-const PYPI_VARIABLE: &str = "BORMOTOGRAF_PYPI";
 const LIST_TIMEOUT: Duration = Duration::from_secs(30);
 const IN_WHEEL: &str = "bormotograf_native/bormotograf";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -126,7 +123,7 @@ fn download(tag: &str, cached: &Path) -> Result<Option<Vec<u8>>, String> {
     let temporary = |name: &str| folder.join(format!("{name}.{}.tmp", std::process::id()));
     let (list, wheel, ready) = (temporary("list"), temporary("wheel"), temporary("ready"));
     let _cleanup = Cleanup([list.clone(), wheel.clone(), ready.clone()]);
-    let pypi = std::env::var(PYPI_VARIABLE).unwrap_or(PYPI.into());
+    let pypi = fetch::pypi();
     let url = format!("{pypi}/pypi/bormotograf-native/{VERSION}/json");
     fetch::from_web(&url, &list, None, LIST_TIMEOUT)?;
     let list: Value = serde_json::from_slice(&std::fs::read(&list).map_err(disk)?)

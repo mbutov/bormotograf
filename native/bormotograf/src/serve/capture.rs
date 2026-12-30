@@ -8,18 +8,18 @@ use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
+use super::lock;
 use super::source::{Key, Kind};
 use super::supervisor::Supervisor;
-use super::{lock, own};
+use crate::own;
 use crate::{process, ssh};
 
 /// Частота журнала: запись звонка берёт звук отсюда же.
-const JOURNAL_RATE: &str = "48000";
+const JOURNAL_RATE: u32 = 48000;
 /// Микрофон по сети: 32 КБ/с вместо 96, распознаванию хватает.
 const REMOTE_RATE: &str = "16000";
-const TAP_NAME: &str = "звук выхода (process tap)";
 const CLOSE: Duration = Duration::from_secs(5);
 
 pub enum Capture {
@@ -102,7 +102,11 @@ fn command(key: &Key, path: &Path) -> Result<Vec<String>, String> {
         }
         None => {
             let kind = if is_out { "loopback" } else { "mic" };
-            local(&own::device(kind, key.device.as_deref())?, key.has("raw"))
+            own::source(
+                &own::device(kind, key.device.as_deref())?,
+                JOURNAL_RATE,
+                key.has("raw"),
+            )
         }
     };
     let path = path.to_string_lossy();
@@ -114,10 +118,11 @@ fn command(key: &Key, path: &Path) -> Result<Vec<String>, String> {
 fn remote(host: &str, is_out: bool) -> Result<Vec<String>, String> {
     let output = if is_out { " --output" } else { "" };
     let listen = format!("listen --rate {REMOTE_RATE}{output}");
+    let rate = JOURNAL_RATE.to_string();
     let source = [
         "remote",
         "--rate",
-        JOURNAL_RATE,
+        &rate,
         "--source-rate",
         REMOTE_RATE,
         "--host",
@@ -127,44 +132,4 @@ fn remote(host: &str, is_out: bool) -> Result<Vec<String>, String> {
     let mut line: Vec<String> = source.map(str::to_owned).to_vec();
     line.extend(ssh::helper_command(host, &own::helper_on(host)?, &listen));
     Ok(line)
-}
-
-/// Имя и параметры устройства chosen; raw - микрофон Windows без обработки драйвера.
-fn local(chosen: &Value, raw: bool) -> (String, Vec<String>) {
-    if chosen["tap"] == true {
-        let source = ["tap", "--rate", JOURNAL_RATE].map(str::to_owned);
-        return (TAP_NAME.into(), source.to_vec());
-    }
-    let text = |field: &str| own::text_of(&chosen[field]).unwrap_or_default();
-    let mut source = vec!["mic".to_owned(), "--device".into(), text("id")];
-    source.extend(["--rate", JOURNAL_RATE].map(str::to_owned));
-    if chosen["loopback"] == true {
-        source.push("--loopback".into());
-        if chosen["follow_default"] == true {
-            source.push("--follow-default".into());
-        }
-    } else if raw {
-        source.push("--raw".into());
-    }
-    (text("name"), source)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn device_options() {
-        let line = |chosen: Value, raw| local(&chosen, raw).1.join(" ");
-        let mic = json!({"id": "a", "name": "Гарнитура", "loopback": false});
-        assert_eq!(local(&mic, false).0, "Гарнитура");
-        assert_eq!(line(mic.clone(), false), "mic --device a --rate 48000");
-        assert_eq!(line(mic, true), "mic --device a --rate 48000 --raw");
-        let mut out = json!({"id": "b", "name": "", "loopback": true, "follow_default": true});
-        let expected = "mic --device b --rate 48000 --loopback --follow-default";
-        assert_eq!(line(out.clone(), true), expected);
-        out["follow_default"] = false.into();
-        assert_eq!(line(out, false), "mic --device b --rate 48000 --loopback");
-        assert_eq!(line(json!({"tap": true}), false), "tap --rate 48000");
-    }
 }

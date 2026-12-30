@@ -1,4 +1,4 @@
-"""Другая машина (`--ssh`, #224): доставка помощника, часы двух машин, кадры её микрофона."""
+"""Другая машина (`--ssh`, #224): доставка помощника. Часы и звук её микрофона - native/bormotograf/src/remote.rs."""
 
 import hashlib
 import io
@@ -12,47 +12,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
-from hubserver import HubServer
+from hubserver import HubServer, ask
 
-from bormotograf.core import fetch, helper
-from bormotograf.system import remote
-
-
-class ClockTest(unittest.TestCase):
-    """Время фраз - по отметкам той машины: зависание сети его не сдвигает (#181, #224)."""
-
-    def test_stall_does_not_shift_time(self):
-        clock = remote._Clock()
-        with mock.patch.object(remote.time, "time") as now:
-            for i in range(50):  # ровно: блок приходит через 30 мс после отметки
-                now.return_value = 1000.0 + i * 0.02 + 0.03
-                clock.local(1000.0 + i * 0.02)
-            now.return_value = 1003.0  # сеть зависла на 2 с, блок с отметкой 1001.0 пришёл только сейчас
-            self.assertAlmostEqual(clock.local(1001.0), 1001.03, places=3)
-
-    def test_clock_difference_kept(self):
-        """Часы той машины на 5 с отстают: время переводится на эти часы."""
-        clock = remote._Clock()
-        with mock.patch.object(remote.time, "time", return_value=2005.01):
-            self.assertAlmostEqual(clock.local(2000.0), 2005.01, places=3)
-
-
-class RechunkTest(unittest.TestCase):
-    def test_upsampled_frames_and_end_times(self):
-        rechunk = remote._Rechunker(16000, 48000, 1440)
-        out = list(rechunk(np.ones(320, np.float32), 10.0)) + list(rechunk(np.ones(320, np.float32), 10.02))
-        self.assertEqual([len(f) for f, _ in out], [1440])  # 2 блока по 20 мс = 1920 сэмплов: один кадр
-        self.assertAlmostEqual(out[0][1], 10.02 - 480 / 48000, places=6)
-        np.testing.assert_allclose(out[0][0][3:], 1.0)  # после первого стыка с нулём - ровно
-
-    def test_same_rate_passthrough(self):
-        rechunk = remote._Rechunker(16000, 16000, 480)
-        out = list(rechunk(np.arange(960, dtype=np.float32), 5.0))
-        self.assertEqual(len(out), 2)
-        self.assertEqual(out[1][1], 5.0)
-        self.assertEqual(out[0][1], 5.0 - 480 / 16000)
-
+from bormotograf.core import helper
 
 # Вместо ssh - эта же машина: последний параметр - команда; UNAME - какой системой назваться
 SSH = """#!/bin/sh
@@ -86,7 +48,10 @@ class DeliverTest(unittest.TestCase):
         path.chmod(0o755)
 
     def deliver(self):
-        return Path(fetch.ask("deliver", "laptop")["helper"])
+        return Path(ask("deliver", "laptop")[0]["helper"])
+
+    def failed(self):
+        return ask("deliver", "laptop")[0]["failed"]
 
     def test_copied_once(self):
         path = self.deliver()
@@ -122,24 +87,14 @@ class DeliverTest(unittest.TestCase):
         self.assertEqual(paths.pop().read_bytes(), self.binary)
         self.assertEqual(len(list(self.folder.iterdir())), 1)
 
-    def test_asked_once_per_process(self):
-        with mock.patch.object(remote, "_helpers", {}), \
-                mock.patch.object(remote.fetch, "ask", return_value={"helper": "/h"}) as ask:
-            self.assertEqual([remote.helper("laptop"), remote.helper("laptop")], ["/h", "/h"])
-        ask.assert_called_once_with("deliver", "laptop")
-
     def test_unreachable_machine(self):
         self.ssh("#!/bin/sh\necho 'ssh: connect to host laptop port 22: No route to host' >&2\nexit 255\n")
-        with self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertEqual(str(e.exception),
+        self.assertEqual(self.failed(),
                          "--ssh laptop: ssh: connect to host laptop port 22: No route to host (код 255)")
 
     def test_unknown_system(self):
         os.environ["UNAME"] = "Darwin arm64"
-        with self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertIn("Darwin arm64", str(e.exception))
+        self.assertIn("Darwin arm64", self.failed())
 
     def test_other_processor_from_pypi(self):
         """На той машине другой процессор: помощник этой же версии - из пакета с PyPI, скачанного один раз."""
@@ -162,10 +117,8 @@ class DeliverTest(unittest.TestCase):
     def test_no_such_package(self):
         os.environ["UNAME"] = "Linux aarch64"
         files = {f"pypi/bormotograf-native/{helper_version()}/json": b'{"urls": []}'}
-        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}), \
-                self.assertRaises(SystemExit) as e:
-            self.deliver()
-        self.assertIn("на PyPI нет помощника", str(e.exception))
+        with HubServer(files) as server, mock.patch.dict(os.environ, {"BORMOTOGRAF_PYPI": server.url}):
+            self.assertIn("на PyPI нет помощника", self.failed())
 
 
 def helper_version():

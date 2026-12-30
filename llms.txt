@@ -91,7 +91,7 @@ sherpa-onnx.
   фоновый процесс, остальные процессы bormo пользователя, кроме `bormo mcp`.
 - `bormo live -o файл` - расшифровка звонка: `[ЧЧ:ММ:СС я|собеседник] текст`.
 - `bormo record` - запись звонка в файл
-  (Linux - нужны ffmpeg и xrandr, в Wayland вместо xrandr - GStreamer
+  (для экрана: Linux - нужны ffmpeg и xrandr, в Wayland вместо xrandr - GStreamer
   с PipeWire, Windows - ffmpeg,
   `winget install Gyan.FFmpeg`, macOS 12.3+ - ffmpeg не нужен, нужно
   разрешение на запись экрана для приложения "Бормотограф"):
@@ -316,48 +316,35 @@ devices` - какие устройства по умолчанию, при не�
 
 ## Исходный код
 
-- [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py):
-  команды и параметры.
-- [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py):
-  `chat` и `say`, очередь ответов.
-- [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py):
-  фоновый процесс `bormo serve` снаружи: запуск, запросы, остановка;
-  [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) - изнутри: очереди озвучки и распознавания,
+- [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli):
+  команды и ключи, справка.
+- [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command):
+  `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`, `check`, `devices`, `setup`, `update`, `agents`, `report`, `stop`;
+  [record](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/record) - запись звонка: звук, экраны, вопросы и настройки.
+- [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording):
+  распознавание файлов и записей звонка;
+  [files](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/files) - чтение и запись файлов звука.
+- [speakers](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/speakers):
+  разметка по говорящим, справочник голосов.
+- [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client):
+  фоновый процесс со стороны команд: найти, запустить, сменить, остановить.
+- [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve):
+  фоновый процесс `bormo serve` изнутри: очереди озвучки и распознавания,
   подписки `chat` и `live`, рассылка фраз, отсев слов агента и собеседника из микрофона.
 - [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise):
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
 - [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear):
-  живой звук в фоновом процессе: нарезка на фразы, подавитель эха, перебивание;
-  [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) - отметки воспроизведения ответов.
-- [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py):
+  живой звук в фоновом процессе: нарезка на фразы, подавитель эха, перебивание.
+- [mcp](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/mcp):
   MCP-сервер `bormo mcp`.
-- [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py):
-  расшифровка звонка.
-- [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py):
-  запись звонка через ffmpeg, вопросы и настройки;
-  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
-  в macOS без ffmpeg.
-- [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py):
-  распознавание файлов;
-  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов.
-- [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py):
-  разметка по говорящим, справочник голосов.
-- [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py):
-  распознавание GigaAM (в помощнике), нарезка на фразы.
-- [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py):
-  выбор голоса, запись в файл.
 - [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py):
   голоса Silero, отдельный процесс Python с torch.
-- [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py):
-  устройства, запись, воспроизведение.
-- [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py):
+- [remote.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/remote.rs):
   звук другой машины (`--ssh`) через помощника bormotograf на ней.
-- [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py):
-  проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка torch для Silero.
-- [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py):
-  файлы моделей; где они лежат и откуда качаются, решает помощник
-  (`bormotograf model`), перечень моделей -
+- [silero.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/silero.rs):
+  установка torch и моделей для Silero.
+- [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models):
+  файлы моделей: где они лежат и откуда качаются; перечень моделей -
   [catalog.json](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/models/catalog.json).
 
 ## Optional

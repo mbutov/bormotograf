@@ -1,6 +1,4 @@
 //! Чтение журнала звука: отсчёты и их время по часам, общим для всех источников.
-//!
-//! То же для записи звонка (`bormo record`) - src/bormotograf/system/journal.py.
 
 use std::collections::VecDeque;
 use std::fs::File;

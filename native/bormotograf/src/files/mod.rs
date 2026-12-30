@@ -11,13 +11,13 @@
 //!
 //! Коды выхода: 0 - успех, 1 - ошибка в параметрах или записи, 3 - файл не
 //! читается как звук или видео, 4 - нет звуковой дорожки. Сообщение - одной
-//! строкой в stderr. Протокол внутренний, Python - `voice/audiofile.py`.
+//! строкой в stderr. Протокол внутренний.
 
 mod m4a;
-mod matroska;
+pub mod matroska;
 mod mp3;
 mod mp4;
-mod opus;
+pub mod opus;
 pub mod read;
 pub mod resample;
 mod write;

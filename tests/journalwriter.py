@@ -1,8 +1,9 @@
 """Писатель журнала звука для тестов, где захват подменён (настоящий - помощник, src/journal).
 
-Формат - в bormotograf/system/journal.py; что помощник пишет такой же, проверяет test_capture.py.
+Что помощник пишет такой же, проверяет test_capture.py.
 """
 
+import json
 import os
 import statistics
 import time
@@ -10,9 +11,8 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf.core.models import write_json
-from bormotograf.core.pcm import RATE
-from bormotograf.system import journal
+from tests import journalreader
+from tests.signals import RATE
 
 
 class Writer:
@@ -22,8 +22,9 @@ class Writer:
         self.path = Path(path)
         self.path.mkdir(parents=True, exist_ok=True)
         self.rate = rate
-        self.segment = journal.SEGMENT_S * rate  # сэмплов в сегменте
-        write_json(self.path / "info.json", {"name": name, "pid": os.getpid(), "rate": rate})
+        self.segment = journalreader.SEGMENT_S * rate  # сэмплов в сегменте
+        info = {"name": name, "pid": os.getpid(), "rate": rate}
+        (self.path / "info.json").write_text(json.dumps(info), encoding="utf-8")
         self.count = 0  # сэмплов записано
         self.file = None
         self.clock = open(self.path / "clock", "a", encoding="utf-8", newline="\n")  # как у захвата
@@ -37,7 +38,7 @@ class Writer:
             # время конца кадра, который сейчас пишется
             self.clock.write(f"{self.count + len(pcm)} {time.time() if t is None else t:.4f}\n")
             self.clock.flush()
-            self.next_mark += self.rate // journal.MARKS_PER_S
+            self.next_mark += self.rate // journalreader.MARKS_PER_S
         while len(pcm):
             segment, offset = divmod(self.count, self.segment)
             if offset == 0 or self.file is None:
@@ -53,7 +54,7 @@ class Writer:
             self.file.close()
         self.file = open(self.path / f"{segment:06d}.pcm", "ab")
         for old in self.path.glob("*.pcm"):  # и те, что не удалились в прошлый раз
-            if old.stem.isdigit() and int(old.stem) <= segment - journal.KEEP_SEGMENTS:
+            if old.stem.isdigit() and int(old.stem) <= segment - journalreader.KEEP_SEGMENTS:
                 try:
                     old.unlink(missing_ok=True)
                 except OSError:  # Windows: сегмент открыт читателем - в следующий раз, захват не падает
@@ -73,7 +74,7 @@ class Writer:
 
 def time_of(path, index):
     """Время сэмпла index журнала path: по середине отметок рядом, как у помощника (journal/reader.rs)."""
-    reader = journal.Reader(path)
+    reader = journalreader.Reader(path)
     reader.refresh()
     if not reader.opened() or not reader.marks:
         return 0.0

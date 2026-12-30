@@ -20,6 +20,14 @@ impl Status {
         }
     }
 
+    /// Журнал path своего захвата: важны и сообщения, записанные при открытии устройства.
+    pub fn from_start(path: &Path) -> Self {
+        Self {
+            path: path.to_owned(),
+            noted: 0,
+        }
+    }
+
     /// Первый кадр записан: устройство открылось.
     pub fn is_started(&self) -> bool {
         std::fs::metadata(self.path.join("clock")).is_ok_and(|clock| clock.len() > 0)
@@ -82,6 +90,8 @@ mod tests {
         assert_eq!(status.error(), None);
         writer.finish(Some("устройство отказало"));
         assert_eq!(status.error().as_deref(), Some("устройство отказало"));
+        let mut own = Status::from_start(&journal);
+        assert_eq!(own.notes()[0], "внимание: старое"); // записано раньше, чем стали читать
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

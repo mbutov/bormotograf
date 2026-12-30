@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from bormotograf.system import native
+from bormotograf.core import helper
 
 
 class Supervised:
@@ -25,7 +25,7 @@ class Supervised:
 
     def start(self, code, *args, ping_s=0.1, start_s=120.0):
         """Запустить и дождаться supervisor.json (или выхода)."""
-        command = [str(native.path()), "supervise", "--home", str(self.home), "--journals", str(self.journals),
+        command = [str(helper.path()), "supervise", "--home", str(self.home), "--journals", str(self.journals),
                    "--ping-s", str(ping_s), "--start-s", str(start_s), "--", sys.executable, "-c", code,
                    *map(str, args)]
         env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "PYTHONIOENCODING": "utf-8",

@@ -5,10 +5,10 @@ import unittest
 import golden
 import numpy as np
 
-from bormotograf.voice import audiofile
+from tests import audiofiles
+from tests.signals import RATE
 
 AUDIO = golden.FOLDER / "audio"
-RATE = 16000
 MAX_LENGTH_DIFF_S = 0.05
 MIN_CORRELATION = 0.9  # кодеки разные
 SEARCH_S = 0.1
@@ -29,10 +29,10 @@ def similarity(sound, phrase, start_s):
 
 class WholeFileTest(unittest.TestCase):
     def setUp(self):
-        self.phrase = audiofile.decode(AUDIO / "mono-16k.wav", 0)
+        self.phrase = audiofiles.decode(AUDIO / "mono-16k.wav", 0)
 
     def check(self, name, seconds, phrase_at_s, silent_match_at_s):
-        sound = audiofile.decode(AUDIO / name, 0)
+        sound = audiofiles.decode(AUDIO / name, 0)
         self.assertAlmostEqual(len(sound) / RATE, seconds, delta=MAX_LENGTH_DIFF_S)
         self.assertGreater(similarity(sound, self.phrase, phrase_at_s), MIN_CORRELATION)
         self.assertLess(similarity(sound, self.phrase, silent_match_at_s), MIN_CORRELATION / 2)

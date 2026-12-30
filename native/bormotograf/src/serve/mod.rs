@@ -1,17 +1,21 @@
 //! `serve`: фоновый процесс bormo (#235).
 //!
-//! `bormotograf serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ
-//! --idle МИН` - модели остаются загруженными, команды bormo передают запросы через локальный
+//! `bormotograf serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --packages КАТАЛОГ
+//! --journals КАТАЛОГ --idle МИН` - модели остаются загруженными, команды bormo передают запросы через локальный
 //! сокет (server.rs).
 //!
 //! * --version - версия bormo и отпечаток его окружения: их сверяет клиент;
-//! * --library - библиотека sherpa-onnx, --silero - команда голосов Silero, список слов JSON;
+//! * --library - библиотека sherpa-onnx, --silero - команда голосов Silero, список слов JSON,
+//!   --packages - каталог, куда ставить их пакеты Python;
 //! * --journals - где держать звук источников, пока его слушают;
 //! * --idle - выйти после стольких минут без работы.
 //!
 //! Адрес, ключ и номер процесса - в `server.json` каталога bormo. Запускает процесс сторож
 //! (supervise): закрыт stdin - сторожа нет, процесс выходит. Без сторожа (`bormo serve
 //! --foreground`) так его останавливает Ctrl+C.
+//!
+//! `--private` - свой процесс одной команды: `server.json` не пишет, адрес и ключ - первой строкой
+//! stdout, общему не мешает.
 //!
 //! Модели, воспроизведение, захват и разбор звука, выбор устройств и чтение файлов - свои процессы:
 //! сбой одного из них - ошибка одного запроса или источника.
@@ -22,10 +26,9 @@ mod caller;
 mod capture;
 mod ear;
 mod engine;
-mod engines;
+pub mod engines;
 mod hearing;
 mod hub;
-mod own;
 mod playing;
 mod progress;
 mod said;
@@ -45,6 +48,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::disk::{self, Access};
+use crate::own;
 use crate::{models, number, process, random_hex};
 use engines::Engines;
 use hub::Hub;
@@ -75,9 +79,12 @@ struct Options {
     version: String,
     library: String,
     silero: Vec<String>,
+    /// Каталог пакетов Python: в него ставятся пакеты Silero.
+    packages: String,
     journals: PathBuf,
     idle: Duration,
     limits: Limits,
+    is_private: bool,
 }
 
 /// Команда `serve`.
@@ -85,14 +92,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let options = parse(args)?;
     process::ignore_interrupt(); // Ctrl+C - дело bormo: он закроет stdin
     let home = models::home();
-    if let Some(pid) = running(&home.join(INFO)) {
+    if !options.is_private
+        && let Some(pid) = running(&home.join(INFO))
+    {
         log(&format!("фоновый процесс уже запущен: {pid}"));
         return Ok(());
     }
     let supervisor = Supervisor::found();
     let captures = supervisor.as_ref().map(adoptable).unwrap_or_default();
 
-    let engines = Arc::new(Engines::new(options.library, options.silero)?);
+    let engines = Arc::new(Engines::new(
+        options.library,
+        options.silero,
+        options.packages,
+    )?);
     let playing = Arc::new(Playing::default());
     let hub = Hub::new(
         (home.clone(), options.journals),
@@ -120,8 +133,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let info = json!({"pid": pid, "port": port, "key": key, "version": options.version,
         "worker": worker});
     let path = home.join(INFO);
-    disk::write_whole(&path, &info.to_string(), Access::Owner)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if options.is_private {
+        println!("{info}");
+    } else {
+        disk::write_whole(&path, &info.to_string(), Access::Owner)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     let minutes = options.idle.as_secs_f64() / 60.0;
     log(&format!(
         "фоновый процесс {pid}, порт {port}, выход после {minutes} мин простоя"
@@ -147,16 +164,23 @@ fn running(info: &Path) -> Option<u64> {
 
 fn parse(args: &[String]) -> Result<Options, String> {
     let (mut version, mut library, mut silero, mut journals) = (None, None, None, None);
+    let mut packages = String::new();
     let mut idle: Option<f64> = None;
+    let mut is_private = false;
     let (mut open, mut adopt, mut ear) = (10.0, 60.0, 10.0);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
+        if arg == "--private" {
+            is_private = true;
+            continue;
+        }
         let value = rest.next();
         let text = || value.cloned().ok_or(format!("{arg}: нужно значение"));
         match arg.as_str() {
             "--version" => version = Some(text()?),
             "--library" => library = Some(text()?),
             "--silero" => silero = Some(text()?),
+            "--packages" => packages = text()?,
             "--journals" => journals = Some(text()?),
             "--idle" => idle = Some(number(arg, value)?),
             "--open-s" => open = number(arg, value)?,
@@ -172,6 +196,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
         version: needed(version, "--version")?,
         library: needed(library, "--library")?,
         silero: serde_json::from_str(&silero).map_err(|e| format!("--silero: {e}"))?,
+        packages,
         journals: needed(journals, "--journals")?.into(),
         idle: seconds(idle.ok_or("serve: нужно --idle")? * 60.0)?,
         limits: Limits {
@@ -179,6 +204,7 @@ fn parse(args: &[String]) -> Result<Options, String> {
             adopt: seconds(adopt)?,
             ear: seconds(ear)?,
         },
+        is_private,
     })
 }
 

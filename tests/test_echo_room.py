@@ -12,14 +12,13 @@ import unittest
 
 import numpy as np
 
-from bormotograf.voice import stt
 from tests import journalwriter
 from tests.canceller import cancelled, recording
 from tests.earprocess import Ear
 from tests.room import ROOMS, Room
-from tests.signals import voiced
+from tests.signals import FRAME, level_db, voiced
+from tests.signals import RATE as R
 
-R = stt.RATE
 AGENT_S = 8.0
 USER_AT = 4.0
 ECHO_ONLY = (2.0, 3.9)  # агент говорит, пользователь молчит; подавитель уже сошёлся
@@ -57,8 +56,8 @@ def barge_in(raw, ref):
     barges = []
     with tempfile.TemporaryDirectory() as tmp:
         writer = journalwriter.Writer(tmp)
-        for k in range(0, len(raw) - stt.FRAME + 1, stt.FRAME):
-            writer.write(raw[k:k + stt.FRAME], begin + (k + stt.FRAME) / R)
+        for k in range(0, len(raw) - FRAME + 1, FRAME):
+            writer.write(raw[k:k + FRAME], begin + (k + FRAME) / R)
         writer.close()
         ear = Ear(tmp, lambda kind, value, _: barges.append(value - begin) if kind == "barge" else None)
         ear.state(None, True, False)
@@ -80,7 +79,7 @@ class RoomEchoTest(unittest.TestCase):
             with self.subTest(name):
                 ref, raw = self.run_room(room)
                 out = cancelled(raw, ref)
-                echo, left = stt.level_db(span(raw, ECHO_ONLY)), stt.level_db(span(out, ECHO_ONLY))
+                echo, left = level_db(span(raw, ECHO_ONLY)), level_db(span(out, ECHO_ONLY))
                 self.assertLess(left, max(echo - 20, room.noise_db + 6), f"эхо {echo:.1f}, осталось {left:.1f}")
 
     def test_user_kept_over_echo(self):
@@ -174,7 +173,7 @@ class RecordingRoomTest(unittest.TestCase):
             with self.subTest(name):
                 clean = recording(room.mic(out, near), out)
                 raw = room.mic(out)
-                self.assertLess(stt.level_db(span(clean, ECHO_ONLY)), stt.level_db(span(raw, ECHO_ONLY)) - 10)
+                self.assertLess(level_db(span(clean, ECHO_ONLY)), level_db(span(raw, ECHO_ONLY)) - 10)
                 self.assertGreater(kept_db(clean, near, USER_SPAN), -6)
 
     def test_cancel_echo_double_talk(self):
@@ -193,7 +192,7 @@ class RecordingRoomTest(unittest.TestCase):
                 for t in starts:
                     self.assertGreater(kept_db(clean, near, (t + 0.1, t + 0.55)), -6, t)
                     gap = (t + 0.7, t + 1.4)  # пользователь молчит
-                    self.assertLess(stt.level_db(span(clean, gap)), stt.level_db(span(raw, gap)) - 10, t)
+                    self.assertLess(level_db(span(clean, gap)), level_db(span(raw, gap)) - 10, t)
 
     def test_headphones(self):
         """Наушники: эха нет, голос пользователя не тронут с первой фразы."""

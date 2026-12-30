@@ -1,4 +1,5 @@
-//! Модели фонового процесса: голоса, распознавание, отпечатки. Каждая - в своём процессе
+//! Модели: голоса, распознавание, отпечатки - для фонового процесса и команд, которые считают сами.
+//! Каждая - в своём процессе
 //! (engine.rs), загружается при первом обращении и держится до выхода.
 //!
 //! `BORMO_TEST_MODELS` - подмена для тестов: список слов JSON, команда вместо настоящих моделей. К
@@ -12,13 +13,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::engine::{Engine, Reply};
-use super::{lock, log, own};
+use super::lock;
 use crate::voice::exchange;
+use crate::voice::recording::{Answer, Phrase, Trouble};
+use crate::{own, silero};
 
 pub const DEFAULT_ASR: &str = "ru-en";
-const DEFAULT_VOICE: &str = "dmitri";
+pub const DEFAULT_VOICE: &str = "dmitri";
 const DEFAULT_SILERO: &str = "xenia";
-const SILERO_VOICES: [&str; 5] = ["xenia", "baya", "kseniya", "aidar", "eugene"];
 const FAKE: &str = "BORMO_TEST_MODELS";
 /// Срок синтеза - на байт текста: обычно буква синтезируется за миллисекунды.
 const PER_LETTER: Duration = Duration::from_millis(100);
@@ -31,10 +33,32 @@ pub struct Sound {
     pub rate: u32,
 }
 
-/// Подписи дорожек записи звонка.
-pub struct Names {
-    pub me: String,
-    pub them: String,
+/// Ход расшифровки файла.
+pub enum Step<'a> {
+    Stage(&'a str),
+    /// Разобрано столько секунд записи из стольких; всего 0 - неизвестно.
+    Part {
+        done: f64,
+        total: f64,
+    },
+    /// Предупреждение пользователю.
+    Note(&'a str),
+}
+
+impl<'a> Step<'a> {
+    fn of(reply: &'a Reply) -> Self {
+        match reply.kind.as_str() {
+            "stage" => Self::Stage(&reply.value),
+            "note" => Self::Note(&reply.value),
+            _ => {
+                let mut seconds = reply.value.split(' ').flat_map(str::parse);
+                Self::Part {
+                    done: seconds.next().unwrap_or(0.0),
+                    total: seconds.next().unwrap_or(0.0),
+                }
+            }
+        }
+    }
 }
 
 pub struct Engines {
@@ -42,6 +66,8 @@ pub struct Engines {
     library: String,
     /// Чем запускать Silero: команда без параметров.
     silero: Vec<String>,
+    /// Каталог пакетов Python: в него ставятся пакеты Silero.
+    packages: String,
     fake: Option<Vec<String>>,
     voices: Mutex<HashMap<(String, String), Engine>>,
     recognizers: Mutex<HashMap<String, Engine>>,
@@ -49,12 +75,13 @@ pub struct Engines {
 }
 
 impl Engines {
-    pub fn new(library: String, silero: Vec<String>) -> Result<Self, String> {
+    pub fn new(library: String, silero: Vec<String>, packages: String) -> Result<Self, String> {
         let fake = std::env::var(FAKE).ok().filter(|text| !text.is_empty());
         let fake = fake.map(|text| serde_json::from_str(&text));
         Ok(Self {
             library,
             silero,
+            packages,
             fake: fake.transpose().map_err(|e| format!("{FAKE}: {e}"))?,
             voices: Mutex::default(),
             recognizers: Mutex::default(),
@@ -88,40 +115,34 @@ impl Engines {
         Ok(String::from_utf8_lossy(&reply.data).into_owned())
     }
 
-    /// Фразы файла path: `[[начало, кто или null, текст]]`; None - файл не читается как звук.
-    ///
-    /// said - подсказки агента от начала записи: на дорожке собеседников это не реплики (#144).
+    /// Фразы файла path; said - подсказки агента от начала записи: на дорожке собеседников это не
+    /// реплики (#144).
     pub fn transcribe(
         &self,
         path: &Path,
         asr: Option<&str>,
-        said: &Value,
-        names: &Names,
-    ) -> Result<Option<Value>, String> {
+        said: &[(f64, f64)],
+        heard: &mut dyn FnMut(Step),
+    ) -> Result<Vec<Phrase>, Trouble> {
         let mut request = format!("{}\n", json!({"said": said})).into_bytes();
         request.extend(path.as_os_str().as_encoded_bytes());
         let mut recognizers = lock(&self.recognizers);
         let engine = self.recognizer(&mut recognizers, asr)?;
-        let note = |step: &Reply| {
-            if step.kind == "note" {
-                log(&step.value);
-            }
-        };
-        let reply = engine.ask(&format!("file {}", request.len()), &request, note)?;
+        let header = format!("file {}", request.len());
+        let reply = engine.ask(&header, &request, |step| heard(Step::of(step)))?;
         if reply.kind != "text" {
-            return Ok(None);
+            return Err(Trouble::Unreadable(reply.value));
         }
-        let found: Value = serde_json::from_slice(&reply.data).map_err(|e| e.to_string())?;
-        let phrases = found["phrases"].as_array().into_iter().flatten();
-        let labeled = phrases.map(|phrase| {
-            let who = match phrase["track"].as_str() {
-                Some("mic") => Some(&names.me),
-                Some("out") => Some(&names.them),
-                _ => None,
-            };
-            json!([phrase["start"], who, phrase["text"]])
-        });
-        Ok(Some(labeled.collect()))
+        let found: Answer = serde_json::from_slice(&reply.data).map_err(|e| e.to_string())?;
+        Ok(found.phrases)
+    }
+
+    /// Скачать модель отпечатков голоса заранее, если её ещё нет.
+    pub fn fetch_prints(&self) -> Result<(), String> {
+        match self.fake {
+            Some(_) => Ok(()),
+            None => own::ask(&["model", "speakers"]).map(drop),
+        }
     }
 
     /// Отпечаток голоса фразы (16 кГц).
@@ -143,6 +164,11 @@ impl Engines {
         self.voice(&mut lock(&self.voices), None, None).map(|_| ())
     }
 
+    /// Модель распознавания уже загружена.
+    pub fn has_recognizer(&self) -> bool {
+        !lock(&self.recognizers).is_empty()
+    }
+
     /// Загрузить модель распознавания заранее, пока пользователь молчит.
     pub fn warm_recognizer(&self, asr: Option<&str>) -> Result<(), String> {
         self.recognizer(&mut lock(&self.recognizers), asr)
@@ -157,7 +183,7 @@ impl Engines {
     ) -> Result<&'a mut Engine, String> {
         let key = match name {
             Some("silero") => {
-                let known = voice.filter(|voice| SILERO_VOICES.contains(voice));
+                let known = voice.filter(|voice| silero::VOICES.contains(voice));
                 ("silero", known.unwrap_or(DEFAULT_SILERO))
             }
             _ => ("synth", voice.unwrap_or(DEFAULT_VOICE)),
@@ -219,15 +245,10 @@ impl Engines {
         Ok(line)
     }
 
-    /// Команда Silero: torch и модель, если их ещё нет, она ставит сама - это минуты.
+    /// Команда Silero: пакеты и модель, если их ещё нет, ставит команда `silero` - это минуты.
     fn silero_line(&self, voice: &str) -> Result<Vec<String>, String> {
-        let prepare: Vec<String> = self
-            .silero
-            .iter()
-            .cloned()
-            .chain(["--prepare".into()])
-            .collect();
-        let found = own::ask_line(&prepare)?;
+        let python = self.silero.first().ok_or("Silero: нет Python")?;
+        let found = own::ask(&["silero", python, &self.packages])?;
         let model = own::text_of(&found["model"]).ok_or("Silero: нет модели")?;
         let options = ["--model".into(), model, "--voice".into(), voice.to_owned()];
         Ok(self.silero.iter().cloned().chain(options).collect())

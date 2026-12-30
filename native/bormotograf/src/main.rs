@@ -5,7 +5,9 @@
 //! моно, с частотой --rate. Сообщения - в stderr. Помощник работает, пока открыт
 //! stdin: запустивший процесс пропал или закрыл его - помощник заканчивает работу.
 //!
-//! Команды:
+//! Под именем `bormo` помощник - сама команда bormo: разбор ключей и справка - cli/mod.rs (#236).
+//!
+//! Команды помощника:
 //!
 //! * `bormotograf --version`
 //! * `bormotograf supports tap|screen|mic|aec|devices|play|listen` - код 0, если в этой
@@ -36,9 +38,9 @@
 //! * `bormotograf supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА...` - сторож
 //!   фонового процесса bormo: запускает и перезапускает рабочий процесс (команду), держит
 //!   захваты звука (supervise/mod.rs, #235)
-//! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
-//!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
-//!   macos/screen.rs)
+//! * `bormotograf screen [--display N] [--size ШxВ] [--fps N] [--crf N] [--no-cursor]` -
+//!   экран, кадры H.264 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
+//!   macos/blocks.rs)
 //! * `bormotograf play --rate N [--device ID]` - звук кусками из stdin в выход:
 //!   ответ bormo и на этой машине, и с другой (`--ssh`), формат - в play.rs
 //! * `bormotograf listen --rate N [--output]` - Linux: микрофон (с --output -
@@ -54,6 +56,14 @@
 //!   в voice/voiceprint.rs (#234)
 //! * `bormotograf echo` - микрофон без звука динамиков: оба - в stdin, в voice/echo.rs (#234)
 //! * `bormotograf model ЧТО [ИМЯ]` - файлы модели, недостающее - скачать, в models/mod.rs (#235)
+//! * `bormotograf daemon connect|stop|status` - фоновый процесс для команд на Python, в client/mod.rs (#236)
+//! * `bormotograf launch -- КОМАНДА...` - запустить отдельно от этого процесса: так команда
+//!   запускает фоновый процесс, в client/launch.rs (#271)
+//! * `bormotograf app` - macOS: программа приложения Бормотограф.app, собрав его, если нужно
+//! * `bormotograf latest` - узнать последнюю версию bormo, в command/notice.rs (#236)
+//! * `bormotograf silero PYTHON ПАКЕТЫ` - поставить и скачать всё для голосов Silero, в silero.rs (#236)
+//! * `bormotograf install РАБОТА` - Windows: поставить новую версию после выхода `bormo update`,
+//!   в command/update/install.rs (#236)
 //! * `bormotograf fetch --url URL --to ФАЙЛ` - скачать файл, в fetch/mod.rs (#235)
 //! * `bormotograf host -- КОМАНДА...` - macOS: запустить команду от имени
 //!   Бормотограф.app, чтобы разрешения получало оно, а не терминал (#110);
@@ -65,21 +75,37 @@
 mod answer;
 mod capture;
 mod choose;
+mod cli;
+mod client;
+mod clock;
+mod command;
+mod config;
 mod connection;
 mod deliver;
 mod devices;
 mod disk;
 mod ear;
+mod entry;
 mod fake;
 mod fetch;
 mod journal;
 mod models;
+mod own;
+mod personal;
+mod platform;
 mod process;
+mod processes;
+mod programs;
 mod remote;
 mod serve;
+mod silero;
+mod speakers;
 mod ssh;
 mod stream;
 mod supervise;
+mod terminal;
+mod uv;
+mod version;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen - только в Linux
 mod listen;
@@ -147,9 +173,13 @@ pub struct ScreenOptions {
     /// Не больше стольких кадров в секунду.
     pub fps: u32,
     pub cursor: bool,
+    /// Ширина и высота картинки; None - как у экрана.
+    pub size: Option<(usize, usize)>,
+    /// Качество, как crf у x264: меньше - лучше и больше кадры.
+    pub crf: u32,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | device speaker|mic|loopback [ЧАСТЬ] | answer --rate N --samples N [--speaker ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--marked] [--mute-mic [--mic ЧАСТЬ]] [--patience С] | input muted [ID] | input mute|unmute ID | input volume [ID [ДОЛЯ]] | input follow [--mic ЧАСТЬ | --ssh МАШИНА --helper ПУТЬ] [--period С] | input restore | deliver МАШИНА | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--size ШxВ] [--fps N] [--crf N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | ear --journal КАТАЛОГ [--position N] [--gain 1] [--typing 1] [--silent-s N] | serve --version ВЕРСИЯ --library ФАЙЛ --silero КОМАНДА [--packages КАТАЛОГ] --journals КАТАЛОГ --idle МИН | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | daemon connect|stop|status [--quiet] | launch -- КОМАНДА... | app | latest | silero PYTHON ПАКЕТЫ | fetch --url URL --to ФАЙЛ [--sha256 СУММА] [--timeout С] | model [--timeout С] asr|voice|vad|speakers|stress|silero|list [ИМЯ] | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -213,6 +243,8 @@ fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
         display: 0,
         fps: 15,
         cursor: true,
+        size: None,
+        crf: 23,
     };
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -220,6 +252,16 @@ fn parse_screen(args: &[String]) -> Result<ScreenOptions, String> {
             "--display" => options.display = number("--display", rest.next())?,
             "--fps" => options.fps = number("--fps", rest.next())?,
             "--no-cursor" => options.cursor = false,
+            "--size" => {
+                let size: String = number("--size", rest.next())?;
+                let (width, height) = size.split_once('x').unwrap_or_default();
+                let side = |side: &str| {
+                    side.parse()
+                        .map_err(|_| format!("--size: {size:?}, нужно ШxВ"))
+                };
+                options.size = Some((side(width)?, side(height)?));
+            }
+            "--crf" => options.crf = number("--crf", rest.next())?,
             other => return Err(format!("непонятный параметр {other:?}\n{USAGE}")),
         }
     }
@@ -383,6 +425,14 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("recognize") => voice::recognize::run(&args[1..]),
         Some("voiceprint") => voice::voiceprint::run(&args[1..]),
         Some("echo") => voice::echo::run(&args[1..]),
+        Some("daemon") => client::run(&args[1..]),
+        Some("launch") => client::launch::launch(&args[1..]),
+        Some("app") => {
+            print_app();
+            Ok(())
+        }
+        Some("latest") => command::notice::refresh(),
+        Some("silero") => silero::run(&args[1..]),
         Some("fetch") => fetch::run(&args[1..]),
         Some("model") => models::run(&args[1..]),
         Some("listen") => {
@@ -390,6 +440,14 @@ fn run(args: &[String]) -> Result<(), String> {
             listen_here(rate, output)
         }
         _ => Err(USAGE.into()),
+    }
+}
+
+/// Приложение, от имени которого работает команда `host`; нигде, кроме macOS, его нет.
+fn print_app() {
+    #[cfg(target_os = "macos")]
+    if let Some(program) = macos::app::outside() {
+        println!("{}", program.display());
     }
 }
 
@@ -402,7 +460,20 @@ fn host_command(args: &[String]) -> Result<&[String], String> {
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut words = Vec::new();
+    for word in std::env::args_os() {
+        match word.into_string() {
+            Ok(word) => words.push(word),
+            Err(word) => {
+                eprintln!("помощник: не в UTF-8: {}", word.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let args = words.split_off(1.min(words.len()));
+    if words.first().is_some_and(|program| cli::is_called(program)) {
+        return cli::run(&args);
+    }
     if let Some(code) = files::run(&args) {
         return code;
     }
@@ -414,6 +485,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some("install") {
+        return command::update::install::run(&args[1..]);
     }
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,

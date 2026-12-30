@@ -7,13 +7,11 @@
 //! `loopback` - звук выхода, то, что слышно в наушниках: монитор выхода в Linux, loopback в
 //! Windows; в macOS - process tap, а без него вход BlackHole.
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
 use crate::devices::{Devices, Input, Output};
 use crate::fetch::{Failure, reply};
-use crate::{USAGE, listed_devices, supported};
+use crate::{USAGE, config, listed_devices, supported};
 
 const MACOS_DOC: &str = "https://mbutov.github.io/bormotograf/#live-macos";
 
@@ -81,22 +79,10 @@ fn wanted(variable: &str, remembered: &str, part: Option<&str>) -> Option<String
     given
         .or_else(|| std::env::var(variable).ok().filter(|name| !name.is_empty()))
         .or_else(|| {
-            let config: Value =
-                serde_json::from_str(&std::fs::read_to_string(config_path()).ok()?).ok()?;
-            let name = config["devices"][remembered].as_str()?;
+            let config = config::load();
+            let name = config.get("devices")?[remembered].as_str()?;
             Some(name.to_owned()).filter(|name| !name.is_empty())
         })
-}
-
-/// Настройки пользователя: во всех системах в ~/.config.
-fn config_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME").filter(|path| !path.is_empty());
-    base.map_or_else(
-        || std::env::home_dir().unwrap_or_default().join(".config"),
-        PathBuf::from,
-    )
-    .join("bormotograf")
-    .join("config.json")
 }
 
 /// Выход: part - часть имени или id, None - по умолчанию.

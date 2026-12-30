@@ -20,7 +20,7 @@
 
 mod progress;
 mod repeats;
-mod sound;
+pub mod sound;
 
 use std::borrow::Cow;
 use std::io::{BufRead, Write};
@@ -50,20 +50,22 @@ struct Options {
 }
 
 /// Дорожка записи звонка.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Track {
+pub enum Track {
+    /// Микрофон: говорит пользователь.
     Mic,
+    /// Звук выхода: говорят собеседники.
     Out,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-struct Phrase {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Phrase {
     /// Секунды от начала записи.
-    start: f64,
-    end: f64,
-    text: String,
-    track: Option<Track>,
+    pub start: f64,
+    pub end: f64,
+    pub text: String,
+    pub track: Option<Track>,
 }
 
 impl Phrase {
@@ -84,14 +86,14 @@ impl Phrase {
     }
 }
 
-#[derive(Serialize)]
-struct Answer {
-    phrases: Vec<Phrase>,
+#[derive(Serialize, Deserialize)]
+pub struct Answer {
+    pub phrases: Vec<Phrase>,
 }
 
 /// Почему файл не расшифрован.
 #[derive(Debug, PartialEq)]
-enum Trouble {
+pub enum Trouble {
     /// Дело в файле; причина - без его имени.
     Unreadable(String),
     Failed(String),

@@ -1,30 +1,63 @@
-//! Ogg Opus для `say -o .ogg/.opus`: libopus, 48 кГц моно, 32 кбит/с, как
-//! голосовые Telegram; страницы Ogg и заголовки - по RFC 7845.
+//! Opus: libopus, 48 кГц моно.
+//!
+//! `say -o .ogg/.opus` - 32 кбит/с, как голосовые Telegram, страницы Ogg и заголовки - по RFC 7845;
+//! запись звонка - 48 кбит/с, пакеты кладутся в Matroska.
 
 use std::ffi::{c_int, c_uchar};
 
 use ogg::writing::{PacketWriteEndInfo, PacketWriter};
 use opusic_sys::{
-    OPUS_APPLICATION_VOIP, OPUS_GET_LOOKAHEAD_REQUEST, OPUS_OK, OPUS_SET_BITRATE_REQUEST,
-    OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE, OpusEncoder,
+    OPUS_APPLICATION_AUDIO, OPUS_APPLICATION_VOIP, OPUS_GET_LOOKAHEAD_REQUEST, OPUS_OK,
+    OPUS_SET_BITRATE_REQUEST, OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE, OpusEncoder,
 };
 
 use super::resample::Resampler;
 
 /// Частота Opus: кодек работает в ней, granule - в её отсчётах.
-const OPUS_RATE: u32 = 48000;
-const BITRATE: c_int = 32000;
+pub const OPUS_RATE: u32 = 48000;
 /// Кадр 20 мс.
-const FRAME: usize = 960;
+pub const FRAME: usize = 960;
+/// Столько декодеру прочитать до места, с которого начать (RFC 7845).
+pub const SEEK_PRE_ROLL_NS: u64 = 80_000_000;
 /// Больше пакет Opus не бывает (RFC 6716).
 const MAX_PACKET: usize = 1275;
 const STREAM_SERIAL: u32 = 0x626F_726D;
 const VENDOR: &str = "bormotograf";
 
+/// Для чего кодировать.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Purpose {
+    /// Голос агента в файл.
+    Voice,
+    /// Звонок: речь, но и всё остальное, что играет на выходе.
+    Call,
+}
+
+impl Purpose {
+    fn application(self) -> c_int {
+        match self {
+            Self::Voice => OPUS_APPLICATION_VOIP,
+            Self::Call => OPUS_APPLICATION_AUDIO,
+        }
+    }
+
+    fn bitrate(self) -> c_int {
+        match self {
+            Self::Voice => 32000,
+            Self::Call => 48000,
+        }
+    }
+}
+
+/// Длительность отсчётов 48 кГц.
+pub fn nanoseconds(samples: u64) -> u64 {
+    samples * 1_000_000_000 / u64::from(OPUS_RATE)
+}
+
 /// Файл Ogg Opus со звуком `samples` (моно, частота `rate`).
 pub fn encode(samples: &[f32], rate: u32) -> Result<Vec<u8>, String> {
     let pcm = to_opus_rate(samples, rate)?;
-    let mut encoder = Encoder::new()?;
+    let mut encoder = Encoder::new(Purpose::Voice)?;
     let pre_skip = encoder.lookahead()?;
     let mut writer = PacketWriter::new(std::io::Cursor::new(Vec::new()));
     let headers = [opus_head(pre_skip, rate), opus_tags()];
@@ -73,7 +106,7 @@ fn to_opus_rate(samples: &[f32], rate: u32) -> Result<Vec<f32>, String> {
 }
 
 /// OpusHead (RFC 7845, 5.1): моно, без таблицы каналов.
-fn opus_head(pre_skip: u16, input_rate: u32) -> Vec<u8> {
+pub fn opus_head(pre_skip: u16, input_rate: u32) -> Vec<u8> {
     let mut head = b"OpusHead".to_vec();
     head.push(1);
     head.push(1);
@@ -94,17 +127,20 @@ fn opus_tags() -> Vec<u8> {
 }
 
 /// Кодировщик libopus; освобождается при выходе из области видимости.
-struct Encoder(*mut OpusEncoder);
+pub struct Encoder(*mut OpusEncoder);
+
+// SAFETY: состояние кодировщика принадлежит только этому значению и к потоку не привязано.
+unsafe impl Send for Encoder {}
 
 impl Encoder {
-    fn new() -> Result<Self, String> {
+    pub fn new(purpose: Purpose) -> Result<Self, String> {
         let mut error: c_int = 0;
         // SAFETY: аргументы - допустимые частота, число каналов и режим; error - на стеке.
         let encoder = unsafe {
             opusic_sys::opus_encoder_create(
                 OPUS_RATE as i32,
                 1,
-                OPUS_APPLICATION_VOIP,
+                purpose.application(),
                 &raw mut error,
             )
         };
@@ -112,8 +148,10 @@ impl Encoder {
             return Err(format!("libopus: ошибка {error}"));
         }
         let encoder = Self(encoder);
-        encoder.set(OPUS_SET_BITRATE_REQUEST, BITRATE)?;
-        encoder.set(OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE)?;
+        encoder.set(OPUS_SET_BITRATE_REQUEST, purpose.bitrate())?;
+        if purpose == Purpose::Voice {
+            encoder.set(OPUS_SET_SIGNAL_REQUEST, OPUS_SIGNAL_VOICE)?;
+        }
         Ok(encoder)
     }
 
@@ -128,7 +166,7 @@ impl Encoder {
     }
 
     /// Задержка кодировщика в отсчётах 48 кГц - pre-skip в OpusHead.
-    fn lookahead(&self) -> Result<u16, String> {
+    pub fn lookahead(&self) -> Result<u16, String> {
         let mut value: c_int = 0;
         // SAFETY: self.0 создан opus_encoder_create; GET_LOOKAHEAD пишет opus_int32 по указателю.
         let result = unsafe {
@@ -140,7 +178,7 @@ impl Encoder {
         u16::try_from(value).map_err(|_| format!("libopus: задержка {value}"))
     }
 
-    fn encode(&mut self, frame: &[f32; FRAME]) -> Result<Vec<u8>, String> {
+    pub fn encode(&mut self, frame: &[f32; FRAME]) -> Result<Vec<u8>, String> {
         let mut packet = vec![0u8; MAX_PACKET];
         // SAFETY: self.0 создан opus_encoder_create; frame - FRAME отсчётов моно,
         // packet - MAX_PACKET байт, их длины переданы.

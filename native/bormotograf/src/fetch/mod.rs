@@ -4,7 +4,7 @@
 //! `{}` или отказ (reply), ход загрузки - в stderr. --timeout - столько секунд без единого байта
 //! считаются обрывом. Модели скачивает команда `model` (models/mod.rs).
 //!
-//! Прокси - из переменных окружения (HTTPS_PROXY, NO_PROXY), сертификаты проверяет система.
+//! Прокси - из переменных окружения или настроек системы (proxy.rs), сертификаты проверяет система.
 //!
 //! Зависшее соединение остаётся в своём потоке и держит замок файла, поэтому скачивает всегда
 //! отдельный процесс: отказал - вышел.
@@ -12,6 +12,7 @@
 mod hash;
 mod hub;
 mod meter;
+mod proxy;
 mod transfer;
 
 use std::io::Read;
@@ -28,6 +29,9 @@ pub use hash::Hash;
 pub use meter::Meter;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+const PYPI: &str = "https://pypi.org";
+/// Другой адрес вместо PyPI - для тестов.
+const PYPI_VARIABLE: &str = "BORMOTOGRAF_PYPI";
 const TICK: Duration = Duration::from_millis(50);
 
 /// Почему скачать не вышло.
@@ -37,6 +41,14 @@ pub enum Failure {
     Download(String),
     /// Повтор не поможет: нет такой модели, сеть запрещена.
     Refused(String),
+}
+
+impl Failure {
+    pub fn reason(self) -> String {
+        match self {
+            Self::Download(reason) | Self::Refused(reason) => reason,
+        }
+    }
 }
 
 /// Ответ команды строкой JSON; отказ - `{"failed": "причина", "download": true}` и код 1,
@@ -85,6 +97,11 @@ pub fn exit_with_owner() {
         while matches!(stdin.read(&mut block), Ok(read) if read > 0) {}
         std::process::exit(1);
     });
+}
+
+/// Адрес PyPI.
+pub fn pypi() -> String {
+    std::env::var(PYPI_VARIABLE).unwrap_or(PYPI.into())
 }
 
 /// Скачать url в target; sum - сверить.

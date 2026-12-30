@@ -1,9 +1,11 @@
 """Подменные модели: `BORMO_TEST_MODELS` - начало этой команды списком JSON (env).
 
 Отвечают так же, как настоящие в помощнике (native/bormotograf/src/voice), и фоновому процессу, и
-командам без него: распознавание фразы - "фраза ДЛИТЕЛЬНОСТЬ", файла - одна фраза "файл ИМЯ";
+командам без него: распознавание фразы - "фраза ДЛИТЕЛЬНОСТЬ", файла - фразы из FILES по началу его имени
+или одна "файл ИМЯ", а с подсказками агента - ещё "подсказки НАЧАЛО-КОНЕЦ"; имя - из конца файла (signed):
+в macOS фоновый процесс получает копию записи под другим именем;
 синтез - тишина по 0.05 с на букву, 16 кГц, а на текст "звук ПУТЬ" - отсчёты float32 этого файла;
-отпечаток голоса - короткая фраза у первого человека, длинная у второго. На текст "сломайся" синтез
+отпечаток голоса - фраза около двух секунд у второго человека, короче и длиннее - у первого. На текст "сломайся" синтез
 падает, на "ошибка" - отказывает.
 """
 
@@ -22,7 +24,14 @@ SOUND = "звук "
 LOG = "BORMO_TEST_MODELS_LOG"  # сюда - запуски моделей: вид и название
 SLOW = "BORMO_TEST_MODELS_SLOW"  # распознавание фразы и файла занимает столько секунд
 BROKEN = "BORMO_TEST_MODELS_BROKEN"  # есть такой файл - модель не загружается и удаляет его
-SHORT_S = 1.6  # фраза короче - голос первого человека
+# начало имени файла: [(начало, конец, текст, дорожка)]
+FILES = {
+    "звонок": [(0.0, 2.0, "алло", "out"), (2.5, 3.5, "привет", "mic"), (4.0, 7.0, "как дела", "out")],
+    "встреча": [(0.0, 3.0, "начнём", None), (3.0, 5.0, "у меня всё готово, осталось только проверить", None),
+                (5.0, 8.0, "хорошо", None)],
+}
+NAME_MARK = b"\nname:"
+SHORT_S, LONG_S = 1.6, 2.9  # фраза короче первого или длиннее второго - голос первого человека
 VOICES = np.eye(2, dtype="<f4")
 
 
@@ -31,13 +40,34 @@ def env(**more):
     return {ENV: json.dumps([sys.executable, str(Path(__file__).resolve())]), **more}
 
 
+def signed(path, name):
+    """Дописать в конец файла звука имя, по которому его узнает подменная модель."""
+    with open(path, "ab") as file:
+        file.write(NAME_MARK + name.encode())
+
+
+def _name(path):
+    _, mark, name = path.read_bytes().rpartition(NAME_MARK)
+    return name.decode() if mark else path.name
+
+
+class Unreadable(ValueError):
+    """Файл - не звук."""
+
+
 def recognized(kind, data):
     time.sleep(float(os.environ.get(SLOW) or 0))
     if kind == "phrase":
         return f"фраза {len(data) / 4 / RATE:.1f}"
-    path = os.fsdecode(data.split(b"\n", 1)[1])
-    phrase = {"start": 0.0, "end": 1.0, "text": f"файл {Path(path).name}", "track": None}
-    return json.dumps({"phrases": [phrase]}, ensure_ascii=False)
+    options, path = data.split(b"\n", 1)
+    name = _name(Path(os.fsdecode(path)))
+    if "не звук" in name:
+        raise Unreadable("нет звуковой дорожки")
+    said = "".join(f", подсказки {start:.0f}-{end:.0f}" for start, end in json.loads(options)["said"])
+    found = next((phrases for start, phrases in FILES.items() if name.startswith(start)),
+                 [(0.0, 1.0, f"файл {name}{said}", None)])
+    phrases = [dict(zip(("start", "end", "text", "track"), phrase, strict=True)) for phrase in found]
+    return json.dumps({"phrases": phrases}, ensure_ascii=False)
 
 
 def synthesized(text):
@@ -52,7 +82,7 @@ def synthesized(text):
 
 
 def voiceprint(data):
-    return VOICES[0 if len(data) / 4 / RATE < SHORT_S else 1]
+    return VOICES[1 if SHORT_S <= len(data) / 4 / RATE <= LONG_S else 0]
 
 
 def answer(kind, request, data):
@@ -84,6 +114,8 @@ def main():
         data = source.read(int(size) * (4 if request == "phrase" else 1))
         try:
             sink.write(answer(kind, request, data))
+        except Unreadable as e:
+            sink.write(f"unreadable {e}\n".encode())
         except ValueError as e:
             sink.write(f"error {e}\n".encode())
         sink.flush()

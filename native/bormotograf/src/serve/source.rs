@@ -25,6 +25,13 @@ use crate::microphone::marks;
 
 /// Проверять, открылось ли устройство.
 const OPENING_STEP: Duration = Duration::from_millis(30);
+/// Пока на запрос разрешения не ответили, macOS держит устройство неоткрытым.
+const PERMISSION: &str = match cfg!(target_os = "macos") {
+    true => {
+        "; если macOS спрашивает разрешение для приложения \"Бормотограф\" - ответить и запустить снова"
+    }
+    false => "",
+};
 /// Проверять захват и разбор и менять, что нужно от источника, - с такой паузой.
 const CONTROL: Duration = Duration::from_millis(100);
 /// Жив ли захват - не чаще: у сторожа это соединение и запрос.
@@ -210,7 +217,7 @@ impl Source {
             if !self.open_within(limit * 2)? {
                 let twice = seconds * 2.0;
                 return Err(format!(
-                    "устройство {kind} не открылось за {seconds} + {twice} с"
+                    "устройство {kind} не открылось за {seconds} + {twice} с{PERMISSION}"
                 ));
             }
         }
@@ -275,8 +282,13 @@ impl Source {
     /// Начать разбор: устройство открыто.
     pub fn run(self: &Arc<Self>) {
         let source = Arc::clone(self);
+        // у подхваченного прежние сообщения клиенты уже получили
+        let status = match self.adopted {
+            true => Status::new(&self.path()),
+            false => Status::from_start(&self.path()),
+        };
         *lock(&self.thread) = Some(std::thread::spawn(move || {
-            if let Err(e) = source.listen() {
+            if let Err(e) = source.listen(status) {
                 let error = format!("ошибка обработки звука {}: {e}", source.kind());
                 source.hub.source_failed(&source, &error);
             }
@@ -294,9 +306,8 @@ impl Source {
     }
 
     /// Пока источник нужен: держать разбор и следить за захватом.
-    fn listen(self: &Arc<Self>) -> Result<(), String> {
+    fn listen(self: &Arc<Self>, mut status: Status) -> Result<(), String> {
         self.follow_volume();
-        let mut status = Status::new(&self.path());
         let mut wanted = self.wanted();
         let Some(mut ear) = self.start_ear(&wanted)? else {
             return Ok(());

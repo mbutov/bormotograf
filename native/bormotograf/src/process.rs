@@ -1,11 +1,17 @@
 //! Другие программы: без окон консоли, со сроком ожидания, снятие с потомками.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::terminal;
+
 const STEP: Duration = Duration::from_millis(20);
+/// Насколько уступить остальным программам.
+#[cfg(unix)]
+const NICE: i32 = 10;
 /// Столько ждать вывод вышедшей команды: её потомок мог оставить stdout и stderr открытыми.
 pub const PIPE_WAIT: Duration = Duration::from_secs(1);
 
@@ -112,6 +118,43 @@ pub fn gather(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8
     received
 }
 
+/// Сообщения запущенной программы из её stderr: одни показать сразу, последнее из прочих - причина,
+/// если она отказала.
+pub struct Messages {
+    last: Arc<Mutex<String>>,
+    reader: JoinHandle<()>,
+}
+
+impl Messages {
+    /// shown - что из строки показать пользователю.
+    pub fn read(stderr: impl Read + Send + 'static, shown: fn(&str) -> Option<&str>) -> Self {
+        let last = Arc::new(Mutex::new(String::new()));
+        let kept = Arc::clone(&last);
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                if let Some(line) = shown(&line) {
+                    terminal::note(line);
+                } else if !line.starts_with('#') && !line.trim().is_empty() {
+                    let line = line.trim().trim_start_matches("помощник: ");
+                    line.clone_into(&mut kept.lock().unwrap_or_else(PoisonError::into_inner));
+                }
+            }
+        });
+        Self { last, reader }
+    }
+
+    /// Причина отказа программы, которая уже вышла; None - не сказала.
+    pub fn reason(&self) -> Option<String> {
+        let deadline = Instant::now() + PIPE_WAIT;
+        while !self.reader.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(STEP);
+        }
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(last.clone()).filter(|last| !last.is_empty())
+    }
+}
+
 /// Последняя непустая строка текста.
 pub fn last_line(text: &[u8]) -> String {
     let text = String::from_utf8_lossy(text);
@@ -139,6 +182,193 @@ pub fn ignore_interrupt() {
     // SAFETY: без своего обработчика вызов только меняет признак процесса.
     unsafe {
         let _ = windows::Win32::System::Console::SetConsoleCtrlHandler(None, true);
+    }
+}
+
+/// По Ctrl+C и TERM выполнить action вместо обычного конца - в своём потоке, один раз.
+#[cfg(unix)]
+pub fn on_stop(action: impl FnOnce() + Send + 'static) {
+    on_signals(&[libc::SIGINT, libc::SIGTERM], action);
+}
+
+/// То же и когда закрыли терминал; запущенная через nohup этого не замечает.
+#[cfg(unix)]
+pub fn on_stop_or_hangup(action: impl FnOnce() + Send + 'static) {
+    // SAFETY: SIG_IGN и SIG_DFL - готовые обработчики, своего кода в обработке сигнала нет.
+    let is_ignored = unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) } == libc::SIG_IGN;
+    let known = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+    on_signals(&known[..if is_ignored { 2 } else { 3 }], action);
+}
+
+/// Выполнить action по первому из сигналов; остальные после него не действуют.
+///
+/// Обработчик только будит поток через канал: у запущенных отсюда программ сигналы работают как обычно,
+/// а маску сигналов они унаследовали бы и не остановились.
+#[cfg(unix)]
+fn on_signals(known: &[libc::c_int], action: impl FnOnce() + Send + 'static) {
+    use std::os::fd::IntoRawFd;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static WAKE: AtomicI32 = AtomicI32::new(-1);
+
+    extern "C" fn wake(_signal: libc::c_int) {
+        // SAFETY: write безопасна для сигналов; канал не закрывается до конца процесса.
+        unsafe { libc::write(WAKE.load(Ordering::SeqCst), [0_u8].as_ptr().cast(), 1) };
+    }
+
+    let Ok((mut woken, waker)) = std::io::pipe() else {
+        return; // нет описателей: сигнал закончит процесс как обычно
+    };
+    WAKE.store(waker.into_raw_fd(), Ordering::SeqCst);
+    for signal in known {
+        // SAFETY: нулевая sigaction - без флагов и с пустой маской; wake вызывает только write.
+        unsafe {
+            let mut handler: libc::sigaction = std::mem::zeroed();
+            handler.sa_sigaction = wake as extern "C" fn(libc::c_int) as usize;
+            handler.sa_flags = libc::SA_RESTART;
+            libc::sigaction(*signal, &raw const handler, std::ptr::null_mut());
+        }
+    }
+    std::thread::spawn(move || {
+        if woken.read_exact(&mut [0]).is_ok() {
+            action();
+        }
+    });
+}
+
+/// Закрытие окна on_stop видит и так.
+#[cfg(windows)]
+pub fn on_stop_or_hangup(action: impl FnOnce() + Send + 'static) {
+    on_stop(action);
+}
+
+/// По Ctrl+C и закрытию окна выполнить action вместо обычного конца.
+#[cfg(windows)]
+pub fn on_stop(action: impl FnOnce() + Send + 'static) {
+    use windows::Win32::System::Console::SetConsoleCtrlHandler;
+    use windows::core::BOOL;
+
+    static STOPPED: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
+    extern "system" fn handled(_event: u32) -> BOOL {
+        let stopped = STOPPED.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = stopped.as_ref().map(|stopped| stopped.send(()));
+        true.into()
+    }
+    let (sender, stopped) = mpsc::channel();
+    *STOPPED.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+    // SAFETY: обработчик - функция, живёт всё время процесса, состояние - под замком.
+    let _ = unsafe { SetConsoleCtrlHandler(Some(handled), true) };
+    std::thread::spawn(move || {
+        if stopped.recv().is_ok() {
+            action();
+        }
+    });
+}
+
+/// Долгая работа этого процесса и запущенных отсюда не мешает остальному на машине.
+pub fn lower_priority() {
+    #[cfg(unix)]
+    // SAFETY: nice меняет только приоритет этого процесса.
+    unsafe {
+        let _ = libc::nice(NICE);
+    }
+    #[cfg(windows)]
+    // SAFETY: описатель своего процесса закрывать не нужно; этот класс приоритета наследуется.
+    unsafe {
+        use windows::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+        };
+        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    }
+}
+
+/// Попросить процесс закончить; в Windows - снять.
+#[cfg(unix)]
+pub fn terminate(pid: u32) {
+    send(pid, libc::SIGTERM);
+}
+
+/// Снять процесс.
+#[cfg(unix)]
+pub fn kill(pid: u32) {
+    send(pid, libc::SIGKILL);
+}
+
+/// Как Ctrl+C в терминале процесса.
+#[cfg(unix)]
+pub fn interrupt(pid: u32) {
+    send(pid, libc::SIGINT);
+}
+
+#[cfg(unix)]
+fn send(pid: u32, signal: libc::c_int) {
+    if let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) {
+        // SAFETY: kill без условий на память; номер - одного процесса, не группы.
+        unsafe { libc::kill(pid, signal) };
+    }
+}
+
+/// Снять процесс, запущенный через detach, со всеми потомками: их сеанс и группа - его.
+#[cfg(unix)]
+pub fn kill_group(child: &mut Child) {
+    if let Some(pid) = libc::pid_t::try_from(child.id())
+        .ok()
+        .filter(|pid| *pid > 1)
+    {
+        // SAFETY: killpg без условий на память; группа - потомка, которого ещё не дождались.
+        unsafe { libc::killpg(pid, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+}
+
+/// Снять процесс с потомками.
+#[cfg(windows)]
+pub fn kill_group(child: &mut Child) {
+    kill_tree(child);
+}
+
+#[cfg(windows)]
+pub fn kill(pid: u32) {
+    terminate(pid);
+}
+
+#[cfg(windows)]
+pub fn terminate(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+    // SAFETY: описатель открыт здесь же и закрывается один раз.
+    unsafe {
+        if let Ok(process) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(process, 1);
+            let _ = CloseHandle(process);
+        }
+    }
+}
+
+/// Запустить так, чтобы процесс пережил эту команду: сигналы её терминала туда не доходят, потоки
+/// её вывода он не держит.
+pub fn detach(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: между fork и exec вызывается только setsid, она безопасна для сигналов.
+        unsafe {
+            command.pre_exec(|| match libc::setsid() {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows::Win32::System::Threading::{
+            CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, DETACHED_PROCESS,
+        };
+        crate::win::leash::keep_own_streams();
+        let flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW;
+        command.creation_flags(flags.0);
     }
 }
 

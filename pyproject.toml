@@ -30,12 +30,8 @@ dependencies = [
     # синтезируют ("no frontend available")
     "sherpa-onnx-core==1.13.8",
     "numpy",
-    # запись bormo record в macOS: H.264 и Opus (avrecord.py); файлы звука читает и пишет помощник (#232)
-    "av>=18 ; sys_platform == 'darwin'",
-    # D-Bus без сборки (чистый Python): экран в Wayland - через портал рабочего стола
-    "jeepney>=0.8 ; sys_platform == 'linux'",
-    # нативный помощник на Rust (native/): звуковые устройства, файлы звука, звук выхода в macOS и
-    # другое; версия - та же (#104)
+    # нативный помощник на Rust (native/): команды bormo, звук и модели; версия - та же
+    # (#104)
     "bormotograf-native==0.23.0",
 ]
 
@@ -108,37 +104,10 @@ containers = ["bormotograf"]
 # сверху вниз; ":" - одного слоя: могут импортировать друг друга, но без циклов
 layers = [
     "cli",
-    "mcp : clihelp",
-    "commands",
-    # обработка: распознавание, голоса, синтез, отметки ответов, громкость микрофона
+    # обработка: Silero
     "voice",
-    # клиент фонового процесса и сторож
-    "client",
-    # устройства и система
-    "system",
     # основа
     "core",
-]
-
-[[tool.importlinter.contracts]]
-name = "Слои обработки голоса"
-type = "layers"
-containers = ["bormotograf.voice"]
-layers = [
-    "transcribe",
-    "speakers : tts : playback : micvolume",
-    "stt : speech : piper",
-    "audiofile : engine",
-]
-
-[[tool.importlinter.contracts]]
-name = "Слои устройств и системы"
-type = "layers"
-containers = ["bormotograf.system"]
-layers = [
-    "audio",
-    "remote",
-    "native : journal : wayland : procs : ssh : uvtool : ffinput",
 ]
 
 # Модули не импортируют друг друга по кругу и внутри одного слоя: общее у них -

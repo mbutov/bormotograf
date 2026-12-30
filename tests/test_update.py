@@ -1,255 +1,182 @@
-"""Проверка версии: сравнение номеров, выпуски PyPI, напоминание."""
+"""bormo update: какая версия ставится, команда uv, что после неё (#163). Напоминание о новой - test_notice.py."""
 
-import io
 import json
-import os
-import subprocess
+import re
 import sys
-import tempfile
 import unittest
-from contextlib import redirect_stderr
 from pathlib import Path
-from unittest import mock
 
-from bormotograf import parse_version
-from bormotograf.commands import agents, update
-from bormotograf.core import config
-from bormotograf.system import uvtool
+from fakeprograms import Machine
+from hubserver import HubServer
+from test_agents import package, shared, skill
+
+from bormotograf.core import helper
+
+RELEASES = {"0.11.0": True, "0.12.0": False, "0.13.0": False, "0.14.0": False, "0.15.0.dev1": False}  # отозван ли
+TORCH = ["--index", "https://download.pytorch.org/whl/cpu", "--index-strategy", "unsafe-best-match"]
+INSTALL = ["tool", "install"]
 
 
+@unittest.skipUnless(helper.path(), "нет помощника bormotograf")
 class UpdateTest(unittest.TestCase):
-    def test_parse_orders_dev_before_release(self):
-        self.assertLess(parse_version("0.1.0"), parse_version("0.2.0.dev0"))
-        self.assertLess(parse_version("0.2.0.dev0"), parse_version("0.2.0"))
-        self.assertLess(parse_version("0.9.0"), parse_version("0.10.0"))
-        self.assertIsNone(parse_version("неизвестна"))
+    """uv подменён: "ставит" в окружение, где пакет новой версии уже лежит."""
 
-    def test_releases_skip_prereleases_yanked_and_empty(self):
-        data = {"releases": {
-            "0.1.0": [{"yanked": False}],
-            "0.2.0": [{"yanked": True}],
-            "0.3.0rc1": [{"yanked": False}],
-            "0.3.0.dev0": [{"yanked": False}],
-            "0.4.0": [],
-            "0.5.0": [{"yanked": True}, {"yanked": False}],
-        }}
-        self.assertEqual(update.releases(data), {"0.1.0", "0.5.0"})
+    def setUp(self):
+        self.machine = Machine(self)
+        releases = {version: [{"yanked": yanked}] for version, yanked in RELEASES.items()}
+        server = HubServer({"pypi/bormotograf/json": json.dumps({"releases": releases}).encode()})
+        server.__enter__()
+        self.addCleanup(server.__exit__)
+        self.machine.env["BORMOTOGRAF_PYPI"] = server.url
+        self.tools = self.machine.home.parent / "tools"
+        self.programs = self.machine.home.parent / "programs"
+        self.environment = self.tools / "bormotograf"
+        python = self.environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+        python.parent.mkdir(parents=True)
+        python.touch()
+        self.packages = self.machine.home.parent / "packages"
+        self.packages.mkdir()
+        self.machine.known |= {"python": python, "packages": self.packages}
+        self.uv()
 
-    def test_notify_only_when_newer(self):
-        for latest, shown in (("0.3.0", True), ("0.2.0", False), (None, False)):
-            err = io.StringIO()
-            with mock.patch.object(update, "cached", return_value=(update.time.time(), latest)), redirect_stderr(err), \
-                    mock.patch.dict("os.environ", {}, clear=False):
-                update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
-                update.notify("0.2.0")
-            self.assertEqual("bormo update" in err.getvalue(), shown, latest)
+    def uv(self, help="--system-certs", **options):
+        self.machine.add("uv", {"tool dir": str(self.tools), "tool dir --bin": str(self.programs), "help": help},
+                         **options)
 
-    def test_notify_silent_in_followed_output(self):
-        """chat и live, которые читает агент, о новой версии не пишут, остальные команды и терминал - да (#268)."""
-        for command, terminal, shown in (("chat", False, False), ("live", False, False), ("chat", True, True),
-                                         ("live", True, True), ("say", False, True), ("devices", False, True)):
-            err = io.StringIO()
-            err.isatty = lambda terminal=terminal: terminal
-            with mock.patch.object(update, "cached", return_value=(update.time.time(), "0.3.0")), \
-                    mock.patch.object(update, "check_period", return_value=86400), redirect_stderr(err):
-                update.notify("0.2.0", command)
-            self.assertEqual("bormo update" in err.getvalue(), shown, (command, terminal))
+    def update(self, version, *argv, **env):
+        """bormo update, запущенный из версии version."""
+        self.machine.known.update(version=version, package=package(self.machine, version))
+        return self.machine("update", *argv, **env)
 
-    def test_period_units(self):
-        p = update.period_seconds
-        self.assertEqual((p("12h"), p("3d"), p("2w"), p("1m"), p("0"), p("1.5D")),
-                         (12 * 3600, 3 * 86400, 14 * 86400, 30 * 86400, 0, 1.5 * 86400))
-        for bad in ("3", "1y", "-1d", "d", "", "0d1"):
-            self.assertIsNone(p(bad), bad)
+    def installs(self):
+        """Команды uv, которые ставят bormo."""
+        return [call for call in self.machine.calls("uv") if call[:2] == INSTALL]
 
-    def test_check_period_in_config(self):
-        import tempfile
-        import time
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp, "BORMO_MODELS": tmp}, clear=False), \
-                redirect_stderr(io.StringIO()) as err, mock.patch("sys.stdout", io.StringIO()):
-            update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
-            self.assertEqual(update.check_period(), 86400)
-            update.set_check_period("0")
-            self.assertEqual(config.load_config(), {"update_check_period": "0"})
-            with mock.patch.object(update, "fetch_versions") as fetch:
-                self.assertIsNone(update.notify("0.2.0"))
-                fetch.assert_not_called()  # 0 - и в сеть не ходит
-            self.assertEqual(err.getvalue(), "")
-            self.assertEqual(update.set_check_period("неделя"), 2)
-            self.assertEqual(config.load_config(), {"update_check_period": "0"})
-            # кэш трёхдневной давности: при сроке 1w - из кэша, при 12h - заново с PyPI
-            cache = update.models.home() / "update.json"
-            cache.write_text(f'{{"checked": {time.time() - 3 * 86400}, "latest": "9.0.0"}}', encoding="utf-8")
-            update.set_check_period("1w")
-            with mock.patch.object(update, "fetch_versions") as fetch:
-                self.assertIsNone(update.notify("0.2.0"))
-                fetch.assert_not_called()
-            self.assertIn("bormo update --check-period 0", err.getvalue())
-            update.set_check_period("12H")
-            self.assertEqual(config.load_config(), {"update_check_period": "12h"})
-            # кэш устарел: напоминание по нему сразу, PyPI - в фоне, новая версия - со следующего запуска
-            with mock.patch.object(update, "fetch_versions", return_value={"9.1.0"}) as fetch:
-                update.notify("0.2.0").join(5)
-                fetch.assert_called_once()
-            self.assertIn("9.0.0", err.getvalue())
-            self.assertNotIn("9.1.0", err.getvalue())
-            with mock.patch.object(update, "fetch_versions") as fetch:
-                self.assertIsNone(update.notify("0.2.0"))
-                fetch.assert_not_called()
-            self.assertIn("9.1.0", err.getvalue())
-            config.save_config({"update_check_period": 5})
-            self.assertEqual(update.check_period(), 86400)  # испорченная - по умолчанию
-
-    def test_notify_does_not_wait_for_network(self):
-        """PyPI отвечает долго: команда не ждёт, проверка идёт в фоне."""
-        import tempfile
-        import threading
-
-        release = threading.Event()
-
-        def slow(timeout=None):
-            release.wait(5)
-            return {"9.1.0"}
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": tmp, "BORMO_MODELS": tmp}, clear=False), \
-                mock.patch.object(update, "fetch_versions", slow), redirect_stderr(io.StringIO()):
-            update.os.environ.pop("BORMO_NO_UPDATE_CHECK", None)
-            start = update.time.monotonic()
-            thread = update.notify("0.2.0")
-            self.assertLess(update.time.monotonic() - start, 0.5)
-            self.assertTrue(thread.is_alive())
-            release.set()
-            thread.join(5)
-            self.assertEqual(update.cached()[1], "9.1.0")
-
-    def test_refresh_offline_keeps_known_version(self):
-        """Без сети известная новая версия остаётся в кэше, время проверки - новое (#209)."""
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}, clear=False):
-            update._remember("9.1.0")
-            before = update.cached()[0]
-            with mock.patch.object(update, "fetch_versions", side_effect=OSError("нет сети")):
-                self.assertEqual(update.refresh(), "9.1.0")
-            checked, latest = update.cached()
-            self.assertEqual(latest, "9.1.0")
-            self.assertGreaterEqual(checked, before)
-
-
-class RunTest(unittest.TestCase):
-    """bormo update: команда uv (#163)."""
-
-    def test_install_command(self):
-        with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
-                mock.patch.object(update, "_remember"), \
-                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
-                mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(uvtool, "torch_installed", return_value=False), \
-                mock.patch.object(uvtool, "uv_env", return_value={}), \
-                mock.patch.object(update, "_agents_command", return_value=None), \
-                mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.client.server.stop") as stop, \
-                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
-                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
-            self.assertEqual(update.run("0.11.1"), 0)
-        stop.assert_called_once()  # фоновый процесс - до замены файлов
-        command = run.call_args.args[0]
-        self.assertEqual(command[:6], ["/bin/uv", "tool", "install", "--force", "--python", "3.13"])
-        self.assertIn("bormotograf==0.12.0", command)
+    def test_latest_installed(self):
+        done = self.update("0.12.0")
+        self.assertEqual(done.returncode, 0, done.stderr)
         # список версий заново - и у помощника, он закреплён точной версией (#156)
-        self.assertEqual([command[i + 1] for i, a in enumerate(command) if a == "--refresh-package"],
-                         ["bormotograf", "bormotograf-native"])
+        self.assertEqual(self.installs(), [[
+            *INSTALL, "--force", "--python", "3.13", "--refresh-package", "bormotograf", "--refresh-package",
+            "bormotograf-native", "bormotograf==0.14.0"]])
+        self.assertIn("ставлю bormotograf 0.14.0", done.stderr)
+        self.assertIn("готово: bormotograf 0.14.0", done.stdout)
+        known = json.loads((self.machine.models / "update.json").read_text(encoding="utf-8"))
+        self.assertEqual(known["latest"], "0.14.0")
 
-    def test_silero_torch_from_cpu_index(self):
+    def test_silero_kept(self):
         """С Silero torch - с индекса PyTorch для процессора, без --torch-backend: на него uv
         предупреждает "experimental" (#213)."""
-        with mock.patch.object(update, "fetch_versions", return_value=["0.11.1", "0.12.0"]), \
-                mock.patch.object(update, "_remember"), \
-                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
-                mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(uvtool, "torch_installed", return_value=True), \
-                mock.patch.object(uvtool, "uv_env", return_value={}), \
-                mock.patch.object(update, "_agents_command", return_value=None), \
-                mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.client.server.stop"), \
-                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, \
-                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
-            self.assertEqual(update.run("0.11.1"), 0)
-        self.assertEqual(run.call_count, 1)  # без "uv ... --help"
-        command = run.call_args.args[0]
-        self.assertIn("bormotograf[silero]==0.12.0", command)
-        self.assertNotIn("--torch-backend", command)
-        self.assertEqual(command[-4:], ["--index", uvtool.PYTORCH_CPU, "--index-strategy", "unsafe-best-match"])
+        (self.packages / "torch").mkdir()
+        self.assertEqual(self.update("0.12.0").returncode, 0)
+        ((*_, wanted, _, _, _, _),) = self.installs()
+        self.assertEqual(wanted, "bormotograf[silero]==0.14.0")
+        self.assertEqual(self.installs()[0][-4:], TORCH)
 
+    def test_nothing_to_install(self):
+        for current, argv, said in (("0.14.0", (), "уже установлена bormotograf 0.14.0, она последняя"),
+                                    ("0.13.0", ("0.13.0",), "уже установлена bormotograf 0.13.0"),
+                                    ("0.15.0.dev0", (), "она новее выпущенной 0.14.0")):
+            done = self.update(current, *argv)
+            self.assertEqual((done.returncode, self.installs()), (0, []), done.stderr)
+            self.assertIn(said, done.stdout)
 
-    def test_downgrade_replaces_newer_skill_after_install(self):
-        """Откат (#176): после установки - agents --update новой версии и замена копий скилла новее неё."""
-        with mock.patch.object(update, "fetch_versions", return_value=["0.13.0", "0.14.0"]), \
-                mock.patch.object(update, "_remember"), \
-                mock.patch.object(uvtool, "find_uv", return_value="/bin/uv"), \
-                mock.patch.object(update, "_uv_tool_install", return_value=True), \
-                mock.patch.object(uvtool, "torch_installed", return_value=False), \
-                mock.patch.object(uvtool, "uv_env", return_value={}), \
-                mock.patch.object(update, "_agents_command", return_value=["bormo", "agents", "--update"]), \
-                mock.patch.object(update, "_downgrade_command", return_value=["python", "откат"]) as downgrade, \
-                mock.patch.object(update, "_update_agents") as after, \
-                mock.patch.object(update.sys, "platform", "linux"), \
-                mock.patch("bormotograf.client.server.stop"), \
-                mock.patch.object(update.subprocess, "run", return_value=mock.Mock(returncode=0)), \
-                mock.patch("sys.stdout", io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
-            self.assertEqual(update.run("0.14.0", "0.13.0"), 0)
-            downgrade.assert_called_once_with("/bin/uv", "0.13.0")
-            self.assertEqual([c.args[0] for c in after.call_args_list],
-                             [["bormo", "agents", "--update"], ["python", "откат"]])
-            after.reset_mock()
-            downgrade.reset_mock()
-            self.assertEqual(update.run("0.13.0"), 0)  # обновление, не откат: копии не заменяются
-            downgrade.assert_not_called()
+    def test_unknown_version(self):
+        for version in ("0.11.0", "0.15.0.dev1", "9.9.9"):  # отозвана, не выпущена, нет такой
+            done = self.update("0.12.0", version)
+            self.assertEqual((done.returncode, self.installs()), (1, []))
+            self.assertIn(f"версии {version} нет, выпущены: 0.12.0, 0.13.0, 0.14.0", done.stderr)
 
+    def test_no_network(self):
+        done = self.update("0.12.0", BORMOTOGRAF_PYPI="http://127.0.0.1:1")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("не удалось узнать выпуски bormotograf: ", done.stderr)
+        self.assertEqual(done.stderr.count("http://127.0.0.1:1/pypi/bormotograf/json"), 1)
 
-class DowngradeScriptTest(unittest.TestCase):
-    """Скрипт отката скилла: только стандартная библиотека, скилл - из поставленного пакета (#176)."""
+    def test_not_uv_tool(self):
+        self.machine.known["python"] = self.machine.home / "venv" / "bin" / "python"
+        done = self.update("0.12.0")
+        self.assertEqual((done.returncode, self.installs()), (1, []))
+        self.assertIn("поставлен не через uv tool install", done.stderr)
 
-    def run_script(self, tmp, with_skill, edited=True):
-        package = Path(tmp) / "site" / "fakepkg"
-        package.mkdir(parents=True)
-        # кодировка - явно: в Windows по умолчанию cp1252, русский текст в нём не записать
-        (package / "__init__.py").write_text("raise RuntimeError('пакет не импортируется')\n", encoding="utf-8")
-        if with_skill:
-            (package / "skill").mkdir()
-            (package / "skill" / "SKILL.md").write_text("скилл 0.13.0", encoding="utf-8")
-        copy = Path(tmp) / "skills" / "bormo" / "SKILL.md"
-        copy.parent.mkdir(parents=True)
-        copy.write_text("скилл 0.14.0", encoding="utf-8")
-        job = {"package": "fakepkg", "target": "0.13.0", "copies": [["~/skills/bormo", str(copy), "0.14.0", edited]],
-               "backups": str(Path(tmp) / "backups"), "backups_shown": "~/backups", "edited": agents.EDITED}
-        out = subprocess.run([sys.executable, "-c", update.DOWNGRADE, json.dumps(job)], capture_output=True,
-                             text=True, encoding="utf-8", env={**os.environ, "PYTHONPATH": str(Path(tmp) / "site")},
-                             check=True).stdout
-        return copy, out
+    def test_failed_install(self):
+        self.uv(code=2, failing="tool install")
+        done = self.update("0.12.0")
+        self.assertEqual(done.returncode, 0 if sys.platform == "win32" else 2)  # там ставит уже другой процесс
+        self.assertRegex(done.stderr, "uv завершился с кодом 2, команда: .*uv.* tool install --force")
+        self.assertNotIn("готово", done.stdout)
 
-    def test_replaces_and_backs_up(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            copy, out = self.run_script(tmp, with_skill=True)
-            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.13.0")
-            (backup,) = (Path(tmp) / "backups").glob("SKILL-0.14.0-*.md")
-            self.assertEqual(backup.read_text(encoding="utf-8"), "скилл 0.14.0")
-            self.assertIn("0.14.0 -> 0.13.0", out)
-            self.assertIn("правили", out)
+    def test_system_certificates(self):
+        """PyPI за прокси компании открывается с сертификатами системы; старый uv знает их под другим именем."""
+        self.assertEqual(self.update("0.12.0").returncode, 0)
+        self.uv(help="--native-tls")
+        self.assertEqual(self.update("0.12.0").returncode, 0)
+        used = [[name for name in ("UV_SYSTEM_CERTS", "UV_NATIVE_TLS") if name in env]
+                for env, args in self.machine.started("uv") if args[:2] == INSTALL]
+        self.assertEqual(used, [["UV_SYSTEM_CERTS"], ["UV_NATIVE_TLS"]])
 
-    def test_released_copy_without_backup(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            copy, out = self.run_script(tmp, with_skill=True, edited=False)
-            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.13.0")
-            self.assertFalse((Path(tmp) / "backups").exists())
-            self.assertEqual(out.strip(), "скилл ~/skills/bormo: 0.14.0 -> 0.13.0")
+    @unittest.skipIf(sys.platform == "win32", "программа bormo там - .exe: проверяется на настоящей установке")
+    def test_agents_updated_by_new_version(self):
+        self.machine.add("bormo", folder=self.programs)
+        self.assertEqual(self.update("0.12.0").returncode, 0)
+        self.assertEqual(self.machine.calls("bormo", self.programs), [["agents", "--update"]])
+        self.assertEqual(self.update("0.12.0", "--no-agents").returncode, 0)
+        self.assertEqual(len(self.machine.calls("bormo", self.programs)), 1)
+        self.machine.add("bormo", folder=self.programs, code=3)
+        self.assertIn("подключения к агентам не обновлены (код 3): bormo agents --update", self.update("0.12.0").stderr)
 
-    def test_no_skill_in_package(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            copy, out = self.run_script(tmp, with_skill=False)
-            self.assertEqual(copy.read_text(encoding="utf-8"), "скилл 0.14.0")
-            self.assertIn("скилла нет", out)
+    def installed(self, version, has_skill=True):
+        """Пакет, который "поставит" uv."""
+        library = "Lib" if sys.platform == "win32" else "lib/python3.13"
+        folder = self.environment / library / "site-packages" / "bormotograf"
+        folder.mkdir(parents=True)
+        if has_skill:
+            (folder / "skill").mkdir()
+            (folder / "skill" / "SKILL.md").write_text(skill(version, "прежний"), encoding="utf-8")
+
+    def test_downgrade_replaces_newer_skill(self):
+        """Откат (#176): копии скилла новее цели - скиллом поставленной версии, разработка не тронута."""
+        self.installed("0.12.0")
+        released = self.machine.write(shared(".agents"), skill("0.14.0", "выпуск"))
+        dev = self.machine.write(shared(".codex"), skill("0.15.0.dev0", "разработка"))
+        source = self.machine.write("src/bormo/skills/bormo/SKILL.md", skill("0.15.0", "из репозитория"))
+        (self.machine.home / "src" / "bormo" / ".git").mkdir()
+        if sys.platform != "win32":
+            (self.machine.home / ".cursor" / "skills").mkdir(parents=True)
+            (self.machine.home / ".cursor" / "skills" / "bormo").symlink_to(source.parent)
+        (self.machine.home / ".git").mkdir()  # домашний каталог - репозиторий настроек: не разработка bormo
+        done = self.update("0.14.0", "0.12.0")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("прежний", released.read_text(encoding="utf-8"))
+        self.assertIn("разработка", dev.read_text(encoding="utf-8"))
+        self.assertIn("из репозитория", source.read_text(encoding="utf-8"))
+        (line,) = [line for line in done.stdout.splitlines() if line.startswith("скилл ")]
+        self.assertIn("0.14.0 -> 0.12.0; прежний не совпадает", line)
+        (backup,) = self.machine.backups("SKILL-0.14.0-*.md")
+        self.assertIn("выпуск", backup.read_text(encoding="utf-8"))
+
+    def test_update_leaves_newer_skill(self):
+        self.installed("0.13.0")
+        newer = self.machine.write(shared(".agents"), skill("0.14.0", "выпуск"))
+        for current, argv in (("0.12.0", ("0.13.0",)), ("0.14.0", ("0.13.0", "--no-agents"))):
+            self.assertEqual(self.update(current, *argv).returncode, 0)
+            self.assertIn("выпуск", newer.read_text(encoding="utf-8"))
+
+    def test_downgrade_to_version_without_skill(self):
+        self.installed("0.12.0", has_skill=False)
+        copy = self.machine.write(shared(".agents"), skill("0.14.0", "выпуск"))
+        self.assertIn("в его пакете скилла нет", self.update("0.14.0", "0.12.0").stdout)
+        self.assertIn("выпуск", copy.read_text(encoding="utf-8"))
+
+    def test_check_period_remembered(self):
+        config = self.machine.home / ".config" / "bormotograf" / "config.json"
+        self.assertIn("проверка новой версии раз в 12h", self.update("0.12.0", "--check-period", "12H").stdout)
+        self.assertEqual(json.loads(config.read_text(encoding="utf-8")), {"update_check_period": "12h"})
+        done = self.update("0.12.0", "--check-period", "неделя")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("неделя", done.stderr)
+        self.assertEqual(json.loads(config.read_text(encoding="utf-8")), {"update_check_period": "12h"})
+        self.assertIn("--check-period - без версии", self.update("0.12.0", "0.13.0", "--check-period", "1w").stderr)
 
 
 class InstallersTest(unittest.TestCase):
@@ -257,8 +184,6 @@ class InstallersTest(unittest.TestCase):
 
     def test_pin_same_uv(self):
         """Оба установщика ставят одну и ту же закреплённую версию uv и сверяют сумму её установщика."""
-        import re
-
         sh = (self.ROOT / "install.sh").read_text(encoding="utf-8")
         ps = (self.ROOT / "install.ps1").read_text(encoding="utf-8")
         sh_version = re.search(r"^UV_VERSION=(\S+)$", sh, re.M)

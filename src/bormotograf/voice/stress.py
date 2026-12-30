@@ -6,15 +6,16 @@ Silero ставит ударения сам, но ошибается в омог
 пользователя он не перебивает.
 Piper плюс не понимает (speech.speakable), ему разметка не нужна.
 
-Пакет ruaccent ставится вместе с torch для Silero (uvtool.ensure_silero),
-модель - models.stress(). Нет пакета или модели - текст идёт в Silero
+Пакет ruaccent ставится вместе с torch для Silero помощником (silero.rs),
+её модель - тоже. Нет пакета или модели - текст идёт в Silero
 без разметки, как раньше.
 """
 
 import threading
 
-from ..core import models
+from ..core import helper
 
+MODEL_S = 30  # спросить помощника, где модель
 STRESS_TIER = "small"
 # Омограф, в котором модель уверена меньше чем на STRESS_UNSURE, - самое частое чтение, а не догадка модели.
 # Проверено на слух (12 фраз, Silero xenia): 0.7 исправило "хлопок - это ткань" (догадка 0.50),
@@ -48,7 +49,13 @@ def _load():
         from ruaccent import RUAccent
     except ImportError:
         return None
-    root = models.stress(download=False)  # скачивает silero.prepare
+    root = model_dir()
     if root is None:
         return None
-    return RUAccent().load(model=STRESS_TIER, workdir=str(root), conservative=STRESS_UNSURE)
+    return RUAccent().load(model=STRESS_TIER, workdir=root, conservative=STRESS_UNSURE)
+
+
+def model_dir():
+    """Каталог скачанной модели ударений (MIT, #240); None - её нет. Скачивает её помощник (silero.rs)."""
+    found = helper.ask("model", "stress", "cached", timeout=MODEL_S)
+    return found and found["folder"]

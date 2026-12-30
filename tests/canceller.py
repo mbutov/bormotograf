@@ -4,8 +4,8 @@ import contextlib
 
 import numpy as np
 
-from bormotograf.system import native
-from bormotograf.voice import engine
+from bormotograf.core import helper
+from tests.engine import Engine
 
 FRAME = 160  # кадр подавителя, 10 мс
 
@@ -23,7 +23,6 @@ def recording(mic, out):
 
 
 def _ask(name, mic, out):
-    header, data = engine.phrase(np.concatenate([mic, out]))
-    command = [str(native.required()), "echo"]
-    with contextlib.closing(engine.Engine(command, "подавитель эха", engine.PHRASE_BYTE_S)) as helper:
-        return helper.samples(header.replace("phrase", name), data)
+    sound = np.concatenate([mic, out]).astype("<f4")
+    with contextlib.closing(Engine([str(helper.required()), "echo"], "подавитель эха")) as echo:
+        return echo.samples(f"{name} {len(sound)}", sound.tobytes())

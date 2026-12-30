@@ -135,12 +135,13 @@ irm https://mbutov.github.io/bormotograf/install.ps1 | iex
 Остальные библиотеки ограничений не добавляют:
 
 * sherpa-onnx - Apache 2.0.
-* PyAV (только в macOS, запись `bormo record`) - BSD.
-* Помощник `bormotograf`: objc2 и его привязки к Core Audio и Foundation,
-  windows (WASAPI), pulseaudio (протокол PulseAudio), rtrb, libc, rusty_aac,
-  rubato, serde, futures, mio, fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
+* Помощник `bormotograf`: objc2 и его привязки к Core Audio, Foundation и
+  VideoToolbox, windows (WASAPI), pulseaudio (протокол PulseAudio), zbus
+  (портал Wayland), rtrb, libc, rusty_aac, rubato, serde, futures, mio,
+  fancy-regex - MIT или Apache 2.0, symphonia - MPL 2.0,
   libopus, ogg и sonora (подавитель эха WebRTC AEC3) - BSD, libloading - ISC,
-  загрузка моделей: ureq - MIT или Apache 2.0, rustls и ring - Apache 2.0 и ISC.
+  загрузка моделей: ureq - MIT или Apache 2.0, rustls и ring - Apache 2.0 и ISC,
+  MCP-сервер: rmcp - Apache 2.0, tokio - MIT.
   Тексты лицензий всего, что собрано в помощник, - в его пакете
   (`bormotograf_native-*.dist-info/licenses/THIRD-PARTY-LICENSES.md`).
 
@@ -572,6 +573,9 @@ bormo собирает его сам из помощника `bormotograf`
   спрашивает разрешения заново, когда обновился сам помощник.
   Он выходит, только когда в нём что-то изменилось:
   обычное обновление bormo разрешений не сбрасывает.
+* Пока на запрос не ответили, `chat` и `live` ждут его около полминуты, потом
+  завершаются с ошибкой.
+  Ответить на запрос и запустить их снова.
 * Без разрешения macOS не выдаёт ошибку, а отдаёт тишину: `chat` и `live` молчат.
   Если с микрофона идут ровные нули,
   bormo через несколько секунд предупредит об этом.
@@ -633,7 +637,7 @@ bormo record --stop     # остановить идущую запись из д
 * Остановить запись - `q` или Ctrl+C,
   из другого окна или скрипта - `bormo record --stop`,
   в Linux и macOS ещё сигнал TERM.
-  Файл закрывается правильно.
+  Файл закрывается правильно, даже если закрыли окно терминала.
   `--stop` ждёт, пока файл допишется, и называет его.
   Если запись не идёт, отвечает "запись не идёт" с кодом 1.
 * Экран пишется в своём настоящем разрешении, без уменьшения:
@@ -645,21 +649,23 @@ bormo record --stop     # остановить идущую запись из д
 * Плеер показывает первую видеодорожку.
   Переключить: в mpv - клавиша `_`, в VLC - меню "Видео - Видеодорожка".
 
-Экран пишет ffmpeg (в macOS - помощник bormo), а звук отдаёт bormo:
-из того же захвата, что у `bormo live` ([Фоновый процесс](#say-server)).
+Запись только звука bormo ведёт сам, ffmpeg для неё не нужен.
+Экран в Linux и Windows пишет ffmpeg, в macOS - сам bormo, а звук всегда
+даёт bormo: из того же захвата, что у `bormo live`
+([Фоновый процесс](#say-server)).
 Поэтому запись и расшифровка звонка слышат одно и то же, по одним часам.
 Если рабочий фоновый процесс упадёт, захват продолжится и запись не прервётся,
 а если пропадёт и захват,
 запись переключится на своё устройство и заполнит разрыв тишиной.
-Без фонового процесса (`BORMO_NO_SERVER=1`) звук пишется как раньше:
-в Linux - ffmpeg из PulseAudio, в Windows и macOS - bormo сам.
+Без фонового процесса (`BORMO_NO_SERVER=1`) запись сразу берёт звук со
+своих устройств.
 
 <a id="record-linux"></a>
 
 #### Linux
 
-Нужен пакет `ffmpeg`.
 Звук берётся из PulseAudio или PipeWire (`pipewire-pulse`).
+Для записи экрана нужен пакет `ffmpeg`.
 
 Экран в сеансе X11 пишется напрямую, нужен ещё `xrandr`
 (в Arch - `xorg-xrandr`, в Debian и Ubuntu - `x11-xserver-utils`).
@@ -684,7 +690,7 @@ bormo record --stop     # остановить идущую запись из д
 
 #### Windows
 
-Нужен ffmpeg, после установки - новое окно терминала:
+Для записи экрана нужен ffmpeg, после установки - новое окно терминала:
 
 ```powershell
 winget install Gyan.FFmpeg
@@ -704,8 +710,8 @@ winget install Gyan.FFmpeg
 #### macOS
 
 ffmpeg в macOS 12.3 и новее не нужен.
-Экран пишет помощник `bormotograf` через ScreenCaptureKit,
-а видео и звук в файл кодирует сам bormo (PyAV, H.264 и Opus).
+Экран снимает и сжимает помощник `bormotograf`
+(ScreenCaptureKit и VideoToolbox, H.264), звук - он же (Opus).
 В более старой macOS нужен ffmpeg (`brew install ffmpeg`),
 экран тогда пишет он, через AVFoundation.
 
@@ -1050,13 +1056,16 @@ bormo serve --stop       # остановить
 * Процесс сам выходит через 30 минут простоя,
   другое время - `BORMO_SERVE_IDLE` в минутах.
 * После обновления bormo первая команда сама перезапускает процесс новой версии.
+  Если прежний ещё слушают `chat`, `live` или `record`, она его не трогает и
+  работает со своим.
 * Процесс слушает только 127.0.0.1.
   Он принимает запросы только с ключом из `server.json` в каталоге
   `bormotograf`, этот файл доступен только его владельцу.
   Журнал - `server.log` там же.
   Если журнал больше 1 МБ, процесс при запуске обрезает его до последних 256 КБ.
-* Если фоновый процесс не запустился, команды работают без него.
-  `BORMO_NO_SERVER=1` - всегда без фонового процесса.
+* Если фоновый процесс не запустился, `say`, `chat` и `live` поднимают такой
+  же свой, со всеми ключами, и закрывают его вместе с собой.
+  `BORMO_NO_SERVER=1` - всегда без общего процесса.
 
 Фоновый процесс устроен из трёх частей:
 
@@ -1860,8 +1869,8 @@ bormo report --open --idea --title="..." --goal="..." --now="..."
 
 Ошибка:
 
-* Если команда bormo упала с ошибкой, которой не ждали (трассировка Python),
-  она записывается в `errors.log` в каталоге bormotograf, последние 20.
+* Если команда bormo упала с ошибкой, которой не ждали, она записывается в
+  `errors.log` в каталоге bormotograf, последние 20.
   bormo пишет, куда записал, и предлагает `bormo report`.
 * `bormo report` собирает отчёт в файл Markdown: версии bormo, помощника,
   Python и системы, фоновый процесс, устройства звука, какие модели
@@ -1935,89 +1944,76 @@ uv sync
 Помощник выходит вместе с bormo той же версии, только когда менялся,
 следующие выпуски bormo закрепляют его, пока он не изменится снова.
 
-* [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
-  команды и параметры.
-* [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
-  распознавание, нарезка потока на фразы.
-* [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
-  модели в помощнике: запуск, запросы, сбои.
-  Команды `recognize`, `voiceprint`, `synth` и отсев шума -
-  в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice),
-  расшифровка файла и записи звонка - там же, в `recording`.
-* [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
-  выбор голоса и движка, запись в файл.
-* [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
-  голоса Piper: их синтезирует помощник (`bormotograf synth`).
+* [cli](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/cli) -
+  команды и ключи, справка, `man`: командную строку разбирает помощник.
+  [cli.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/cli.py) -
+  точка входа, она его запускает.
+* [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command) -
+  команды bormo: что они печатают и чем заканчиваются, сообщение о новой
+  версии, журнал ошибок;
+  [record](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/record) -
+  запись звонка: вопросы и настройки, звук, экраны, портал Wayland, ffmpeg,
+  [stop.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/command/stop.rs) -
+  `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
+  [agents](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/agents) -
+  скилл и MCP-сервер в агентах,
+  [mcp](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/mcp) -
+  сам MCP-сервер `bormo mcp`: инструменты поверх команд bormo,
+  [update](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/update) -
+  установка новой версии через uv,
+  [report](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command/report) -
+  отчёт об ошибке и форма задачи;
+  [personal.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/personal.rs) -
+  что из отчёта убирается.
+* [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice) -
+  модели: команды `recognize`, `voiceprint`, `synth`, отсев шума;
+  [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording) -
+  расшифровка файла и записи звонка: дорожки, вычитание эха, отсев повторов.
+* [speakers](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/speakers) -
+  разметка по говорящим, справочник голосов, имена в расшифровке.
+* [files](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/files) -
+  чтение и запись файлов звука, запись Matroska для `record`.
+* [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client) -
+  фоновый процесс со стороны команд: найти, запустить, сменить после
+  обновления, остановить или поднять свой на время команды.
 * [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py) -
-  голоса Silero: свой процесс Python с torch, обмен как у Piper.
+  голоса Silero: свой процесс Python с torch, обмен как у Piper;
+  пакеты и модели ему ставит
+  [silero.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/silero.rs).
 * [speech.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speech.py) -
   подготовка текста к синтезу; правила чтения - в помощнике
   (`bormotograf speakable`,
   [text](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/text)).
 * [stress.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stress.py) -
   ударения RUAccent для Silero.
-* [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py) -
-  устройства, запись и ответ агента; делает всё это помощник: перечень -
-  `bormotograf devices`, какое взять - `device`
-  ([choose.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/choose.rs)),
-  запись - `mic`, ответ с отметками для отсева эха - `answer`
-  ([answer](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/answer)).
-* [remote.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/remote.py) -
+* [choose.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/choose.rs) -
+  какое устройство взять (`bormotograf device`).
+* [answer](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/answer) -
+  ответ агента с отметками, когда он звучал: по ним отсеивается эхо, а
+  расшифровка записи выбрасывает подсказки агента.
+* [remote.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/remote.rs) -
   звук другой машины (`--ssh`): микрофон с отметками её времени; помощника
   туда кладёт `bormotograf deliver`
   ([deliver.rs](https://github.com/mbutov/bormotograf/blob/main/native/bormotograf/src/deliver.rs)).
-* [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py) -
-  фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка.
 * [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve) -
-  он же изнутри: очереди озвучки и распознавания, подписки `chat` и `live`,
+  фоновый процесс изнутри: очереди озвучки и распознавания, подписки `chat` и `live`,
   рассылка фраз, отсев слов агента и собеседника из микрофона.
 * [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise) -
   сторож фонового процесса: перезапуск рабочего, процессы захвата,
   возврат микрофонов после сбоя.
-* [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/stopall.py) -
-  `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
-  [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/procs.py) - как узнать процесс bormo.
 * [ear](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/ear) -
   живой звук - фразами: нарезка по паузам, подавитель эха WebRTC AEC3,
   перебивание агента.
-* [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
-  отметки воспроизведения ответов, их ставит `bormotograf answer`: по ним
-  отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
-* [journal.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/journal.py) -
-  журнал звука: чтение того, что пишет процесс захвата, для записи звонка.
+* [journal](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/journal) -
+  журнал звука: его пишет процесс захвата, читают `ear` и запись звонка.
 * [microphone](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/microphone) -
   выключатель и громкость микрофона (`bormotograf input`): `say --mute-mic`,
-  `--mic-gain system` и возврат после сбоя;
-  [micvolume.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/micvolume.py) -
-  как к подстройке громкости обращаются `chat` и `live`.
-* [talk.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/talk.py) -
-  `chat` и `say`, очередь ответов.
-* [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py) -
-  расшифровка звонка.
-* [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py) -
-  распознавание файлов: подписи и вывод, сам файл разбирает помощник
-  ([recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording)):
-  дорожки, вычитание эха, отсев повторов;
-  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов, дорожки записи.
-* [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py) -
-  запись звонка через ffmpeg,
-  [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
-  в macOS без него.
-* [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py) -
-  разметка по говорящим, справочник голосов.
-* [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
-  MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
-* [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py) -
-  проверка новой версии и `bormo update`;
-  [uvtool.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/uvtool.py) - поиск uv и установка пакетов Silero.
-* [models.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/models.py) -
-  файлы моделей для остального кода; где они лежат, откуда скачиваются и что
-  с ними делать после загрузки, решает помощник (`bormotograf model`,
-  [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models)):
-  перечень моделей с закреплёнными версиями и суммами - `catalog.json`.
-* [config.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/config.py) -
-  настройки пользователя (`config.json`).
-* [native.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/native.py),
+  `--mic-gain system` и возврат после сбоя.
+* [models](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/models) -
+  модели (`bormotograf model`): где они лежат, откуда скачиваются и что с ними
+  делать после загрузки; перечень с закреплёнными версиями и суммами -
+  `catalog.json`.
+* [helper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/core/helper.py),
   [native](https://github.com/mbutov/bormotograf/tree/main/native) - помощник
   `bormotograf` на Rust (пакет `bormotograf-native`): то, что требует API
   системы: звук выхода в macOS 14.2+, экран в macOS 12.3+, микрофон,
@@ -2088,19 +2084,10 @@ openspec init --scope global --tools claude
 функций.
 Слои сверху вниз:
 
-* верх `bormotograf` - вход: `cli` (команды), `mcp` (MCP-сервер),
-  `clihelp`;
-* `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
-  `stopall`, `check`, `live`, `record`, `avrecord`, `talk`, `agentscan`;
-* `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`,
-  `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
-* `client` - клиент фонового процесса: `server`;
-* `system` - устройства и система: `audio`, `remote`, `native`, `journal`,
-  `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
-* `core` - основа: `models`, `config`, `pcm`, `programs`.
+* верх `bormotograf` - вход: `cli` (точка входа);
+* `voice` - голоса Silero: `speech`, `silero`, `stress`;
+* `core` - основа: `helper`.
 
-Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
-сверху вниз.
 Модули одного пакета могут импортировать друг друга, но не по кругу.
 Слои и запрет циклов записаны контрактами import-linter в `pyproject.toml`
 и проверяются в CI.
