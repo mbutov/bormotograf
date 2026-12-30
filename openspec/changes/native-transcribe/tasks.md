@@ -7,4 +7,4 @@
   записей звонка в разных комнатах, файлы tests/golden/audio, запись 33 минуты,
   разметка по голосам
 - [x] 1.4 docs/index.md, docs/changes.md; проверка - сборка сайта
-- [ ] 1.5 Проверка в Linux, macOS и Windows
+- [x] 1.5 Проверка в Linux, macOS и Windows
