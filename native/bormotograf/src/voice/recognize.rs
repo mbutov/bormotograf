@@ -10,26 +10,37 @@
 //! * `text N\n` и N байт текста UTF-8; пусто - в фразе нет слов или это выдумка модели на
 //!   шуме (noise.rs);
 //! * `error ПРИЧИНА\n` - фраза не распознана, можно присылать следующую.
+//!
+//! `file N\n` - расшифровать файл целиком, в recording/mod.rs.
 
 use std::io::{BufRead, Write};
 
-use super::exchange;
 use super::noise::is_noise;
 use super::options::Options;
 use super::sherpa::RATE;
 use super::sherpa::asr::{self, GigaAm, Heard};
 use super::sherpa::vad::{Silero, WINDOW};
+use super::split::{self, Heard as Part};
+use super::{exchange, recording};
 
-/// Кто слушает фразу.
-trait Ear {
+/// Кто слушает фразы и записи.
+pub trait Ear {
     fn hear(&self, samples: &[f32]) -> Result<Heard, String>;
     /// Сколько окон детектора заняты речью.
     fn speech_windows(&self, samples: &[f32]) -> Result<usize, String>;
+    /// Куски речи в записи, по ходу записи.
+    fn split(
+        &self,
+        sound: &[f32],
+        found: &mut dyn FnMut(Part) -> Result<(), String>,
+    ) -> Result<(), String>;
 }
 
 struct Models {
     asr: GigaAm,
     vad: Silero,
+    /// Библиотека и модель детектора: у записи он свой, vad сбрасывается на каждой фразе.
+    detector: (String, String),
 }
 
 impl Ear for Models {
@@ -48,6 +59,15 @@ impl Ear for Models {
         }
         self.vad.reset();
         Ok(count)
+    }
+
+    fn split(
+        &self,
+        sound: &[f32],
+        found: &mut dyn FnMut(Part) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let (library, model) = &self.detector;
+        split::split(&Silero::load(library, model)?, sound, found)
     }
 }
 
@@ -68,6 +88,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let models = Models {
         asr: GigaAm::load(&model)?,
         vad: Silero::load(&library, &vad)?,
+        detector: (library, vad),
     };
     serve(
         &models,
@@ -79,17 +100,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// Отвечать на запросы, пока не закроется stdin.
 fn serve(ear: &impl Ear, input: &mut impl BufRead, output: &mut impl Write) -> Result<(), String> {
     exchange::write_ready(output, RATE)?;
-    while let Some(samples) = exchange::read_phrase(input, "phrase")? {
-        match words(ear, &samples) {
-            Ok(text) => exchange::write_text(output, &text)?,
-            Err(reason) => exchange::write_error(output, &reason)?,
+    while let Some((name, size)) = exchange::read_header(input)? {
+        match name.as_str() {
+            "phrase" => match words(ear, &exchange::read_samples(input, size)?) {
+                Ok(text) => exchange::write_text(output, &text)?,
+                Err(reason) => exchange::write_error(output, &reason)?,
+            },
+            "file" => recording::serve(ear, size, input, output)?,
+            _ => return Err(exchange::wrong(&name)),
         }
     }
     Ok(())
 }
 
 /// Слова фразы; пусто - их нет.
-fn words(ear: &impl Ear, samples: &[f32]) -> Result<String, String> {
+pub fn words(ear: &impl Ear, samples: &[f32]) -> Result<String, String> {
     let heard = ear.hear(samples)?;
     if heard.text.is_empty() || is_noise(&heard.text, ear.speech_windows(samples)?, heard.log_prob)
     {
@@ -116,6 +141,14 @@ mod tests {
 
         fn speech_windows(&self, samples: &[f32]) -> Result<usize, String> {
             Ok(samples.len())
+        }
+
+        fn split(
+            &self,
+            _: &[f32],
+            _: &mut dyn FnMut(Part) -> Result<(), String>,
+        ) -> Result<(), String> {
+            Ok(())
         }
     }
 

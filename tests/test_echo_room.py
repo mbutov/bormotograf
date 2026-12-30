@@ -2,11 +2,10 @@
 
 Звучит "агент" (образец), микрофон слышит его эхо через модель комнаты: отзвук,
 искажения и полосу динамика, расхождение часов, шум. Пользователь говорит поверх.
-Проверяется обработка: WebRTC AEC3 (echo.EchoCanceller), решение о перебивании
-(помощник, ear/barge.rs) и очистка дорожки микрофона записи (echo.cancel_echo).
+Проверяется обработка: WebRTC AEC3 (помощник, voice/echo.rs), решение о перебивании
+(помощник, ear/barge.rs) и очистка дорожки микрофона записи (voice/recording).
 """
 
-import contextlib
 import tempfile
 import time
 import unittest
@@ -14,8 +13,9 @@ import unittest
 import numpy as np
 
 from bormotograf.service.ear import Ear
-from bormotograf.voice import echo, stt
+from bormotograf.voice import stt
 from tests import journalwriter
+from tests.canceller import cancelled, recording
 from tests.room import ROOMS, Room
 from tests.test_hub import voiced
 
@@ -48,12 +48,6 @@ def kept_db(out, near, a_b, max_lag_s=0.03):
     o = out[a - lag:b + lag].astype(np.float64)
     best = np.max(np.abs(np.correlate(o, n, "valid")))
     return 20 * np.log10(best / np.dot(n, n) + 1e-9)
-
-
-def cancelled(raw, ref):
-    """Микрофон после нового подавителя."""
-    with contextlib.closing(echo.EchoCanceller()) as canceller:
-        return canceller.process(raw, ref)
 
 
 def barge_in(raw, ref):
@@ -173,14 +167,12 @@ class RecordingRoomTest(unittest.TestCase):
 
     def test_cancel_echo(self):
         """Короткая запись: пользователь сказал одну фразу поверх собеседника."""
-        from bormotograf.voice.echo import cancel_echo
-
         out, near = agent(), user()
         for name, room in ROOMS.items():
             if room.coupling > 0.3:
                 continue  # эхо громче пользователя - AEC3 глушит и его, test_loud_echo_user_barge_in
             with self.subTest(name):
-                clean = cancel_echo(room.mic(out, near), out)
+                clean = recording(room.mic(out, near), out)
                 raw = room.mic(out)
                 self.assertLess(stt.level_db(span(clean, ECHO_ONLY)), stt.level_db(span(raw, ECHO_ONLY)) - 10)
                 self.assertGreater(kept_db(clean, near, USER_SPAN), -6)
@@ -188,8 +180,6 @@ class RecordingRoomTest(unittest.TestCase):
     def test_cancel_echo_double_talk(self):
         """Пользователь говорит поверх собеседника каждые 1.5 с: по громкости эхо не отличить
         от наушников, подавитель всё равно вычитает его (#122) и голос сохраняет с первой фразы."""
-        from bormotograf.voice.echo import cancel_echo
-
         total = 12.0
         out = voiced(list(np.arange(0.0, total - 0.5, 0.6)), total, 120, seed=4)
         starts = list(np.arange(0.5, total - 0.6, 1.5))
@@ -198,7 +188,7 @@ class RecordingRoomTest(unittest.TestCase):
             if room.coupling > 0.3:
                 continue
             with self.subTest(name):
-                clean = cancel_echo(room.mic(out, near), out)
+                clean = recording(room.mic(out, near), out)
                 raw = room.mic(out)
                 for t in starts:
                     self.assertGreater(kept_db(clean, near, (t + 0.1, t + 0.55)), -6, t)
@@ -207,12 +197,10 @@ class RecordingRoomTest(unittest.TestCase):
 
     def test_headphones(self):
         """Наушники: эха нет, голос пользователя не тронут с первой фразы."""
-        from bormotograf.voice.echo import cancel_echo
-
         out = agent()
         starts = [0.3, 1.8, 4.0]
         near = voiced(starts, AGENT_S, 210, level=0.15, seed=5)
-        clean = cancel_echo(Room(coupling=0.0).mic(out, near), out)
+        clean = recording(Room(coupling=0.0).mic(out, near), out)
         for t in starts:
             self.assertGreater(kept_db(clean, near, (t + 0.1, t + 0.55)), -4, t)
 

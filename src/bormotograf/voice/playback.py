@@ -115,12 +115,6 @@ def playback_between(start, end, host=None):
     return found
 
 
-def overlaps_playback(start, end, intervals):
-    """Фраза больше чем наполовину пришлась на воспроизведение (с запасом на задержку звука)."""
-    overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in intervals)
-    return overlap > (end - start) / 2
-
-
 def is_echo(start, end, host=ANY_HOST):
     """Фраза больше чем наполовину пришлась на ответ, звучавший на машине host."""
     overlap = sum(max(0.0, min(end, p_end + TAIL) - max(start, p_start + LEAD)) for p_start, p_end in _playback(host))

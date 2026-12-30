@@ -1,8 +1,8 @@
 """Распознавание файлов: `bormo transcribe ФАЙЛ...`.
 
-Любой формат, который читает ffmpeg (через PyAV, ставить ffmpeg не надо):
-голосовые (ogg, m4a, mp3), записи встреч (wav, mkv, mp4). Длинная запись
-режется на фразы детектором речи, каждая строка - "[ЧЧ:ММ:СС] текст".
+Голосовые (ogg, m4a, mp3), записи встреч (wav, mkv, mp4). Файл читает, режет на
+фразы и распознаёт помощник (native/bormotograf/src/voice/recording), здесь -
+подписи и вывод: каждая строка - "[ЧЧ:ММ:СС] текст".
 
 С --speakers строки - "[ЧЧ:ММ:СС] Кто: текст" (см. speakers.py), расшифровка
 пишется в <запись>.txt (или -o): её потом правит `bormo name`.
@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import audiofile, echo, stt
+from . import audiofile, stt
 
 
 def stamp(seconds):
@@ -59,14 +59,17 @@ class Report:
         self.clear()
         print(f"# {text}", file=self.stream, flush=True)
 
+    note = stage  # предупреждение: файл оборван
+
     def part(self, done_s, total_s):
-        """Разобрано done_s из total_s секунд записи."""
+        """Разобрано done_s из total_s секунд записи; total_s 0 - сколько всего, неизвестно."""
         now = time.monotonic()
         if not self.tty or now - self.shown < self.INTERVAL_S:
             return
         self.shown = now
-        percent = int(100 * done_s / total_s) if total_s else 100
-        text = f"#   {stamp(done_s)} из {stamp(total_s)} ({percent}%)"
+        text = f"#   {stamp(done_s)}"
+        if total_s:
+            text += f" из {stamp(total_s)} ({min(int(100 * done_s / total_s), 100)}%)"
         self.stream.write("\r" + text + " " * max(len(self.line) - len(text), 0))
         self.stream.flush()
         self.line = text
@@ -84,6 +87,9 @@ class Quiet:
     def stage(self, text):
         pass
 
+    def note(self, text):
+        print(f"# {text}", file=sys.stderr, flush=True)
+
     def part(self, done_s, total_s):
         pass
 
@@ -92,46 +98,6 @@ class Quiet:
 
 
 QUIET = Quiet()
-
-
-def phrases(samples, recognize, report=QUIET, what="распознавание"):
-    """[(начало, конец, текст)] по фразам."""
-    total = len(samples) / stt.RATE
-    report.stage(f"{what}: {stamp(total)} записи")
-    found = []
-    for start, segment in stt.split(samples):
-        report.part(start, total)
-        text = recognize(segment)
-        if text:
-            found.append((start, start + len(segment) / stt.RATE, text))
-    report.clear()
-    return found
-
-
-def by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report=QUIET, said=()):
-    """Запись с дорожками микрофона и собеседников: [(начало, кто, текст)].
-
-    said - [(начало, конец)] подсказок агента от начала записи: их голос - на дорожке собеседников
-    (там всё, что играет на выходе), такие фразы выбрасываются (#144).
-    """
-    from .playback import overlaps_playback
-
-    mic = audiofile.decode(path, titles.index(audiofile.MIC_TRACK))
-    out = audiofile.decode(path, titles.index(audiofile.THEM_TRACK))
-    heard = phrases(out, recognize, report, "распознавание собеседников")
-    theirs = [p for p in heard if not overlaps_playback(p[0], p[1], said)]
-    report.stage("подавление эха")
-    mic = echo.cancel_echo(mic, out)
-    # отсев эха - по всему, что звучало, и подсказкам тоже: без наушников микрофон слышит и их
-    mine = echo.drop_echo(phrases(mic, recognize, report, "распознавание микрофона"), heard, mic, out)
-    if speakers:
-        from .speakers import label
-
-        report.stage("разметка по голосам")
-        labeled = label(theirs, out, key, num_speakers)
-    else:
-        labeled = [(start, them, text) for start, _, text in theirs]
-    return sorted([(start, me, text) for start, _, text in mine] + labeled, key=lambda p: p[0])
 
 
 def in_server(path, me, them, said=()):
@@ -164,24 +130,24 @@ def in_server(path, me, them, said=()):
             raise SystemExit(str(e).replace(str(copy), str(path))) from None
 
 
-def labeled_phrases(path, recognize, speakers=False, num_speakers=0, key="", me="я", them="собеседник",
+def labeled_phrases(path, recognizer, speakers=False, num_speakers=0, key="", me="я", them="собеседник",
                     report=QUIET, said=()):
-    """[(начало, кто или None, текст)] для одного файла."""
-    path = Path(path)
-    titles = audiofile.track_titles(path)
-    if not titles:  # запись экрана без звука: иначе - IndexError из декодера
-        raise SystemExit(f"в файле {path} нет звуковой дорожки")
-    report.stage(f"чтение {path.name}")
-    if audiofile.MIC_TRACK in titles and audiofile.THEM_TRACK in titles:
-        return by_tracks(path, titles, recognize, speakers, num_speakers, key, me, them, report, said)
-    samples = audiofile.load(path)
-    found = phrases(samples, recognize, report)
-    if speakers:
-        from .speakers import label
+    """[(начало, кто или None, текст)] для одного файла; не звук и не видео - audiofile.Unreadable.
 
-        report.stage("разметка по голосам")
-        return label(found, samples, key, num_speakers)
-    return [(start, None, text) for start, _, text in found]
+    said - [(начало, конец)] подсказок агента от начала записи.
+    """
+    report.stage(f"чтение {Path(path).name}")
+    found = recognizer.file(path, report, said)
+    if not speakers:
+        who = {"mic": me, "out": them}
+        return [(start, who.get(track), text) for start, _, text, track in found]
+    from .speakers import label
+
+    report.stage("разметка по голосам")
+    mine = [(start, me, text) for start, _, text, track in found if track == "mic"]
+    others = [(start, end, text) for start, end, text, track in found if track != "mic"]
+    labeled = label(others, audiofile.voices(path), key, num_speakers)
+    return sorted(mine + labeled, key=lambda p: p[0])
 
 
 def free_path(path):

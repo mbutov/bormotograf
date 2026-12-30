@@ -10,6 +10,10 @@
 //! * `clean M\n` и M отсчётов: микрофон без эха, M - половина N;
 //! * `error ПРИЧИНА\n`.
 //!
+//! `recording N\n` вместо `phrase` - запись целиком, любой длины, своим подавителем: так же
+//! очищает микрофон расшифровка файла (recording/mod.rs), а команда нужна, чтобы проверить его в
+//! разных комнатах (tests/test_echo_room.py).
+//!
 //! Подавитель - крейт sonora, перенос обработки звука WebRTC на Rust: без библиотек C++.
 
 use std::io::{BufRead, Write};
@@ -19,8 +23,13 @@ use sonora::{AudioProcessing, Config, StreamConfig};
 
 use super::exchange;
 use super::options::Options;
+use crate::ear::level::sound_db;
 
 const RATE: u32 = 16000;
+/// Подавитель сначала проходит столько записи вхолостую: узнаёт путь эха (#122).
+const WARM_FRAMES: usize = 1000;
+/// Собеседник тише, дБ, - вычитать нечего.
+const QUIET_DB: f64 = -50.0;
 /// Подавитель работает кадрами по 10 мс.
 pub const FRAME: usize = 160;
 
@@ -41,14 +50,67 @@ fn serve(
     output: &mut impl Write,
 ) -> Result<(), String> {
     exchange::write_ready(output, FRAME)?;
-    while let Some(sound) = exchange::read_phrase(input, "phrase")? {
+    while let Some((name, count)) = exchange::read_header(input)? {
+        let sound = exchange::read_samples(input, count)?;
         let (mic, speaker) = sound.split_at(sound.len() / 2);
-        match canceller.clean(mic, speaker) {
+        let clean = match name.as_str() {
+            "phrase" => canceller.clean(mic, speaker),
+            "recording" => clean_recording(mic.to_vec(), speaker, &mut |_| Ok(())),
+            _ => return Err(exchange::wrong(&name)),
+        };
+        match clean {
             Ok(clean) => exchange::write_samples(output, "clean", &clean)?,
             Err(reason) => exchange::write_error(output, &reason)?,
         }
     }
     Ok(())
+}
+
+/// Дорожка микрофона записи звонка без звука собеседников из динамиков; heard - сколько
+/// отсчётов уже разобрано.
+///
+/// Дорожки идут по одним часам. Без этого речь пользователя, звучавшая поверх эха, пропадала
+/// вместе с ним: фраза целиком повторяет громкость выхода и отсеивается как эхо.
+///
+/// Подавитель - всегда, когда собеседник звучит: есть ли эхо, по громкости не понять - в гулкой
+/// комнате и когда пользователь часто говорит поверх собеседника, огибающие эха и наушников почти
+/// одинаковы (#122). Сначала он проходит начало записи вхолостую: пока он не узнал путь эха, он
+/// глушит и пользователя - в наушниках первые фразы целиком.
+pub fn clean_recording(
+    mut mic: Vec<f32>,
+    speaker: &[f32],
+    heard: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<Vec<f32>, String> {
+    if sound_db(speaker) <= QUIET_DB {
+        return Ok(mic);
+    }
+    let length = mic.len();
+    mic.resize(length.next_multiple_of(FRAME), 0.0);
+    let mut canceller = Canceller::new();
+    let speaker = |k: usize| padded(speaker.get(k * FRAME..).unwrap_or_default());
+    for (k, frame) in mic
+        .as_chunks::<FRAME>()
+        .0
+        .iter()
+        .take(WARM_FRAMES)
+        .enumerate()
+    {
+        canceller.clean_frame(frame, &speaker(k))?;
+    }
+    for (k, frame) in mic.as_chunks_mut::<FRAME>().0.iter_mut().enumerate() {
+        *frame = canceller.clean_frame(frame, &speaker(k))?;
+        heard((k + 1) * FRAME)?;
+    }
+    mic.truncate(length);
+    Ok(mic)
+}
+
+/// Первый кадр звука; короче кадра - с тишиной в конце.
+fn padded(sound: &[f32]) -> [f32; FRAME] {
+    let mut frame = [0.0; FRAME];
+    let count = sound.len().min(FRAME);
+    frame[..count].copy_from_slice(&sound[..count]);
+    frame
 }
 
 pub struct Canceller {
@@ -82,22 +144,26 @@ impl Canceller {
             ));
         }
         let mut clean = Vec::with_capacity(mic.len());
-        let mut out = [0.0; FRAME];
-        for (mic, speaker) in mic
-            .as_chunks::<FRAME>()
-            .0
-            .iter()
-            .zip(speaker.as_chunks::<FRAME>().0)
-        {
-            self.processing
-                .process_render_f32(&[&in_range(speaker)], &mut [&mut out])
-                .map_err(|e| format!("звук динамиков: {e}"))?;
-            self.processing
-                .process_capture_f32(&[&in_range(mic)], &mut [&mut out])
-                .map_err(|e| format!("микрофон: {e}"))?;
-            clean.extend_from_slice(&out);
+        let (mic, speaker) = (mic.as_chunks().0, speaker.as_chunks().0);
+        for (mic, speaker) in mic.iter().zip(speaker) {
+            clean.extend_from_slice(&self.clean_frame(mic, speaker)?);
         }
         Ok(clean)
+    }
+
+    fn clean_frame(
+        &mut self,
+        mic: &[f32; FRAME],
+        speaker: &[f32; FRAME],
+    ) -> Result<[f32; FRAME], String> {
+        let mut out = [0.0; FRAME];
+        self.processing
+            .process_render_f32(&[&in_range(speaker)], &mut [&mut out])
+            .map_err(|e| format!("звук динамиков: {e}"))?;
+        self.processing
+            .process_capture_f32(&[&in_range(mic)], &mut [&mut out])
+            .map_err(|e| format!("микрофон: {e}"))?;
+        Ok(out)
     }
 }
 
@@ -137,6 +203,34 @@ mod tests {
         assert_eq!(clean.len(), mic.len());
         let last = mic.len() - RATE as usize;
         assert!(power(&clean[last..]) < power(&mic[last..]) / 100.0);
+    }
+
+    #[test]
+    fn recording_of_any_length() {
+        let speaker = noise(RATE as usize * SECONDS);
+        let mut mic = vec![0.0; DELAY];
+        mic.extend(speaker.iter().map(|x| x * 0.2));
+        mic.truncate(speaker.len() - 77);
+        let mut last = 0;
+        let clean = clean_recording(
+            mic.clone(),
+            &speaker[..speaker.len() - 1000],
+            &mut |heard| {
+                last = heard;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(clean.len(), mic.len());
+        assert_eq!(last, mic.len().next_multiple_of(FRAME));
+        // подавитель уже знает путь эха: его нет с первой секунды
+        let first = DELAY..RATE as usize;
+        assert!(power(&clean[first.clone()]) < power(&mic[first]) / 100.0);
+        let quiet = vec![0.0; mic.len()];
+        for silent in [&quiet[..], &[]] {
+            let same = clean_recording(mic.clone(), silent, &mut |_| Ok(())).unwrap();
+            assert_eq!(same, mic);
+        }
     }
 
     #[test]

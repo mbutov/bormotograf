@@ -1940,8 +1940,9 @@ uv sync
   распознавание, нарезка потока на фразы.
 * [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
   модели в помощнике: запуск, запросы, сбои.
-  Команды `recognize`, `split`, `voiceprint`, `synth` и отсев шума -
-  в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice).
+  Команды `recognize`, `voiceprint`, `synth` и отсев шума -
+  в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice),
+  расшифровка файла и записи звонка - там же, в `recording`.
 * [tts.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/tts.py) -
   выбор голоса и движка, запись в файл.
 * [piper.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/piper.py) -
@@ -1984,8 +1985,7 @@ uv sync
   [ear.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/ear.py) -
   как к нему обращается рабочий процесс.
 * [echo.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/echo.py) -
-  эхо: сыгранное агентом и его слова в микрофоне, эхо собеседника на дорожках
-  записи.
+  эхо ответа агента: что и когда он сыграл, его слова в микрофоне.
 * [playback.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/playback.py) -
   отметки воспроизведения ответов, их ставит `bormotograf answer`: по ним
   отсеивается эхо, а расшифровка записи выбрасывает подсказки агента.
@@ -2001,7 +2001,9 @@ uv sync
 * [live.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/live.py) -
   расшифровка звонка.
 * [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py) -
-  распознавание файлов, запись по дорожкам, отсев эха;
+  распознавание файлов: подписи и вывод, сам файл разбирает помощник
+  ([recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording)):
+  дорожки, вычитание эха, отсев повторов;
   [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов, дорожки записи.
 * [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py) -
   запись звонка через ffmpeg,

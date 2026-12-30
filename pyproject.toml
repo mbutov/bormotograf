@@ -129,9 +129,8 @@ containers = ["bormotograf.voice"]
 layers = [
     "transcribe",
     "speakers : tts : playback : echo : micvolume",
-    "audiofile",
     "stt : speech : piper",
-    "engine",
+    "audiofile : engine",
 ]
 
 [[tool.importlinter.contracts]]

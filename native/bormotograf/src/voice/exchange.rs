@@ -23,18 +23,26 @@ pub fn read_bytes(input: &mut impl BufRead, size: usize) -> Result<Vec<u8>, Stri
     Ok(bytes)
 }
 
-/// Следующая фраза запросом `ИМЯ N\n` и N отсчётов float32 (little-endian); None - stdin закрыт.
-pub fn read_phrase(input: &mut impl BufRead, name: &str) -> Result<Option<Vec<f32>>, String> {
+/// Следующий заголовок `ИМЯ N\n`: имя запроса и сколько данных за ним; None - stdin закрыт.
+pub fn read_header(input: &mut impl BufRead) -> Result<Option<(String, usize)>, String> {
     let Some(line) = read_line(input)? else {
         return Ok(None);
     };
-    let count: usize = line
+    let (name, size) = line
         .trim_end()
-        .strip_prefix(name)
-        .and_then(|rest| rest.strip_prefix(' '))
-        .and_then(|count| count.parse().ok())
+        .split_once(' ')
         .ok_or_else(|| wrong(&line))?;
-    read_samples(input, count).map(Some)
+    let size = size.parse().map_err(|_| wrong(&line))?;
+    Ok(Some((name.to_string(), size)))
+}
+
+/// Следующая фраза запросом `ИМЯ N\n` и N отсчётов float32 (little-endian); None - stdin закрыт.
+pub fn read_phrase(input: &mut impl BufRead, name: &str) -> Result<Option<Vec<f32>>, String> {
+    match read_header(input)? {
+        None => Ok(None),
+        Some((found, count)) if found == name => read_samples(input, count).map(Some),
+        Some((found, count)) => Err(wrong(&format!("{found} {count}"))),
+    }
 }
 
 /// Ровно count отсчётов float32 (little-endian).

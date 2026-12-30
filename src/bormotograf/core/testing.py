@@ -50,6 +50,10 @@ class Recognizer:
     def __call__(self, samples):
         return f"фраза {len(samples) / 16000:.1f}"
 
+    def file(self, path, report, said=()):
+        """Файл - одна фраза с его именем, звук не читается."""
+        return [(0.0, 1.0, f"файл {Path(path).name}", None)]
+
 
 class Synth:
     rate = 16000

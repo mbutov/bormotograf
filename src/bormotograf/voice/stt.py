@@ -1,8 +1,8 @@
 """Распознавание русской речи: GigaAM v4 через sherpa-onnx, в помощнике (engine.py).
 
 Recognizer распознаёт одну фразу (float32, 16 кГц, моно) за доли секунды.
-Segmenter режет живой поток на фразы по паузам. Для файлов - split(): нарезка
-детектором речи Silero.
+Файл целиком - Recognizer.file: на фразы его режет детектор речи Silero, тоже в
+помощнике. Segmenter режет живой поток на фразы по паузам.
 
 Тихий микрофон (гарнитура на столе, массив микрофонов ноутбука на низкой
 громкости) даёт речь тише -50 дБ. Нарезчик микрофона (gain=True) подбирает
@@ -11,13 +11,15 @@ Segmenter режет живой поток на фразы по паузам. Д
 уровня. Звук в записи и в журнале не меняется.
 """
 
+import json
+import os
 import time
 
 import numpy as np
 
 from ..core import models
 from ..core.pcm import FRAME, RATE
-from . import engine
+from . import audiofile, engine
 
 SPEECH_FLOOR_DB = -50.0  # нижняя граница порога речи без усиления: ровная тишина и тихий фон - не фразы
 GAIN_TARGET_DB = -26.0  # громкие кадры речи после усиления
@@ -42,6 +44,18 @@ class Recognizer:
     def __call__(self, audio):
         return self.engine.text(*engine.phrase(audio))
 
+    def file(self, path, report, said=()):
+        """Фразы файла: [(начало, конец, текст, дорожка)]; дорожка - "mic" или "out" у записи звонка, иначе None.
+
+        report - ход работы (transcribe.Report); said - [(начало, конец)] подсказок агента от начала
+        записи: на дорожке собеседников их голос - не реплики (#144). Файл не читается - Unreadable.
+        """
+        request = json.dumps({"said": [list(span) for span in said]}).encode() + b"\n" + os.fsencode(path)
+        progress = {"stage": report.stage, "note": report.note,
+                    "part": lambda value: report.part(*map(float, value.split()))}
+        answer = self.engine.text(f"file {len(request)}", request, progress, {"unreadable": audiofile.Unreadable})
+        return [(p["start"], p["end"], p["text"], p["track"]) for p in json.loads(answer)["phrases"]]
+
 
 def local_recognizer(model=None):
     """Модель распознавания в этом процессе; с BORMO_TEST_MODELS - подмена без модели (core/testing.py)."""
@@ -55,18 +69,6 @@ def recognizer(asr=None):
     from ..client import server
 
     return server.RemoteRecognizer(lambda: local_recognizer(asr), asr)
-
-
-def split(audio):
-    """Нарезка записи на фразы детектором речи: (начало, с; звук) по одной, по ходу записи.
-
-    По одной, а не списком: звук всех фраз сразу - ещё половина записи в памяти.
-    """
-    for line in engine.lines(engine.command("split", vad=models.vad()), audio, "детектор речи"):
-        start, length = map(int, line.split())
-        piece = np.asarray(audio[start:start + length], dtype=np.float32)
-        # последнее окно детектора дополнено тишиной, и речь в нём кончается позже записи
-        yield start / RATE, np.pad(piece, (0, length - len(piece)))
 
 
 def level_db(frame):

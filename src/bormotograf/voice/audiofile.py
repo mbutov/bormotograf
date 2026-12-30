@@ -7,13 +7,12 @@ ogg, opus, m4a, aac, mp3, wav, flac, mp4, mkv, webm.
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 
 import numpy as np
 
+from ..core.pcm import RATE
 from ..system import native
-from . import stt
 
 # дорожки записи `bormo record`
 MIC_TRACK = "микрофон"
@@ -34,22 +33,20 @@ class Unreadable(Exception):
 
 
 def decode(path, index):
-    """Дорожка index файла: float32, 16 кГц, моно.
+    """Дорожка index файла: float32, 16 кГц, моно. Файл оборван - звук до обрыва.
 
     Звук пишется сразу в один массив по длительности из заголовка: список кусков и
     их склейка держали бы в памяти три копии записи (#216).
     """
     seconds = duration(path) or DECODE_GUESS_S  # и проверка, что файл есть
-    audio = Growing(int((seconds + 1) * stt.RATE))
-    cmd = [helper(), "decode", str(path), "--track", str(index), "--rate", str(stt.RATE)]
+    audio = Growing(int((seconds + 1) * RATE))
+    cmd = [helper(), "decode", str(path), "--track", str(index), "--rate", str(RATE)]
     with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as proc:
         while chunk := proc.stdout.read(READ_BYTES):
             audio.add(np.frombuffer(chunk, dtype="<f4"))
         errors = proc.stderr.read().decode("utf-8", "replace")
     check(proc.returncode, errors, path)
-    for line in errors.splitlines():  # файл оборван: звук до обрыва, сказать об этом
-        print(f"# {line.removeprefix(HELPER_PREFIX)}", file=sys.stderr, flush=True)
     return audio.samples()
 
 
@@ -114,6 +111,14 @@ def load(path):
     for track in tracks:
         mixed[: len(track)] += track
     return np.clip(mixed, -1, 1)
+
+
+def voices(path):
+    """Звук, по которому голоса разделяют на говорящих: у записи звонка - дорожка собеседников."""
+    titles = track_titles(path)
+    if MIC_TRACK in titles and THEM_TRACK in titles:
+        return decode(path, titles.index(THEM_TRACK))
+    return load(path)
 
 
 def duration(path):

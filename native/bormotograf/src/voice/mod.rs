@@ -4,8 +4,7 @@
 //! Каждая команда загружает модель один раз и отвечает на запросы, пока открыт stdin:
 //!
 //! * `synth` - текст вслух голосом Piper (synth.rs);
-//! * `recognize` - слова фразы (recognize.rs);
-//! * `split` - где в записи речь (split.rs);
+//! * `recognize` - слова фразы (recognize.rs) и файла целиком (recording/mod.rs);
 //! * `voiceprint` - отпечаток голоса (voiceprint.rs).
 //!
 //! Без модели, но с тем же обменом - `echo`: микрофон без звука динамиков (echo.rs).
@@ -19,7 +18,8 @@ pub mod exchange;
 mod noise;
 pub mod options;
 pub mod recognize;
+mod recording;
 mod sherpa;
-pub mod split;
+mod split;
 pub mod synth;
 pub mod voiceprint;

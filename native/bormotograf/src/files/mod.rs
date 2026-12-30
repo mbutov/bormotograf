@@ -18,7 +18,7 @@ mod matroska;
 mod mp3;
 mod mp4;
 mod opus;
-mod read;
+pub mod read;
 pub mod resample;
 mod write;
 
@@ -45,6 +45,18 @@ impl FileError {
     const UNREADABLE: u8 = 3;
     const NO_AUDIO: u8 = 4;
 
+    /// Причина без имени файла, если дело в самом файле: он не читается или в нём нет звука.
+    pub fn about_file(&self, path: &Path) -> Option<&str> {
+        let prefix = format!("{}: ", path.display());
+        [Self::UNREADABLE, Self::NO_AUDIO]
+            .contains(&self.code)
+            .then(|| self.message.strip_prefix(&prefix).unwrap_or(&self.message))
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
     fn usage(message: String) -> Self {
         Self {
             code: Self::USAGE,
@@ -68,7 +80,7 @@ impl FileError {
         }
     }
 
-    fn no_audio(path: &Path, index: usize) -> Self {
+    pub fn no_audio(path: &Path, index: usize) -> Self {
         let message = if index == 0 {
             format!("{}: нет звуковой дорожки", path.display())
         } else {
@@ -222,7 +234,7 @@ fn decode(args: &[String]) -> Result<(), FileError> {
 }
 
 /// ЧЧ:ММ:СС.
-fn clock(seconds: u64) -> String {
+pub fn clock(seconds: u64) -> String {
     format!(
         "{:02}:{:02}:{:02}",
         seconds / SECONDS_PER_HOUR,

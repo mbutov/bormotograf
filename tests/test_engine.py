@@ -3,7 +3,6 @@
 import re
 import sys
 import textwrap
-import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -12,7 +11,7 @@ from unittest import mock
 import numpy as np
 
 from bormotograf.core import helper
-from bormotograf.voice import engine, stt
+from bormotograf.voice import audiofile, engine, stt
 
 ROOT = Path(__file__).resolve().parent.parent
 FAKE = textwrap.dedent("""
@@ -105,36 +104,76 @@ class RecognizerTest(unittest.TestCase):
         self.assertEqual(recognize(np.zeros(0, dtype=np.float32)), "")
 
 
-class SplitTest(unittest.TestCase):
-    """Запись - в stdin помощника целиком, куски речи - по одному."""
+FILE = textwrap.dedent("""
+    import json, sys, time
+    read, out = sys.stdin.buffer, sys.stdout.buffer
+    def say(line):
+        out.write((line + "\\n").encode()); out.flush()
+    say("ready 16000")
+    while line := read.readline():
+        said, name = read.read(int(line.split()[1])).decode().split("\\n")
+        if name == "экран.mkv":
+            say("unreadable нет звуковой дорожки")
+            continue
+        say("stage распознавание")
+        for k in range(3 if name != "завис.ogg" else 1):
+            time.sleep(0.2)
+            say(f"part {k * 10} 30.5")
+        if name == "завис.ogg":
+            read.read()
+        say("note файл оборван")
+        found = [{"start": 0.5, "end": 1, "text": f"{name} {said}", "track": "mic"}]
+        answer = json.dumps({"phrases": found}, ensure_ascii=False).encode()
+        say(f"text {len(answer)}")
+        out.write(answer); out.flush()
+""")
 
-    def split(self, script, audio):
-        with (mock.patch.object(engine, "command", return_value=[sys.executable, "-c", script]),
+
+class FileTest(unittest.TestCase):
+    """Файл целиком: пока он разбирается, помощник пишет о ходе работы."""
+
+    def setUp(self):
+        with (mock.patch.object(engine, "command", return_value=[sys.executable, "-c", FILE]),
               mock.patch.object(stt, "models")):
-            yield from stt.split(audio)
+            self.recognizer = stt.Recognizer()
+        self.addCleanup(self.recognizer.engine.close)
+        self.report = mock.Mock()
 
-    def test_pieces_of_recording(self):
-        audio = np.arange(1, 16001, dtype=np.float32)
-        script = "import sys; n = len(sys.stdin.buffer.read()) // 4; print(0, 3); print(n - 2, 4)"
-        (first, sound), (last, tail) = self.split(script, audio)
-        self.assertEqual((first, last), (0, 15998 / 16000))
-        np.testing.assert_array_equal(sound, [1, 2, 3])
-        np.testing.assert_array_equal(tail, [15999, 16000, 0, 0])  # дополнено тишиной
+    def file(self, name, said=()):
+        return self.recognizer.file(name, self.report, said)
 
-    def test_reader_stopped_early(self):
-        """Распознавание упало посреди записи: помощник не остаётся работать."""
-        script = "import time; print(0, 1, flush=True); time.sleep(60)"
-        pieces = self.split(script, np.zeros(1 << 20, dtype=np.float32))
-        next(pieces)
-        started = time.monotonic()
-        pieces.close()  # ждёт выхода помощника
-        self.assertLess(time.monotonic() - started, 30)
+    def test_phrases_and_progress(self):
+        """Срок ответа - от последней строки: долгая запись не "зависла"."""
+        with mock.patch.object(self.recognizer.engine, "answer_s", 0.5):
+            found = self.file("звонок.mkv", [(1.0, 2.5)])
+        self.assertEqual(found, [(0.5, 1, 'звонок.mkv {"said": [[1.0, 2.5]]}', "mic")])
+        self.assertEqual(self.report.mock_calls, [
+            mock.call.stage("распознавание"), mock.call.part(0.0, 30.5), mock.call.part(10.0, 30.5),
+            mock.call.part(20.0, 30.5), mock.call.note("файл оборван")])
 
-    def test_failure_names_reason(self):
-        script = "import sys; sys.stderr.buffer.write('помощник: нет модели\\n'.encode()); sys.exit(1)"
-        with self.assertRaises(SystemExit) as stop:
-            list(self.split(script, np.zeros(1 << 20, dtype=np.float32)))
-        self.assertEqual(str(stop.exception), "детектор речи: нет модели")
+    def test_hung_after_progress(self):
+        with mock.patch.object(self.recognizer.engine, "answer_s", 0.5), self.assertRaises(SystemExit) as stop:
+            self.file("завис.ogg")
+        self.assertIn("распознавание: модель не ответила", str(stop.exception))
+        self.assertEqual(len(self.file("дальше.ogg")), 1)
+
+    def test_unreadable_file_keeps_model(self):
+        proc = self.recognizer.engine.proc
+        with self.assertRaises(audiofile.Unreadable) as failure:
+            self.file("экран.mkv")
+        self.assertEqual(str(failure.exception), "нет звуковой дорожки")
+        self.assertEqual(len(self.file("дальше.ogg")), 1)
+        self.assertIs(self.recognizer.engine.proc, proc)
+
+    def test_interrupted_by_user(self):
+        """Ctrl+C посреди записи: помощник её не доделывает."""
+        proc = self.recognizer.engine.proc
+        self.report.part.side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            self.file("звонок.mkv")
+        self.assertIsNotNone(proc.returncode)
+        self.report.part.side_effect = None
+        self.assertEqual(len(self.file("дальше.ogg")), 1)
 
 
 class LibraryTest(unittest.TestCase):

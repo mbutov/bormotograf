@@ -1,7 +1,5 @@
 """Модели sherpa-onnx в помощнике: синтез, распознавание, отпечатки голоса (#233, #234).
 
-Тем же обменом (Engine) пользуется подавитель эха (echo.py), только без модели.
-
 Помощник (native/bormotograf/src/voice) загружает модель один раз и отвечает на запросы, пока
 открыт его stdin. Модель считает библиотека sherpa-onnx: помощник открывает её файл из пакета
 sherpa-onnx-core, в сам помощник она не входит. Silero тем же обменом отвечает процесс Python (silero.py).
@@ -26,7 +24,6 @@ LINUX_LIBRARY = "libsherpa-onnx-c-api.so"
 CLOSE_S = 5
 ANSWER_S = 120.0  # столько модель может загружаться или думать над самым коротким запросом (#264)
 SAMPLE_BYTES = 4
-FEED_SAMPLES = 1 << 18  # запись помощнику - кусками: копия всей записи заняла бы ещё столько же памяти
 
 
 def threads():
@@ -73,9 +70,13 @@ class Engine:
         """Ответ на запрос - отсчёты float32."""
         return np.frombuffer(self._ask(header, data, SAMPLE_BYTES), dtype="<f4").astype(np.float32)
 
-    def text(self, header, data):
-        """Ответ на запрос - текст."""
-        return self._ask(header, data, 1).decode("utf-8", "replace")
+    def text(self, header, data, progress=None, failures=None):
+        """Ответ на запрос - текст.
+
+        progress - {вид: функция(значение)} строк о ходе долгой работы: срок ответа - от последней из них.
+        failures - {вид: исключение} отказов, кроме error.
+        """
+        return self._ask(header, data, 1, progress or {}, failures or {}).decode("utf-8", "replace")
 
     def close(self):
         """Закончить: помощник выходит, когда закрыт его stdin."""
@@ -89,7 +90,7 @@ class Engine:
     def __exit__(self, *_error):
         self.close()
 
-    def _ask(self, header, data, unit):
+    def _ask(self, header, data, unit, progress=None, failures=None):
         with self.lock:
             if self.proc is not None and self.proc.poll() is not None:  # убит, пока ждал: фраза не виновата
                 self._stop()
@@ -103,13 +104,29 @@ class Engine:
                 except OSError:  # помощник вышел: причина - в его stderr
                     self._failed()
                 kind, value = self._answer()
-                if kind == "error":
-                    raise SystemExit(f"{self.what}: {value}")
+            while kind in (progress or {}):
+                self._tell(progress[kind], value)
+                with self._deadline(self.answer_s):
+                    kind, value = self._answer()
+            if kind in (failures or {}):
+                raise failures[kind](value)
+            if kind == "error":
+                raise SystemExit(f"{self.what}: {value}")
+            with self._deadline(self.answer_s):
                 size = int(value) * unit
                 found = self.proc.stdout.read(size)
                 if len(found) < size:
                     self._failed()
                 return found
+
+    def _tell(self, heard, value):
+        """Ход работы - спросившему; он бросил ждать - помощнику эту работу не доделывать."""
+        try:
+            heard(value)
+        except BaseException:
+            self.proc.kill()
+            self._stop()
+            raise
 
     def _start(self):
         self.late = None
@@ -191,34 +208,3 @@ def phrase(audio):
     """Запрос со звуком фразы: (заголовок, данные)."""
     audio = np.asarray(audio, dtype="<f4")
     return f"phrase {len(audio)}", audio.tobytes()
-
-
-def lines(cmd, audio, what):
-    """Строки, которые помощник пишет, слушая запись целиком: по одной, по ходу записи."""
-    with tempfile.TemporaryFile() as errors:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
-
-        def feed():  # отдельным потоком: помощник пишет, пока читает
-            try:
-                with proc.stdin:
-                    for start in range(0, len(audio), FEED_SAMPLES):
-                        proc.stdin.write(np.asarray(audio[start:start + FEED_SAMPLES], dtype="<f4").tobytes())
-            except OSError:  # помощник вышел раньше: причина - в его stderr
-                pass
-
-        feeder = threading.Thread(target=feed, daemon=True)
-        feeder.start()
-        finished = False
-        try:
-            for line in proc.stdout:
-                yield line.decode("utf-8", "replace").rstrip("\n")
-            finished = True
-        finally:
-            if not finished:  # читать перестали: ошибка распознавания или Ctrl+C
-                proc.kill()
-            code = proc.wait()
-            feeder.join()
-            proc.stdout.close()
-        if code:
-            errors.seek(0)
-            raise SystemExit(f"{what}: {helper_error(errors.read(), code)}")

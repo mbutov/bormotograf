@@ -1,21 +1,21 @@
-//! `split`: где в записи речь (#234).
-//!
-//! `bormotograf split --library ФАЙЛ --vad ФАЙЛ` - запись целиком в stdin (float32
-//! little-endian, 16 кГц, моно), в stdout по строке на кусок речи, по ходу чтения:
-//! `НАЧАЛО ДЛИНА\n`, в отсчётах.
-//!
-//! Последнее окно дополняется тишиной, поэтому последний кусок может кончаться чуть позже
-//! записи.
+//! Нарезка записи на фразы детектором речи (#234).
 
-use std::io::{BufRead, Read, Write};
-
-use super::exchange;
-use super::options::Options;
 use super::sherpa::vad::{Segment, Silero, WINDOW};
 
+/// Что услышал детектор.
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    /// Прослушано столько отсчётов.
+    Part(usize),
+    /// Законченный кусок речи. Последнее окно записи дополняется тишиной, поэтому последний кусок
+    /// может кончаться чуть позже записи.
+    Speech(Segment),
+}
+
 /// Детектор речи.
-trait Detector {
+pub trait Detector {
     fn accept(&self, window: &[f32]) -> Result<(), String>;
+    /// Запись кончилась: последняя речь - тоже законченный кусок.
     fn finish(&self);
     fn next_segment(&self) -> Option<Segment>;
 }
@@ -34,51 +34,26 @@ impl Detector for Silero {
     }
 }
 
-/// Команда `split`.
-pub fn run(args: &[String]) -> Result<(), String> {
-    let mut options = Options::new("split", args);
-    let library = options.path("--library")?;
-    let vad = options.path("--vad")?;
-    options.nothing_else()?;
-    split(
-        &Silero::load(&library, &vad)?,
-        &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-    )
-}
-
-fn split(
+/// Прослушать запись новым детектором; куски речи - в found по ходу записи.
+pub fn split(
     detector: &impl Detector,
-    input: &mut impl BufRead,
-    output: &mut impl Write,
+    sound: &[f32],
+    found: &mut dyn FnMut(Heard) -> Result<(), String>,
 ) -> Result<(), String> {
-    while let Some(window) = read_window(input)? {
-        detector.accept(&window)?;
-        write_segments(detector, output)?;
+    let (whole, rest) = sound.as_chunks::<WINDOW>();
+    let mut last = [0.0; WINDOW];
+    last[..rest.len()].copy_from_slice(rest);
+    let windows = whole.iter().chain((!rest.is_empty()).then_some(&last));
+    for (k, window) in windows.enumerate() {
+        detector.accept(window)?;
+        while let Some(segment) = detector.next_segment() {
+            found(Heard::Speech(segment))?;
+        }
+        found(Heard::Part(sound.len().min((k + 1) * WINDOW)))?;
     }
     detector.finish();
-    write_segments(detector, output)
-}
-
-/// Следующее окно, последнее - с тишиной в конце; None - запись кончилась.
-fn read_window(input: &mut impl BufRead) -> Result<Option<Vec<f32>>, String> {
-    let size = WINDOW * size_of::<f32>();
-    let mut bytes = Vec::with_capacity(size);
-    input
-        .take(size as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("чтение stdin: {e}"))?;
-    let mut window = exchange::samples(&bytes);
-    if window.is_empty() {
-        return Ok(None);
-    }
-    window.resize(WINDOW, 0.0);
-    Ok(Some(window))
-}
-
-fn write_segments(detector: &impl Detector, output: &mut impl Write) -> Result<(), String> {
-    while let Some(Segment { start, length }) = detector.next_segment() {
-        exchange::write(output, format!("{start} {length}\n").as_bytes())?;
+    while let Some(segment) = detector.next_segment() {
+        found(Heard::Speech(segment))?;
     }
     Ok(())
 }
@@ -123,13 +98,24 @@ mod tests {
 
     #[test]
     fn segments_with_padded_last_window() {
-        let audio = [vec![0.0f32; WINDOW], vec![1.0; WINDOW + 3]].concat();
-        let bytes: Vec<u8> = audio.iter().flat_map(|x| x.to_le_bytes()).collect();
-        let mut output = Vec::new();
-        split(&Loud::default(), &mut bytes.as_slice(), &mut output).unwrap();
+        let sound = [vec![0.0f32; WINDOW], vec![1.0; WINDOW + 3]].concat();
+        let mut found = Vec::new();
+        split(&Loud::default(), &sound, &mut |heard| {
+            found.push(heard);
+            Ok(())
+        })
+        .unwrap();
+        let speech = |start, length| Heard::Speech(Segment { start, length });
         assert_eq!(
-            String::from_utf8(output).unwrap(),
-            "512 512\n1024 3\n1536 1\n"
+            found,
+            [
+                Heard::Part(512),
+                speech(512, 512),
+                Heard::Part(1024),
+                speech(1024, 3),
+                Heard::Part(1027),
+                speech(1536, 1),
+            ]
         );
     }
 }

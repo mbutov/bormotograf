@@ -141,25 +141,25 @@ class ReportTest(unittest.TestCase):
         report.clear()
         self.assertEqual(stream.getvalue(), "# распознавание: 00:10:00 записи\n")
 
-    def test_phrases_report_progress(self):
+    def test_unknown_length(self):
         stream, report = self.report(True)
-        samples = np.zeros(120 * stt.RATE, dtype=np.float32)
-        segments = [(0.0, np.zeros(stt.RATE, dtype=np.float32)), (60.0, np.zeros(stt.RATE, dtype=np.float32))]
-        with mock.patch.object(stt, "split", return_value=segments):
-            found = transcribe.phrases(samples, lambda segment: "слово", report, "распознавание микрофона")
-        self.assertEqual(found, [(0.0, 1.0, "слово"), (60.0, 61.0, "слово")])
-        output = stream.getvalue()
-        self.assertTrue(output.startswith("# распознавание микрофона: 00:02:00 записи\n"))
-        self.assertIn("00:01:00 из 00:02:00 (50%)", output)
-        self.assertTrue(output.endswith("\r"))  # строка хода стёрта: дальше - расшифровка
-        self.assertEqual(report.line, "")
+        report.part(60, 0)
+        self.assertEqual(stream.getvalue(), "\r#   00:01:00")
 
-    def test_quiet_by_default(self):
-        """Фоновый процесс (короткие файлы) ничего не пишет."""
-        with mock.patch.object(stt, "split", return_value=[]), mock.patch("sys.stderr", Stream(True)) as err:
-            transcribe.phrases(np.zeros(stt.RATE, dtype=np.float32), lambda segment: "")
-        self.assertEqual(err.getvalue(), "")
+    def test_note_over_progress(self):
+        """Файл оборван: предупреждение - отдельной строкой, а не поверх хода работы."""
+        stream, report = self.report(True)
+        report.part(60, 600)
+        report.note("файл оборван")
+        self.assertTrue(stream.getvalue().endswith(" \r# файл оборван\n"))
 
+    def test_background_process_only_warns(self):
+        """Фоновый процесс (короткие файлы) пишет в журнал только предупреждения."""
+        with mock.patch("sys.stderr", Stream(True)) as err:
+            transcribe.QUIET.stage("распознавание")
+            transcribe.QUIET.part(1, 2)
+            transcribe.QUIET.note("файл оборван")
+        self.assertEqual(err.getvalue(), "# файл оборван\n")
 
 
 class TranscribeTest(unittest.TestCase):
@@ -224,10 +224,54 @@ class TranscribeTest(unittest.TestCase):
         self.assertFalse(out.exists())
 
 
+class Heard:
+    """Распознаватель, который слышит в файле заданные фразы."""
+
+    def __init__(self, *found):
+        self.found = found
+
+    def file(self, path, report, said=()):
+        self.asked = (path, said)
+        return list(self.found)
+
+
+class LabelTest(unittest.TestCase):
+    """Кто говорит: в записи звонка - по дорожке, в других файлах - по голосам или без подписи."""
+
+    CALL = Heard((0.5, 1.0, "алло", "out"), (1.5, 2.0, "привет", "mic"), (3.0, 4.0, "как дела", "out"))
+
+    def test_call(self):
+        found = transcribe.labeled_phrases("звонок.mkv", self.CALL, me="Ира", them="Олег", said=[(9.0, 9.5)])
+        self.assertEqual(found, [(0.5, "Олег", "алло"), (1.5, "Ира", "привет"), (3.0, "Олег", "как дела")])
+        self.assertEqual(self.CALL.asked, ("звонок.mkv", [(9.0, 9.5)]))
+
+    def test_other_file(self):
+        found = transcribe.labeled_phrases("встреча.mp3", Heard((0.5, 1.0, "алло", None)))
+        self.assertEqual(found, [(0.5, None, "алло")])
+
+    def test_speakers_only_on_their_track(self):
+        def label(phrases, samples, key, speakers):
+            self.assertEqual((phrases, samples, key, speakers),
+                             ([(0.5, 1.0, "алло"), (3.0, 4.0, "как дела")], "звук", "ключ", 2))
+            return [(0.5, "Говорящий 1", "алло"), (3.0, "Говорящий 2", "как дела")]
+
+        with mock.patch.object(audiofile, "voices", return_value="звук"), \
+                mock.patch("bormotograf.voice.speakers.label", side_effect=label):
+            found = transcribe.labeled_phrases("звонок.mkv", self.CALL, speakers=True, num_speakers=2, key="ключ")
+        self.assertEqual([who for _, who, _ in found], ["Говорящий 1", "я", "Говорящий 2"])
+
+    def test_track_for_voices(self):
+        golden = Path(__file__).parent / "golden" / "audio"
+        them = audiofile.decode(golden / "call.mka", 1)
+        np.testing.assert_array_equal(audiofile.voices(golden / "call.mka"), them)
+        np.testing.assert_array_equal(audiofile.voices(golden / "two-tracks.mka"),
+                                      audiofile.load(golden / "two-tracks.mka"))
+
+
 class SaidTest(unittest.TestCase):
     """Подсказки агента во время записи - не реплики собеседника (#144)."""
 
-    def test_playback_saved_with_record_and_dropped(self):
+    def test_playback_saved_with_record(self):
         import os
         import time
 
@@ -244,19 +288,6 @@ class SaidTest(unittest.TestCase):
             playback.save_said(target, now, now + 60)
             self.assertEqual([(round(a), round(b)) for a, b in playback.said_in(target)], [(10, 13)])
 
-            heard = [(2.0, 4.0, "здравствуйте"), (10.4, 12.5, "подсказка агента"), (20.0, 21.0, "да")]
-
-            def fake_phrases(samples, recognize, report, what):
-                return heard if "собеседник" in what else []
-
-            with mock.patch.object(audiofile, "decode", return_value=np.zeros(10, np.float32)), \
-                    mock.patch.object(transcribe, "phrases", side_effect=fake_phrases), \
-                    mock.patch.object(transcribe.echo, "cancel_echo", side_effect=lambda mic, out: mic), \
-                    mock.patch.object(transcribe.echo, "drop_echo", return_value=[]) as drop:
-                got = transcribe.by_tracks(target, [audiofile.MIC_TRACK, audiofile.THEM_TRACK], None, False, 0,
-                                           "", "я", "собеседник", said=playback.said_in(target))
-            self.assertEqual([t for _, _, t in got], ["здравствуйте", "да"])
-            self.assertEqual(drop.call_args.args[1], heard)  # отсев эха микрофона - по всему, что звучало
             # запись по тому же пути перезаписали, подсказок в ней не было: прежние отметки - не её
             playback.save_said(target, now + 1000, now + 1060)
             self.assertEqual(playback.said_in(target), [])
