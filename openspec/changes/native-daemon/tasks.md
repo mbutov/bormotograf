@@ -11,5 +11,6 @@
   tests/test_server.py, import-linter
 - [x] 1.6 Настоящие модели, Silero, `--foreground`, память и время до и
   после - в design.md
-- [ ] 1.7 Проверка в Linux, macOS и Windows
+- [x] 1.7 Проверка в Linux, macOS и Windows: тесты, настоящие модели и
+  устройства, перезапуск после сбоя
 - [x] 1.8 docs/index.md, docs/changes.md, llms.txt; проверка - сборка сайта
