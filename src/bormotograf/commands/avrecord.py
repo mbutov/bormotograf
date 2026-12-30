@@ -26,6 +26,7 @@ import time
 
 import numpy as np
 
+from ..core.tracks import MIX_TRACK
 from ..system import native
 
 VIDEO_TIME = fractions.Fraction(1, 1000)  # отметки кадров - в миллисекундах
@@ -63,8 +64,6 @@ class Writer:
         self.audio = [self._audio_stream(label) for label, *_ in sounds]
         self.mix = None
         if settings["mix"] and len(sounds) == 2:
-            from ..voice.audiofile import MIX_TRACK
-
             self.mix = self._audio_stream(MIX_TRACK)
         self.sent = [0] * len(self.audio)  # отсчётов отдано в каждую дорожку
         self.pending = [[] for _ in self.audio]  # для смеси: ещё не смешанное

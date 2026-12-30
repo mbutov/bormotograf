@@ -6,64 +6,12 @@ values - значения ключей по именам, recorded - коман�
 """
 
 import argparse
-import contextlib
 import json
-import os
 import sys
 import traceback
 
 from . import installed_version
 from .core import models
-
-
-@contextlib.contextmanager
-def _readable(path):
-    """Файл не прочитать - сообщение, а не трассировка (#145).
-
-    Ошибка самого файла (нет его, нет прав, не текст) - "не прочитать" или "не записать"; другие
-    ошибки ввода-вывода команды (сеть при загрузке модели) - как есть, с их текстом."""
-    try:
-        yield
-    except (OSError, UnicodeDecodeError) as e:
-        filename = getattr(e, "filename", None)
-        same = filename is None or os.path.normcase(os.path.abspath(filename)) == os.path.normcase(os.path.abspath(path))
-        if not same and not isinstance(e, UnicodeDecodeError):  # не этот файл: сеть, модель - своим текстом
-            raise SystemExit(f"{e}") from None
-        what = "не записать" if isinstance(e, PermissionError) and os.path.isfile(path) else "не прочитать"
-        raise SystemExit(f"{what} {path}: {_file_error_reason(e, path)}") from None
-    except Exception as e:
-        from .voice.audiofile import Unreadable
-
-        if isinstance(e, Unreadable):  # не звук и не видео (#232)
-            raise SystemExit(f"не прочитать {path}: {e}") from None
-        raise
-
-
-FILE_ERROR_REASONS = (
-    (FileNotFoundError, "нет такого файла"),
-    (IsADirectoryError, "это каталог, а не файл"),
-    (PermissionError, "нет прав"),
-    (UnicodeDecodeError, "не текст в UTF-8"),
-)
-
-
-def _file_error_reason(error, path):
-    """Причина ошибки файла по-русски, без "[Errno 2]" и повтора пути (#238).
-
-    Каталог в Windows открывается с PermissionError, поэтому каталог проверяется до типа ошибки."""
-    if os.path.isdir(path):
-        return "это каталог, а не файл"
-    for kind, reason in FILE_ERROR_REASONS:
-        if isinstance(error, kind):
-            return reason
-    return getattr(error, "strerror", None) or str(error)
-
-
-def _ensure_readable(paths):
-    """Входные файлы открываются до загрузки моделей: опечатка в имени - сразу, а не после скачивания (#238)."""
-    for path in paths:
-        with _readable(path), open(path, "rb"):
-            pass
 
 
 def setup(asr=None, voices=None, silero=False, speakers=False, full=False):
@@ -148,37 +96,6 @@ def _record(args):
     return request_stop() if args.stop else record(args.setup, args.out)
 
 
-def _transcribe(args):
-    from .voice.transcribe import transcribe
-
-    _ensure_readable(args.files)
-    transcribe(args.files, not args.plain, args.speakers, args.num_speakers, args.out, args.me, args.them)
-
-
-def _speakers(args):
-    from .voice.speakers import show
-
-    with _readable(args.transcript):
-        show(args.transcript, args.examples)
-
-
-def _name(args):
-    from .voice.speakers import name
-
-    with _readable(args.transcript):
-        name(args.transcript, args.pairs)
-
-
-def _voices(args):
-    from .voice.speakers import add_voice, list_voices
-
-    if args.add:
-        with _readable(args.add[1]):
-            add_voice(*args.add)
-    else:
-        list_voices(args.forget)
-
-
 def _agents(args):
     from .commands.agents import run
 
@@ -200,8 +117,8 @@ def _mcp(args):  # stdout занят протоколом, сообщение о
 
 
 # обработчик команды: значения ключей -> код выхода или None (0)
-COMMANDS = {"setup": _setup, "update": _update, "stop": _stop, "record": _record, "transcribe": _transcribe,
-            "speakers": _speakers, "name": _name, "voices": _voices, "agents": _agents, "report": _report, "mcp": _mcp}
+COMMANDS = {"setup": _setup, "update": _update, "stop": _stop, "record": _record, "agents": _agents,
+            "report": _report, "mcp": _mcp}
 
 if __name__ == "__main__":
     main()

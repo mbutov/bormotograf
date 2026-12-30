@@ -1,7 +1,6 @@
 """Командная строка: ключи разбирает помощник, команды - без звука и моделей."""
 
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -25,23 +24,6 @@ class ErrorMessagesTest(unittest.TestCase):
         with mock.patch("bormotograf.core.models.gigaam", side_effect=OSError("нет сети")):
             code, _, _ = run("setup")
         self.assertIn("не удалось скачать модели: нет сети", str(code))
-
-    def test_missing_files(self):
-        for argv in (("speakers", "/нет/такого.txt"), ("name", "/нет/такого.txt", "А=Б"),
-                     ("voices", "--add", "Я", "/нет/такого.wav"), ("transcribe", "/нет/такого.wav")):
-            code, _, _ = run(*argv)
-            self.assertRegex(str(code), r"^не прочитать /нет/такого\.(txt|wav): нет такого файла$", argv)
-
-    def test_transcribe_checks_files_before_models(self):
-        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe:
-            code, _, _ = run("transcribe", "/нет/такого.wav")
-        transcribe.assert_not_called()
-        self.assertIn("нет такого файла", str(code))
-
-    def test_directory_instead_of_file(self):
-        with tempfile.TemporaryDirectory() as folder:
-            code, _, _ = run("transcribe", folder)
-        self.assertEqual(str(code), f"не прочитать {folder}: это каталог, а не файл")
 
 
 class SetupTest(unittest.TestCase):
@@ -97,15 +79,11 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("BORMO_ASR=large", err)
 
-    def test_record_transcribe(self):
+    def test_record_stop(self):
         with mock.patch("bormotograf.commands.record.request_stop", return_value=1) as stop:
             code, _, _ = run("record", "--stop")
         self.assertEqual(code, 1)  # "запись не идёт"
         stop.assert_called_once()
-        with mock.patch("bormotograf.voice.transcribe.transcribe") as transcribe, \
-                mock.patch("bormotograf.handlers._ensure_readable"):
-            run("transcribe", "a.m4a", "b.mp3", "--plain", "--speakers", "--num-speakers", "3")
-        self.assertEqual(transcribe.call_args.args[:4], (["a.m4a", "b.mp3"], False, True, 3))
 
     def test_update(self):
         code, _, err = run("update", "0.6.0", "--check-period", "1w")
@@ -114,13 +92,6 @@ class CommandsTest(unittest.TestCase):
         with mock.patch("bormotograf.commands.update.run", return_value=0) as update:
             self.assertEqual(run("update", "0.6.0")[0], 0)
         self.assertEqual(update.call_args.args[1], "0.6.0")
-
-    def test_asr_for_started_processes(self):
-        """--asr команды берут и процессы, которые она запускает; у setup это список того, что скачать."""
-        self.assertEqual(parsed("transcribe", "a.ogg", "--asr", "ru")[3], "ru")
-        self.assertIsNone(parsed("transcribe", "a.ogg")[3])
-        self.assertIsNone(parsed("setup", "--asr", "ru")[3])
-
 
     def test_version_and_unknown_command(self):
         code, out, _ = run("--version")
@@ -144,9 +115,8 @@ class DispatchTest(unittest.TestCase):
             self.assertEqual(parsed("report", "--idea", f"--{field}", "x")[1][field], "x")
 
     def test_every_handler_is_command(self):
-        arguments = {"transcribe": ["a.ogg"], "speakers": ["a.txt"], "name": ["a.txt", "А=Б"]}
         for name in handlers.COMMANDS:
-            self.assertEqual(parsed(name, *arguments.get(name, []))[0], name)
+            self.assertEqual(parsed(name)[0], name)
 
     def test_entry_waits_for_helper(self):
         """Ctrl+C в Windows получают все процессы окна: точка входа ждёт, пока помощник закончит."""

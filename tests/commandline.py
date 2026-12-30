@@ -17,7 +17,7 @@ from unittest import mock
 from bormotograf import handlers
 from bormotograf.core import helper
 
-SHOW = "import json, os, sys\nprint(json.dumps([sys.argv[1:], os.environ.get('BORMO_ASR')]))\n"
+SHOW = "import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
 TIMEOUT_S = 60
 VERSION = "1.2.3"
 
@@ -48,7 +48,7 @@ def bormo(*argv, env=None, program="bormo"):
 
 
 def parsed(*argv, env=None):
-    """Что помощник передаёт обработчику: команда, значения ключей, строка для журнала ошибок, BORMO_ASR."""
+    """Что помощник передаёт обработчику: команда, значения ключей, строка для журнала ошибок."""
     done = bormo(*argv, env=env)
     assert done.returncode == 0, done.stderr
     return passed(done.stdout)
@@ -56,19 +56,19 @@ def parsed(*argv, env=None):
 
 def passed(shown):
     """То же из вывода подменённого обработчика."""
-    (command, request), asr = json.loads(shown)
+    command, request = json.loads(shown)
     request = json.loads(request)
-    return command, request["values"], request["recorded"], asr
+    return command, request["values"], request["recorded"]
 
 
 def run(*argv, env=None, stdin=""):
     """(код выхода, stdout, stderr) команды bormo."""
     done = bormo(*argv, env=env)
-    if done.returncode or not done.stdout.startswith("[["):  # отказ или команда самого помощника
+    if done.returncode or not done.stdout.startswith("["):  # отказ или команда самого помощника
         return done.returncode, done.stdout, done.stderr
-    command, values, _, asr = passed(done.stdout)
+    command, values, _ = passed(done.stdout)
     out, err = Stream(), Stream()
-    variables = clean_environment({**(env or {}), **({"BORMO_ASR": asr} if asr else {})})
+    variables = clean_environment(env)
     with mock.patch.dict(os.environ, variables, clear=True), mock.patch("sys.stdin", Stream(stdin)), \
             contextlib.redirect_stdout(out), \
             contextlib.redirect_stderr(err):

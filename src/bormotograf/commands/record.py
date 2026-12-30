@@ -46,9 +46,9 @@ from datetime import datetime
 from pathlib import Path
 
 from ..core import models, programs
+from ..core.tracks import MIC_TRACK, MIX_TRACK, THEM_TRACK
 from ..system import audio, ffinput, native, wayland
 from ..voice import playback
-from ..voice.audiofile import MIC_TRACK, MIX_TRACK, THEM_TRACK
 
 AUTO = "auto"
 DEFAULTS = {"mic": AUTO, "speaker": AUTO, "mix": True, "video": "none", "screens": [], "fps": 15, "crf": 23}

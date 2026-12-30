@@ -4,7 +4,8 @@ use std::path::Path;
 
 use super::progress::Progress;
 use super::{SAMPLES_PER_SECOND, Trouble};
-use crate::files::{self, FileError, read};
+use crate::files::read::{self, FileInfo};
+use crate::files::{self, FileError};
 use crate::voice::sherpa::RATE;
 
 /// Дорожки записи `bormo record`.
@@ -24,31 +25,84 @@ pub enum Sound {
 }
 
 pub fn read(path: &Path, progress: &mut Progress) -> Result<Sound, Trouble> {
-    let trouble = |error: FileError| Trouble::file(&error, path);
-    let info = read::probe(path).map_err(trouble)?;
-    let expected = (info.duration.unwrap_or(0.0) * SAMPLES_PER_SECOND) as usize;
-    let titled = |title: &str| info.tracks.iter().position(|track| track.title == title);
-    let mut track = |index| decode(path, index, expected, progress);
-    if let (Some(mic), Some(out)) = (titled(MIC_TRACK), titled(THEM_TRACK)) {
+    let mut file = File::open(path, progress)?;
+    if let (Some(mic), Some(out)) = (file.titled(MIC_TRACK), file.titled(THEM_TRACK)) {
         return Ok(Sound::Call {
-            mic: track(mic)?,
-            out: track(out)?,
+            mic: file.track(mic)?,
+            out: file.track(out)?,
         });
     }
-    let sound = match (info.tracks.len(), titled(MIX_TRACK)) {
-        (0, _) => return Err(trouble(FileError::no_audio(path, 0))),
-        (_, Some(mix)) => track(mix)?,
-        (1, None) => track(0)?,
-        (count, None) => {
-            let mut sum = Vec::new();
-            for index in 0..count {
-                add(&mut sum, &track(index)?);
+    file.common().map(Sound::Common)
+}
+
+/// Звук, по которому голоса делят на говорящих: у записи звонка - дорожка собеседников.
+pub fn others(path: &Path) -> Result<Vec<f32>, Trouble> {
+    let mut quiet = std::io::sink();
+    let mut progress = Progress::new(&mut quiet);
+    let mut file = File::open(path, &mut progress)?;
+    match (file.titled(MIC_TRACK), file.titled(THEM_TRACK)) {
+        (Some(_), Some(out)) => file.track(out),
+        _ => file.common(),
+    }
+}
+
+/// Звук одного человека: у записи звонка - дорожка микрофона.
+pub fn own(path: &Path) -> Result<Vec<f32>, Trouble> {
+    let mut quiet = std::io::sink();
+    let mut progress = Progress::new(&mut quiet);
+    let mut file = File::open(path, &mut progress)?;
+    match file.titled(MIC_TRACK) {
+        Some(mic) => file.track(mic),
+        None => file.common(),
+    }
+}
+
+/// Файл, у которого прочитан заголовок.
+struct File<'a, 'b> {
+    path: &'a Path,
+    info: FileInfo,
+    progress: &'a mut Progress<'b>,
+}
+
+impl<'a, 'b> File<'a, 'b> {
+    fn open(path: &'a Path, progress: &'a mut Progress<'b>) -> Result<Self, Trouble> {
+        let info = read::probe(path).map_err(|error| Trouble::file(&error, path))?;
+        Ok(Self {
+            path,
+            info,
+            progress,
+        })
+    }
+
+    fn titled(&self, title: &str) -> Option<usize> {
+        let mut tracks = self.info.tracks.iter();
+        tracks.position(|track| track.title == title)
+    }
+
+    fn track(&mut self, index: usize) -> Result<Vec<f32>, Trouble> {
+        let expected = (self.info.duration.unwrap_or(0.0) * SAMPLES_PER_SECOND) as usize;
+        decode(self.path, index, expected, self.progress)
+    }
+
+    /// Дорожка "вместе", а без неё - все дорожки сразу.
+    fn common(&mut self) -> Result<Vec<f32>, Trouble> {
+        match (self.info.tracks.len(), self.titled(MIX_TRACK)) {
+            (0, _) => {
+                let error = FileError::no_audio(self.path, 0);
+                Err(Trouble::file(&error, self.path))
             }
-            sum.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
-            sum
+            (_, Some(mix)) => self.track(mix),
+            (1, None) => self.track(0),
+            (count, None) => {
+                let mut sum = Vec::new();
+                for index in 0..count {
+                    add(&mut sum, &self.track(index)?);
+                }
+                sum.iter_mut().for_each(|x| *x = x.clamp(-1.0, 1.0));
+                Ok(sum)
+            }
         }
-    };
-    Ok(Sound::Common(sound))
+    }
 }
 
 /// Прибавить дорожку к общей: та - по самой длинной.
@@ -113,6 +167,11 @@ mod tests {
             panic!("не запись звонка");
         };
         assert!(mic != out && mic.len() > RATE as usize && out.len() > RATE as usize);
+        let path = Path::new(AUDIO).join("call.mka");
+        assert!(others(&path) == Ok(out) && own(&path) == Ok(mic));
+        let path = Path::new(AUDIO).join("two-tracks.mka");
+        assert!(others(&path) == own(&path));
+        assert_eq!(others(&path), Ok(common("two-tracks.mka")));
         // дорожка "вместе" - одна, без меток - все сразу: вторая фраза - на второй дорожке
         let ending = |name| sound_db(&common(name)[5 * RATE as usize..]);
         assert!(ending("mix-and-other.mka") < -60.0);

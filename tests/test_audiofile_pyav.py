@@ -11,10 +11,10 @@ import unittest
 import golden
 import numpy as np
 
-from bormotograf.voice import audiofile
+from tests import audiofiles
+from tests.signals import RATE
 
 AUDIO = golden.FOLDER / "audio"
-RATE = 16000
 # хвост добивки Matroska (DiscardPadding) помощник не отрезает: не больше кадра AAC
 MAX_LENGTH_DIFF_S = 0.05
 MAX_LAG_S = 0.005
@@ -27,7 +27,7 @@ SEARCH_LAG = RATE // 2
 
 
 def pyav_decode(path, index):
-    """Дорожка файла через PyAV: float32, 16 кГц, моно - как audiofile.decode до #232."""
+    """Дорожка файла через PyAV: float32, 16 кГц, моно - как в bormo до #232."""
     import av
 
     resampler = av.AudioResampler(format="flt", layout="mono", rate=RATE)
@@ -68,9 +68,9 @@ class HelperMatchesPyavTest(unittest.TestCase):
         for path in sorted(AUDIO.iterdir()):
             if path.suffix in (".md", ".sh", ".py", ".txt") or path.stem.startswith(SKIP):
                 continue
-            for index, track in enumerate(audiofile.probe(path)["tracks"]):
+            for index, track in enumerate(audiofiles.tracks(path)):
                 with self.subTest(f"{path.name}#{index}"):
-                    mine, reference = audiofile.decode(path, index), pyav_decode(path, index)
+                    mine, reference = audiofiles.decode(path, index), pyav_decode(path, index)
                     self.assertAlmostEqual(len(mine) / RATE, len(reference) / RATE, delta=MAX_LENGTH_DIFF_S)
                     self.assertLessEqual(abs(lag_of(mine, reference)) / RATE, MAX_LAG_S)
                     limit = MIN_CORRELATION_OPUS if track["codec"] == "opus" else MIN_CORRELATION

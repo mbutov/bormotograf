@@ -1944,16 +1944,18 @@ uv sync
   точка входа, она его запускает.
 * [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) -
   команды, которые ещё на Python: их запускает помощник.
-* [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py) -
-  нарезка потока на фразы для `transcribe`.
-* [engine.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/engine.py) -
-  модели в помощнике: запуск, запросы, сбои.
-  Команды `recognize`, `voiceprint`, `synth` и отсев шума -
-  в [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice),
-  расшифровка файла и записи звонка - там же, в `recording`.
 * [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command) -
-  команды `say`, `chat`, `live`, `check`, `devices`: что они печатают и чем
-  заканчиваются, сообщение о новой версии, журнал ошибок.
+  команды `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`,
+  `check`, `devices`: что они печатают и чем заканчиваются, сообщение о новой
+  версии, журнал ошибок.
+* [voice](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice) -
+  модели: команды `recognize`, `voiceprint`, `synth`, отсев шума;
+  [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording) -
+  расшифровка файла и записи звонка: дорожки, вычитание эха, отсев повторов.
+* [speakers](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/speakers) -
+  разметка по говорящим, справочник голосов, имена в расшифровке.
+* [files](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/files) -
+  чтение и запись файлов звука.
 * [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client) -
   фоновый процесс со стороны команд: найти, запустить, сменить после
   обновления, остановить или поднять свой на время команды.
@@ -1997,17 +1999,10 @@ uv sync
 * [microphone](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/microphone) -
   выключатель и громкость микрофона (`bormotograf input`): `say --mute-mic`,
   `--mic-gain system` и возврат после сбоя.
-* [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py) -
-  распознавание файлов: подписи и вывод, сам файл разбирает помощник
-  ([recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording)):
-  дорожки, вычитание эха, отсев повторов;
-  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов, дорожки записи.
 * [record.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/record.py) -
   запись звонка через ffmpeg,
   [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
   в macOS без него.
-* [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py) -
-  разметка по говорящим, справочник голосов.
 * [mcp.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/mcp.py) -
   MCP-сервер `bormo mcp`: инструменты поверх команд bormo.
 * [update.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/update.py) -
@@ -2095,15 +2090,14 @@ openspec init --scope global --tools claude
   `mcp` (MCP-сервер);
 * `commands` - команды: `agents`, `mcpsetup`, `report`, `update`,
   `stopall`, `record`, `avrecord`, `agentscan`;
-* `voice` - обработка: `transcribe`, `speakers`, `playback`, `stt`,
-  `speech`, `silero`, `stress`, `audiofile`, `engine`;
+* `voice` - обработка: `playback`, `speech`, `silero`, `stress`;
 * `client` - клиент фонового процесса: `server`;
 * `system` - устройства и система: `audio`, `native`, `journal`, `wayland`,
   `procs`, `uvtool`, `ffinput`;
-* `core` - основа: `models`, `fetch`, `helper`, `config`, `pcm`, `programs`.
+* `core` - основа: `models`, `fetch`, `helper`, `config`,
+  `tracks`, `programs`.
 
-Внутри `voice` и `system` модули тоже разложены по слоям, они перечислены
-сверху вниз.
+Внутри `system` модули тоже разложены по слоям, они перечислены сверху вниз.
 Модули одного пакета могут импортировать друг друга, но не по кругу.
 Слои и запрет циклов записаны контрактами import-linter в `pyproject.toml`
 и проверяются в CI.

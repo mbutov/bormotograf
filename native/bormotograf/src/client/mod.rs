@@ -46,21 +46,25 @@ pub struct Daemon {
 impl Daemon {
     /// Общий процесс, а без него - свой; почему так - в stderr.
     pub fn get(entry: &Entry) -> Result<Self, String> {
+        match Self::shared(entry)? {
+            Some(daemon) => Ok(daemon),
+            None => Self::private(entry),
+        }
+    }
+
+    /// Общий процесс; None - его нет, почему - в stderr.
+    pub fn shared(entry: &Entry) -> Result<Option<Self>, String> {
         if std::env::var_os(NO_SERVER).is_some_and(|value| !value.is_empty()) {
-            return Self::private(entry);
+            return Ok(None);
         }
         launch::ensure_home()?;
-        match shared::connect(entry, None) {
-            Ok(info) => Ok(Self {
-                info,
-                private: None,
-                relay: Relay::new(launch::log_path()),
-            }),
-            Err(absence) => {
-                terminal::note(&format!("# {absence}"));
-                Self::private(entry)
-            }
-        }
+        let found = shared::connect(entry, None);
+        let found = found.inspect_err(|absence| terminal::note(&format!("# {absence}")));
+        Ok(found.ok().map(|info| Self {
+            info,
+            private: None,
+            relay: Relay::new(launch::log_path()),
+        }))
     }
 
     fn private(entry: &Entry) -> Result<Self, String> {

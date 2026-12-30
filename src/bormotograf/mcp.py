@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .commands.report import BUG_FIELDS, IDEA_FIELDS
-from .core import programs
+from .core import helper, programs
 
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 LISTEN_IDLE_S = 300
@@ -36,12 +36,12 @@ PROGRESS_S = 5  # уведомления о ходе долгого ожидан
 # расшифровка в файле: в ответе только начало - часовой созвон не помещается в ответ инструмента
 PREVIEW_LINES, PREVIEW_CHARS = 40, 4000
 SPEECH_MARKS = {"# речь": True, "# тишина": False}  # chat --speech-events
-PROGRESS_S = 5
 LIVE_START_S = 30
 # devices и check кончаются за секунды (check - около 15 с), дольше - зависли: звук или фоновый процесс.
 # check ждёт и распознавания, а при первом запуске фоновый процесс может скачивать модель
 DEVICES_S = 60
 CHECK_S = 300
+TRANSCRIPT_S = 20
 FINISH_S = 30  # клиент закрыл stdin: столько ждать начатые вызовы
 
 INSTRUCTIONS = """\
@@ -834,14 +834,13 @@ class Server:
         # name правит файл на месте: только расшифровка bormo, а не любой текст (#138)
         if path.suffix.lower() not in TEXT_SUFFIXES:
             raise ToolError(f"transcript - расшифровка {'/'.join(TEXT_SUFFIXES)}: {path}")
-        from .voice import speakers
-
         try:
-            if not speakers.is_transcript(path):
-                raise ToolError(f"{path} - не расшифровка bormo (строки \"[ЧЧ:ММ:СС] Говорящий: текст\"); "
-                                "расшифровку без отметок времени (--plain) пользователь правит сам: bormo name")
-        except (OSError, UnicodeDecodeError) as e:
-            raise ToolError(f"не прочитать {path}: {e}") from None
+            is_transcript = helper.ask("transcript", str(path), timeout=TRANSCRIPT_S)["transcript"]
+        except SystemExit as e:
+            raise ToolError(str(e)) from None
+        if not is_transcript:
+            raise ToolError(f"{path} - не расшифровка bormo (строки \"[ЧЧ:ММ:СС] Говорящий: текст\"); "
+                            "расшифровку без отметок времени (--plain) пользователь правит сам: bormo name")
         out = call.run("name", "--", str(_path(transcript)), *pairs).strip()  # метка с "-" - не ключ
         return out or f"имена подставлены в {_path(transcript)}"
 

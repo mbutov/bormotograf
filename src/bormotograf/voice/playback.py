@@ -2,11 +2,10 @@
 
 Сыгранные ответы помощник дописывает в журнал (native/bormotograf/src/answer/marks.rs). По нему
 `record` сохраняет, когда во время записи звучали подсказки: расшифровка записи выбрасывает их
-из дорожки собеседников.
+из дорожки собеседников (native/bormotograf/src/command/transcribe).
 """
 
 import contextlib
-import json
 import time
 from pathlib import Path
 
@@ -70,12 +69,3 @@ def save_said(target, started, ended):
         return
     folder.mkdir(parents=True, exist_ok=True)
     models.write_json(said_path(target), {"said": [[a - started, b - started] for a, b in intervals]})
-
-
-def said_in(record_path):
-    """[(начало, конец)] подсказок агента от начала записи или []."""
-    try:
-        data = json.loads(said_path(record_path).read_text(encoding="utf-8"))
-        return [(float(a), float(b)) for a, b in data["said"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []

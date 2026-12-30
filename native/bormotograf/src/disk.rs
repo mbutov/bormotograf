@@ -49,6 +49,43 @@ pub fn write_whole(path: &Path, text: &str, access: Access) -> std::io::Result<(
     }
 }
 
+/// Путь без ссылок, один и тот же, как бы его ни написали; файла может ещё не быть.
+pub fn resolved(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let found = path.canonicalize().or_else(|_| {
+        let folder = path.parent().unwrap_or(&path).canonicalize()?;
+        std::io::Result::Ok(folder.join(path.file_name().unwrap_or_default()))
+    });
+    plain(found.unwrap_or(path))
+}
+
+/// Windows: без приставки `\\?\`, которую ставит canonicalize.
+fn plain(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => match text.strip_prefix(r"\\?\") {
+            Some(rest) => rest.into(),
+            None => path,
+        },
+    }
+}
+
+/// Почему файл не прочитан или не записан, без кода ошибки системы и пути (#238).
+///
+/// Каталог в Windows открывается с отказом в правах, поэтому он проверяется раньше вида ошибки.
+pub fn reason(path: &Path, error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+
+    match error.kind() {
+        _ if path.is_dir() => "это каталог, а не файл".into(),
+        ErrorKind::NotFound => "нет такого файла".into(),
+        ErrorKind::PermissionDenied => "нет прав".into(),
+        ErrorKind::InvalidData => "не текст в UTF-8".into(),
+        _ => error.to_string(),
+    }
+}
+
 /// Удалить каталог, что удаётся - сразу; в Windows файлы отпускаются не сразу после выхода
 /// процесса, на это - срок wait.
 pub fn remove_tree(path: &Path, wait: Duration) {
@@ -104,6 +141,35 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn same_path_however_written() {
+        let dir = temp_dir("resolved");
+        std::fs::create_dir(dir.join("а")).unwrap();
+        let missing = resolved(&dir.join("а").join("..").join("нет.txt"));
+        std::fs::write(dir.join("нет.txt"), "").unwrap();
+        assert_eq!(resolved(&dir.join("нет.txt")), missing);
+        assert!(!missing.to_string_lossy().contains('?'));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&dir, dir.join("ссылка")).unwrap();
+            assert_eq!(resolved(&dir.join("ссылка").join("нет.txt")), missing);
+        }
+        assert_eq!(plain(r"\\?\C:\a.txt".into()), PathBuf::from(r"C:\a.txt"));
+        assert_eq!(plain(r"\\?\UNC\m\a".into()), PathBuf::from(r"\\m\a"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reasons_for_user() {
+        let dir = temp_dir("reason");
+        let why = |path: &Path| reason(path, &std::fs::read_to_string(path).unwrap_err());
+        assert_eq!(why(&dir), "это каталог, а не файл");
+        assert_eq!(why(&dir.join("нет")), "нет такого файла");
+        std::fs::write(dir.join("звук"), [0xff, 0xfe, 0x80]).unwrap();
+        assert_eq!(why(&dir.join("звук")), "не текст в UTF-8");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

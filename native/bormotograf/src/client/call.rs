@@ -29,6 +29,8 @@ pub enum Trouble {
     Unreachable,
     /// Соединение оборвалось: процесс мог успеть начать.
     Lost,
+    /// Процесс за это не берётся: пусть делает сама команда.
+    Declined,
     /// Процесс отказал, с причиной.
     Refused(String),
 }
@@ -78,6 +80,9 @@ pub fn checked(answer: Value) -> Result<Value, Trouble> {
     if answer["ok"] == true {
         return Ok(answer);
     }
+    if answer["local"] == true {
+        return Err(Trouble::Declined);
+    }
     let reason = answer["error"].as_str().unwrap_or_default();
     Err(Trouble::Refused(match reason {
         "" => "ошибка фонового процесса".into(),
@@ -125,6 +130,8 @@ mod tests {
         );
         let refused = ask(&["{\"ok\": false, \"error\": \"нет\"}\n"]);
         assert_eq!(refused, Err(Trouble::Refused("нет".into())));
+        let declined = ask(&["{\"ok\": false, \"local\": true}\n"]);
+        assert_eq!(declined, Err(Trouble::Declined));
         assert_eq!(ask(&["{\"ok\": tr"]), Err(Trouble::Lost));
         assert_eq!(ask(&[]), Err(Trouble::Lost));
     }

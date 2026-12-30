@@ -4,10 +4,9 @@ use std::process::ExitCode;
 
 use serde_json::json;
 
-use super::parse::{Call, Values};
+use super::parse::Call;
 use crate::entry::{Entry, VARIABLE};
 
-const ASR: &str = "BORMO_ASR";
 const HANDLERS: &str = "bormotograf.handlers";
 
 /// Выполнить команду на Python; в Linux и macOS - вместо этого процесса.
@@ -19,15 +18,7 @@ pub fn hand_over(entry: &Entry, call: &Call) -> Result<ExitCode, String> {
         .args(["-P", "-m", HANDLERS, call.command.name])
         .arg(request.to_string())
         .env_remove(VARIABLE);
-    if let Some(asr) = chosen_model(&call.values) {
-        python.env(ASR, asr);
-    }
     run(&mut python).map_err(|e| format!("{}: {e}", entry.python.display()))
-}
-
-/// Модель, названная ключом --asr: её же берут процессы, запущенные командой.
-fn chosen_model(values: &Values) -> Option<&str> {
-    values.get("asr")?.as_str()
 }
 
 #[cfg(unix)]

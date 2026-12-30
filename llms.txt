@@ -320,7 +320,12 @@ devices` - какие устройства по умолчанию, при не�
   команды и ключи, справка;
   [handlers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/handlers.py) - команды, которые ещё на Python.
 - [command](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/command):
-  `say`, `chat`, `live`, `check`, `devices`.
+  `say`, `chat`, `live`, `transcribe`, `speakers`, `name`, `voices`, `check`, `devices`.
+- [recording](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/voice/recording):
+  распознавание файлов и записей звонка;
+  [files](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/files) - чтение и запись файлов звука.
+- [speakers](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/speakers):
+  разметка по говорящим, справочник голосов.
 - [client](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/client):
   фоновый процесс со стороны команд: найти, запустить, сменить, остановить.
 - [serve](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/serve):
@@ -338,13 +343,6 @@ devices` - какие устройства по умолчанию, при не�
   запись звонка через ffmpeg, вопросы и настройки;
   [avrecord.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/avrecord.py) -
   в macOS без ffmpeg.
-- [transcribe.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/transcribe.py):
-  распознавание файлов;
-  [audiofile.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/audiofile.py) - чтение звука из файлов.
-- [speakers.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/speakers.py):
-  разметка по говорящим, справочник голосов.
-- [stt.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/stt.py):
-  нарезка на фразы для `transcribe`.
 - [silero.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/voice/silero.py):
   голоса Silero, отдельный процесс Python с torch.
 - [audio.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/audio.py):

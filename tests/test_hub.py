@@ -15,13 +15,12 @@ from pathlib import Path
 
 import numpy as np
 
-from bormotograf.voice import stt
 from tests import daemon, fakemodels, journalwriter
 from tests.daemon import Daemon, FakeSupervisor, until
 from tests.room import Room
-from tests.signals import bursts, voiced
+from tests.signals import FRAME, bursts, voiced
+from tests.signals import RATE as R
 
-R = stt.RATE
 RAW = {"raw": True}
 
 
@@ -179,8 +178,8 @@ class EchoTest(unittest.TestCase):
         begin = time.time() - 5
         for kind, sound in (("mic", mic), ("out", out)):
             writer = journalwriter.Writer(folder / kind, kind)
-            for k in range(0, len(sound) - stt.FRAME + 1, stt.FRAME):
-                writer.write(sound[k:k + stt.FRAME], begin + (k + stt.FRAME) / R)
+            for k in range(0, len(sound) - FRAME + 1, FRAME):
+                writer.write(sound[k:k + FRAME], begin + (k + FRAME) / R)
             supervisor.captures.append({"kind": kind, "spec": None, "host": None, "flags": [], "alive": True,
                                         "path": str(folder / kind)})
         supervisor.captures.append({"kind": "mic", "path": str(folder / "dead"), "alive": False})
@@ -199,8 +198,8 @@ class EchoTest(unittest.TestCase):
         path = daemon.temporary(self) / "mic"
         writer = journalwriter.Writer(path, "микрофон")
         sound, begin = bursts([0.4, 1.9], 3.2), time.time() - 3.2
-        for k in range(0, len(sound) - stt.FRAME + 1, stt.FRAME):
-            writer.write(sound[k:k + stt.FRAME], begin + (k + stt.FRAME) / R)
+        for k in range(0, len(sound) - FRAME + 1, FRAME):
+            writer.write(sound[k:k + FRAME], begin + (k + FRAME) / R)
         supervisor.captures.append({"kind": "mic", "spec": None, "host": None, "flags": [], "alive": True,
                                     "path": str(path)})
         serve = Daemon(self, env={"BORMO_SUPERVISOR": supervisor.address})

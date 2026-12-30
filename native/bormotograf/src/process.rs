@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 use crate::terminal;
 
 const STEP: Duration = Duration::from_millis(20);
+/// Насколько уступить остальным программам.
+#[cfg(unix)]
+const NICE: i32 = 10;
 /// Столько ждать вывод вышедшей команды: её потомок мог оставить stdout и stderr открытыми.
 pub const PIPE_WAIT: Duration = Duration::from_secs(1);
 
@@ -226,6 +229,23 @@ pub fn on_stop(action: impl FnOnce() + Send + 'static) {
             action();
         }
     });
+}
+
+/// Долгая работа этого процесса и запущенных отсюда не мешает остальному на машине.
+pub fn lower_priority() {
+    #[cfg(unix)]
+    // SAFETY: nice меняет только приоритет этого процесса.
+    unsafe {
+        let _ = libc::nice(NICE);
+    }
+    #[cfg(windows)]
+    // SAFETY: описатель своего процесса закрывать не нужно; этот класс приоритета наследуется.
+    unsafe {
+        use windows::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, SetPriorityClass,
+        };
+        let _ = SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    }
 }
 
 /// Попросить процесс закончить; в Windows - снять.

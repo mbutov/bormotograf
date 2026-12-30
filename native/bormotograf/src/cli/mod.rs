@@ -105,8 +105,10 @@ fn execute(call: &Call) -> Result<ExitCode, String> {
     }
     let entry = Entry::load()?;
     let name = call.command.name;
-    if FOLLOWED.contains(&name) {
-        command::exit_when_stopped();
+    match name {
+        name if FOLLOWED.contains(&name) => command::exit_when_stopped(),
+        "transcribe" => command::leave_nothing_when_stopped(),
+        _ => {}
     }
     failure::record_panics(&entry.version, &call.recorded);
     if name != "update" {

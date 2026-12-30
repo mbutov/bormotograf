@@ -6,8 +6,10 @@ mod devices;
 pub mod failure;
 pub mod notice;
 mod output;
+pub mod people;
 mod phrases;
 mod say;
+mod transcribe;
 
 use std::process::ExitCode;
 
@@ -18,6 +20,7 @@ use crate::entry::Entry;
 use crate::terminal::{self, print};
 
 pub use phrases::exit_when_stopped;
+pub use transcribe::leave_nothing_when_stopped;
 
 /// Значения ключей команды.
 #[derive(Clone, Copy)]
@@ -30,6 +33,16 @@ impl<'a> Options<'a> {
 
     fn number(self, name: &str) -> Option<f64> {
         self.0.get(name)?.as_f64()
+    }
+
+    /// Слова или значения ключа, у которого их несколько.
+    fn words(self, name: &str) -> Vec<&'a str> {
+        let words = self.0.get(name).and_then(Value::as_array);
+        words
+            .into_iter()
+            .flatten()
+            .flat_map(Value::as_str)
+            .collect()
     }
 
     fn is_set(self, name: &str) -> bool {
@@ -61,6 +74,10 @@ pub fn run(
         "devices" => done(devices::run(options)),
         "check" => done(check::run(entry, options)),
         "serve" => serve(entry, options),
+        "transcribe" => done(transcribe::run(entry, options)),
+        "speakers" => done(people::show(options)),
+        "name" => done(people::name(options)),
+        "voices" => done(people::voices(entry, options)),
         _ => return None,
     })
 }

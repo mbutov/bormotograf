@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 
 from bormotograf.core.models import write_json
-from bormotograf.core.pcm import RATE
 from bormotograf.system import journal
+from tests.signals import RATE
 
 
 class Writer:

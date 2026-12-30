@@ -25,7 +25,7 @@ mod caller;
 mod capture;
 mod ear;
 mod engine;
-mod engines;
+pub mod engines;
 mod hearing;
 mod hub;
 mod playing;

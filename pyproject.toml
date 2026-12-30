@@ -110,7 +110,7 @@ layers = [
     "cli : handlers",
     "mcp",
     "commands",
-    # обработка: распознавание, голоса, Silero, отметки подсказок
+    # обработка: Silero, отметки подсказок
     "voice",
     # клиент фонового процесса и сторож
     "client",
@@ -118,17 +118,6 @@ layers = [
     "system",
     # основа
     "core",
-]
-
-[[tool.importlinter.contracts]]
-name = "Слои обработки голоса"
-type = "layers"
-containers = ["bormotograf.voice"]
-layers = [
-    "transcribe",
-    "speakers : playback",
-    "stt : speech",
-    "audiofile : engine",
 ]
 
 [[tool.importlinter.contracts]]

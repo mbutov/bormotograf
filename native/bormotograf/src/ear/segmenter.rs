@@ -20,9 +20,6 @@
 //! CLICK_RUN кадров выше порога подряд, щелчок (один кадр) фразу не продлевает.
 //! На чистой речи фразы тогда режутся чаще, и ошибок распознавания больше (12,7%
 //! вместо 8,6%), поэтому только по просьбе.
-//!
-//! То же для `bormo voices --add`, пока он на Python, - voice/stt.py, совпадение
-//! проверяет tests/test_ear.py.
 
 use std::collections::VecDeque;
 
@@ -237,4 +234,29 @@ impl Segmenter {
 
 fn seconds(frames: usize) -> f64 {
     (frames * FRAME) as f64 / RATE as f64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Усиление после шести секунд ровного звука уровня db; None - полная тишина.
+    fn gain_after(db: Option<f64>) -> f64 {
+        let level = db.map_or(0.0, |db| 10f64.powf(db / 20.0)) as f32;
+        let mut segmenter = Segmenter::new(true, false);
+        let mut heard = Vec::new();
+        for i in 1..=200 {
+            segmenter.push(&[level; FRAME], seconds(i), &mut heard);
+        }
+        assert!(heard.is_empty(), "{heard:?}");
+        segmenter.gain_db
+    }
+
+    #[test]
+    fn gain_has_limits() {
+        // шум после усиления не громче GAIN_NOISE_CEIL_DB
+        assert!((gain_after(Some(-62.0)) - 17.0).abs() < 0.01);
+        assert!((gain_after(None) - GAIN_MAX_DB).abs() < 0.01);
+        assert!((gain_after(Some(-90.0)) - GAIN_MAX_DB).abs() < 0.01);
+    }
 }

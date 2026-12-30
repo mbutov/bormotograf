@@ -23,11 +23,11 @@ import warnings
 import numpy as np
 
 from ..core import models
-from .engine import threads
 from .speech import speakable
 from .stress import Accentor
 
 RATE = 48000
+THREADS = int(os.environ.get("BORMO_THREADS", "4"))
 CHUNK_CHARS = 600
 LEAD_S = 0.15  # тишина в начале: устройство вывода просыпается и съедает первый слог
 PAUSE_S = 0.25
@@ -93,7 +93,7 @@ class Silero:
     def __init__(self, path, voice):
         import torch
 
-        torch.set_num_threads(threads())
+        torch.set_num_threads(THREADS)
         self._model = torch.package.PackageImporter(str(path)).load_pickle("tts_models", "model")
         self._model.to(torch.device("cpu"))
         self._voice = voice

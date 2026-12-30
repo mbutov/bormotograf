@@ -10,10 +10,10 @@ import numpy as np
 
 from bormotograf.commands import record
 from bormotograf.core import models
-from bormotograf.core.pcm import RATE
 from bormotograf.system import journal
 from tests import journalwriter
 from tests.daemon import until
+from tests.signals import RATE
 
 
 class JournalTest(unittest.TestCase):

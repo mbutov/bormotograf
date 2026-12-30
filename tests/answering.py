@@ -8,18 +8,17 @@ import threading
 import numpy as np
 
 from bormotograf.core import helper
-from bormotograf.voice.engine import Engine
+from tests.engine import Engine
 
 STOP_POLL_S = 0.05
 PLAY_BUFFER_S = 0.2  # перебили: звук на этой машине смолкает не позже (буфер устройства выбрасывается)
-LETTER_S = 0.1
 
 
 class Voice:
     """Процесс синтеза cmd: текст - в звук float32 с частотой rate."""
 
     def __init__(self, cmd):
-        self.engine = Engine(cmd, "синтез", LETTER_S)
+        self.engine = Engine(cmd, "синтез")
         self.rate = self.engine.value
 
     def __call__(self, text, speed=1.0):

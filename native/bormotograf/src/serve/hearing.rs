@@ -12,10 +12,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::caller::Caller;
-use super::engines::{Engines, Names};
+use super::engines::{Engines, Step};
 use super::log;
 use crate::own;
 use crate::voice::exchange;
+use crate::voice::recording::{Track, Trouble};
 
 /// Файл длиннее, с, распознаёт сама команда: не занимать очередь надолго.
 const MAX_FILE_S: f64 = 300.0;
@@ -35,7 +36,7 @@ pub struct File {
     them: Option<String>,
     /// Когда звучали подсказки агента, от начала записи.
     #[serde(default)]
-    said: Value,
+    said: Vec<(f64, f64)>,
 }
 
 pub enum Request {
@@ -83,6 +84,29 @@ fn hear_all(engines: &Engines, requests: &Receiver<(Caller, Request)>) {
     }
 }
 
+/// Фразы файла: `[[начало, кто или null, текст]]`; None - файл не читается как звук.
+fn transcribe(engines: &Engines, file: &File) -> Result<Option<Value>, String> {
+    let mut heard = |step: Step| {
+        if let Step::Note(text) = step {
+            log(text);
+        }
+    };
+    let (path, asr) = (Path::new(&file.path), file.asr.as_deref());
+    let phrases = match engines.transcribe(path, asr, &file.said, &mut heard) {
+        Ok(phrases) => phrases,
+        Err(Trouble::Unreadable(_)) => return Ok(None),
+        Err(Trouble::Failed(reason)) => return Err(reason),
+    };
+    let who = |track| match track {
+        Track::Mic => file.me.as_deref().unwrap_or("я"),
+        Track::Out => file.them.as_deref().unwrap_or("собеседник"),
+    };
+    let labeled = phrases
+        .iter()
+        .map(|phrase| json!([phrase.start, phrase.track.map(who), phrase.text]));
+    Ok(Some(labeled.collect()))
+}
+
 /// Ответ на запрос; None - пусть клиент делает сам.
 fn hear(engines: &Engines, request: Request) -> Result<Option<Value>, String> {
     match request {
@@ -103,16 +127,7 @@ fn hear(engines: &Engines, request: Request) -> Result<Option<Value>, String> {
             if seconds.is_none_or(|seconds| seconds > MAX_FILE_S) {
                 return Ok(None);
             }
-            let names = Names {
-                me: file.me.unwrap_or("я".into()),
-                them: file.them.unwrap_or("собеседник".into()),
-            };
-            let said = if file.said.is_array() {
-                file.said
-            } else {
-                json!([])
-            };
-            engines.transcribe(Path::new(&file.path), file.asr.as_deref(), &said, &names)
+            transcribe(engines, &file)
         }
     }
 }

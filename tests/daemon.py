@@ -17,11 +17,10 @@ from pathlib import Path
 import numpy as np
 
 from bormotograf.system import native, procs
-from bormotograf.voice import stt
 from tests import fakedevices, fakemodels, journalwriter
+from tests.signals import RATE as R
 from tests.signals import bursts
 
-R = stt.RATE
 START_S = 20  # запуск на загруженной машине
 READY_S = 1.5  # звук подменных входов начинается через столько после сборки сигналов: входы успеют открыться
 ANSWER_S = 60
