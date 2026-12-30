@@ -10,4 +10,4 @@
 - [x] 1.5 Время, размер пакетов до и после - в design.md
 - [x] 1.6 docs/index.md, docs/sources.md, docs/changes.md; проверка - сборка
   сайта
-- [ ] 1.7 Проверка в Linux, macOS и Windows, `bormo setup` с нуля
+- [x] 1.7 Проверка в Linux, macOS и Windows, `bormo setup` с нуля

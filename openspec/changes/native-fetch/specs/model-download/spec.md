@@ -42,7 +42,7 @@ huggingface_hub: `HF_HOME`, `HF_HUB_CACHE`, `HF_ENDPOINT`, `HF_HUB_OFFLINE`.
 
 #### Scenario: Команду прервали
 
-- **WHEN** `bormo setup` прерван и запущен снова
+- **WHEN** `bormo setup` прерван посреди модели с Hugging Face и запущен снова
 - **THEN** скачанное раньше не скачивается заново
 
 #### Scenario: Соединение зависло
