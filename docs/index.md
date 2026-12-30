@@ -1058,7 +1058,8 @@ bormo serve --stop       # остановить
 
 Фоновый процесс устроен из трёх частей:
 
-* сторож - маленький процесс без моделей: запускает рабочий процесс,
+* сторож - маленький процесс помощника `bormotograf` (около 2 МБ памяти):
+  запускает рабочий процесс,
   раз в 2 секунды проверяет, что тот отвечает,
   и перезапускает при падении или зависании
   (больше пяти падений за минуту - сдаётся);
@@ -1951,8 +1952,11 @@ uv sync
   фоновый процесс `bormo serve` снаружи: запуск, запросы команд, остановка;
   [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - он же изнутри: очереди озвучки и
   распознавания, подписки.
-* [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/supervisor.py) -
-  сторож фонового процесса: перезапуск рабочего, процессы захвата.
+* [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise) -
+  сторож фонового процесса: перезапуск рабочего, процессы захвата,
+  возврат микрофонов после сбоя;
+  [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/supervisor.py) -
+  как к нему обращается рабочий процесс.
 * [stopall.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/commands/stopall.py) -
   `bormo stop`: запись, фоновый процесс и остальные процессы bormo;
   [procs.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/system/procs.py) - как узнать процесс bormo.
@@ -2073,7 +2077,8 @@ openspec init --scope global --tools claude
 * `service` - фоновый процесс изнутри: `daemon`, `hub`;
 * `voice` - обработка: `transcribe`, `speakers`, `tts`, `playback`, `echo`,
   `micvolume`, `audiofile`, `stt`, `speech`, `piper`, `engine`;
-* `client` - клиент фонового процесса и сторож: `server`, `supervisor`;
+* `client` - клиент фонового процесса и связь со сторожем: `server`,
+  `supervisor`;
 * `system` - устройства и система: `mute`, `audio`, `remote`, `native`,
   `journal`, `sysmute`, `wayland`, `procs`, `ssh`, `uvtool`, `ffinput`;
 * `core` - основа: `models`, `config`, `pcm`, `programs`, `testing`.

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -89,7 +90,8 @@ class SystemVolumeTest(unittest.TestCase):
                 mock.patch.object(micvolume, "RESTORE_PAUSE_S", 0):
             volume.close()
         self.assertEqual(self.volume_file.read_text().strip(), "36700")
-        self.assertEqual(mute.restore_all(), 1)  # сторож после сбоя
+        marks = json.loads((models.home() / "muted.json").read_text(encoding="utf-8"))
+        subprocess.run(marks["volume:local:headset"], check=True)  # её выполнит сторож
         self.assertEqual(self.volume_file.read_text().strip(), "26214")
 
     def test_period_and_unchanged_volume_not_set(self):

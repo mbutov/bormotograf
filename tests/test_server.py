@@ -504,11 +504,10 @@ class DetachTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             seen = Path(tmp) / "ppid"
-            fake = Path(tmp) / "python"  # вместо сторожа: пишет своего родителя
+            fake = Path(tmp) / "bormotograf"  # вместо сторожа: пишет своего родителя
             fake.write_text(f"#!/bin/sh\nsleep 0.3\necho $PPID > {seen}\n")
             fake.chmod(0o755)
-            with mock.patch.dict("os.environ", {"BORMO_MODELS": tmp}), \
-                    mock.patch.object(server.sys, "executable", str(fake)):
+            with mock.patch.dict("os.environ", {"BORMO_MODELS": tmp, "BORMO_NATIVE": str(fake)}):
                 server._spawn()
             for _ in range(50):
                 if seen.exists() and seen.read_text().strip():

@@ -19,12 +19,13 @@ class IsBormoTest(unittest.TestCase):
     def test_bormo_processes(self):
         for exe, line in [
             ("bormo", "/usr/bin/python3 /home/u/.local/bin/bormo chat"),  # Linux: comm скрипта
-            ("python3", "/usr/bin/python3 -m bormotograf.client.supervisor --idle 30"),
+            ("python3", "/usr/bin/python3 -m bormotograf.cli --idle 30"),
             ("/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
              "/opt/homebrew/bin/python3.13 /Users/u/.local/bin/bormo live -o x.txt"),
             ("python.exe", '"C:\\Users\\u\\venv\\Scripts\\python.exe" "C:\\Users\\u\\venv\\Scripts\\bormo.exe" chat'),
             ("bormo.exe", '"C:\\Users\\u\\.local\\bin\\bormo.exe" record'),
-            (APP, f"{APP} host -- /usr/bin/python3 -m bormotograf.client.supervisor --idle 30"),
+            (APP, f"{APP} host -- /venv/bormotograf_native/bormotograf supervise --home /h -- /usr/bin/python3 -P"),
+            ("bormotograf", "/venv/bormotograf_native/bormotograf supervise --home /h --journals /j -- python3 -P"),
             ("bormotograf.exe", '"C:\\venv\\Lib\\site-packages\\bormotograf_native\\bormotograf.exe" mic --aec'),
             ("python3", "/usr/bin/python3 /home/u/.local/bin/bormotograf serve"),  # uvx bormotograf
         ]:
@@ -52,7 +53,7 @@ class IsBormoTest(unittest.TestCase):
     def test_paths_with_spaces(self):
         """Путь к Python или к bormo с пробелом: в Linux аргументы в кавычках, в macOS ps - как есть (#130)."""
         py = "/home/John Smith/.local/share/uv/tools/bormotograf/bin/python"
-        self.assertTrue(procs.is_bormo("python", f'"{py}" -m bormotograf.client.supervisor'))
+        self.assertTrue(procs.is_bormo("python", f'"{py}" -m bormotograf.cli'))
         self.assertTrue(procs.is_bormo(py, f"{py} -m bormotograf.cli serve --foreground"))
         self.assertTrue(procs.is_bormo("python3", 'python3 "/Users/John Smith/.local/bin/bormo" chat'))
         self.assertTrue(procs.is_mcp(py, f"{py} -m bormotograf mcp"))
@@ -62,8 +63,8 @@ class IsBormoTest(unittest.TestCase):
 
     def test_python_options_before_script(self):
         for line in ["python3 -u -X utf8 /home/u/.local/bin/bormo chat",
-                     "python3 -I -W ignore -m bormotograf.client.supervisor --idle 30",
-                     "python3 -mbormotograf.supervisor"]:
+                     "python3 -I -W ignore -m bormotograf.cli --idle 30",
+                     "python3 -mbormotograf.cli"]:
             self.assertTrue(procs.is_bormo("python3", line), line)
 
 
@@ -94,7 +95,7 @@ class TargetsTest(unittest.TestCase):
         (20, 1, "bormo", "python3 /bin/bormo record"),
         (21, 20, "ffmpeg", "ffmpeg -i tcp://127.0.0.1:5000 fd:"),  # потомок - тоже
         (30, 1, "bormo", "python3 /bin/bormo mcp"),  # клиент держит
-        (31, 30, "python3", "python3 -m bormotograf.client.supervisor"),
+        (31, 30, "bormotograf", "/venv/lib/bormotograf_native/bormotograf supervise --home /h"),
         (40, 1, "bormo", "python3 /bin/bormo chat"),
         (41, 40, "bormotograf", "/venv/lib/bormotograf_native/bormotograf mic --rate 16000"),
         (50, 1, "firefox", "firefox"),

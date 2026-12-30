@@ -190,15 +190,23 @@ def asr_key(asr):
     return None if asr in (None, "", models.DEFAULT_ASR) else asr
 
 
-def _spawn(idle_min=None):
-    trim(log_path())
-    cmd = programs.python("bormotograf.client.supervisor")  # сторож запустит рабочий процесс
-    if idle_min:
-        cmd += ["--idle", f"{idle_min:g}"]
-    if sys.platform == "darwin":  # микрофон и звук выхода - с разрешения Бормотограф.app, а не терминала (#110)
-        from ..system import native
+def supervisor_command(idle_min=None):
+    """Команда сторожа: он запустит рабочий процесс и будет за ним следить."""
+    from ..system import native
 
-        cmd = native.hosted(cmd)
+    worker = programs.python("bormotograf.cli", "serve", "--foreground")
+    if idle_min:
+        worker += ["--idle", f"{idle_min:g}"]
+    return [str(native.required()), "supervise", "--home", str(models.home()),
+            "--journals", str(models.journals()), "--", *worker]
+
+
+def _spawn(idle_min=None):
+    from ..system import native
+
+    trim(log_path())
+    # в macOS микрофон и звук выхода - с разрешения Бормотограф.app, а не терминала (#110)
+    cmd = native.hosted(supervisor_command(idle_min))
     env = {**os.environ, "BORMO_NO_UPDATE_CHECK": "1"}
     # устройства и модель распознавания каждая команда называет сама: иначе `chat --asr ru`,
     # запустивший фоновый процесс, сменил бы модель по умолчанию всем следующим клиентам

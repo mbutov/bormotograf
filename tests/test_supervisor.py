@@ -1,8 +1,6 @@
 """Сторож: перезапуск рабочего процесса, захваты переживают его падение."""
 
 import json
-import os
-import sys
 import tempfile
 import threading
 import time
@@ -11,23 +9,29 @@ from pathlib import Path
 from unittest import mock
 
 from bormotograf.client import supervisor
+from bormotograf.core import models
 from bormotograf.service import hub
+from bormotograf.system import native
 from bormotograf.voice import stt
 from tests import journalwriter
+from tests.supervised import Supervised
 from tests.test_hub import bursts
 
 # рабочий: первый запуск падает (код 1), второй - заказывает захват и выходит сам (код 0)
 WORKER = r"""
-import os, sys, time
+import json, os, sys, time
 from pathlib import Path
 from bormotograf.client import supervisor
 runs = Path(sys.argv[1]); n = int(runs.read_text()) + 1 if runs.exists() else 1; runs.write_text(str(n))
 if n == 1:
-    supervisor.call({"cmd": "capture", "kind": "mic", "spec": None, "host": None, "path": sys.argv[2],
-                     "command": [sys.executable, "-c", "import sys; sys.stdin.read()"]})
+    capture = "import os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(str(os.getpid())); sys.stdin.read()"
+    supervisor.call({"cmd": "capture", "kind": "mic", "spec": None, "host": "ноутбук", "path": sys.argv[2],
+                     "flags": ["raw"], "command": [sys.executable, "-c", capture, str(runs.with_name("capture"))]})
+    while not runs.with_name("capture").exists():
+        time.sleep(0.05)
     sys.exit(1)
 listing = supervisor.call({"cmd": "captures"})
-Path(sys.argv[3]).write_text(str([c["alive"] for c in listing]))
+Path(sys.argv[3]).write_text(json.dumps(listing), encoding="utf-8")
 sys.exit(0)
 """
 # рабочий за запускателем (как python.exe окружения uv в Windows): pid в server.json - не тот,
@@ -63,6 +67,22 @@ time.sleep(1.5)
 """
 # рабочий завис при запуске: ни server.json, ни ответов
 HUNG_WORKER = "import time; time.sleep(60)"
+# завис только в первый раз
+HUNG_ONCE_WORKER = r"""
+import sys, time
+from pathlib import Path
+runs = Path(sys.argv[1]); n = int(runs.read_text()) + 1 if runs.exists() else 1; runs.write_text(str(n))
+time.sleep(60 if n == 1 else 0)
+"""
+# следит, жив ли сторож
+WATCHING_WORKER = r"""
+import os, sys, time
+from pathlib import Path
+from bormotograf.client import supervisor
+supervisor.watch_stdin()
+Path(sys.argv[1]).write_text(str(os.getpid()))
+time.sleep(60)
+"""
 
 
 def remembered(h, count, timeout=20):
@@ -76,99 +96,90 @@ def remembered(h, count, timeout=20):
     raise AssertionError(f"не запомнено {count} фраз за {timeout} с")
 
 
+@unittest.skipUnless(native.path(), "нет помощника bormotograf")
 class SupervisorTest(unittest.TestCase):
+    """Настоящий сторож (bormotograf supervise), рабочие процессы - из строк выше."""
+
     def setUp(self):
-        # сторож возвращает микрофоны по muted.json из каталога bormotograf: тест - в своём, не в настоящем
-        self.home = tempfile.TemporaryDirectory()
-        self.addCleanup(self.home.cleanup)
-        patcher = mock.patch.dict(os.environ, {"BORMO_MODELS": self.home.name})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.sup = Supervised(self)
+        self.runs = self.sup.home / "runs"
 
     def test_leaving_worker_not_killed_or_restarted(self):
         """После stop рабочий закрывает приём и доигрывает принятое: сторож ждёт, а не убивает как зависшего."""
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            cmd = [sys.executable, "-c", LEAVING_WORKER, str(tmp / "runs")]
-            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            # START_S с запасом: на медленном раннере запуск Python дольше 0.2 с, и сторож убивал рабочего
-            # как зависшего до его "leaving" (#164)
-            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 5):
-                started = time.time()
-                self.assertEqual(sup.run(), 0)
-            self.assertGreater(time.time() - started, 1.2)  # дождался, а не убил через 3 неответа
-            self.assertEqual((tmp / "runs").read_text(), "1")  # и не перезапустил
+        started = time.time()
+        # срок запуска с запасом: на медленном раннере запуск Python дольше 0.2 с, и сторож убивал рабочего
+        # как зависшего до его "leaving" (#164)
+        self.sup.start(LEAVING_WORKER, self.runs, start_s=5)
+        self.assertEqual(self.sup.wait(), 0)
+        self.assertGreater(time.time() - started, 1.2)  # дождался, а не убил через 3 неответа
+        self.assertEqual(self.runs.read_text(), "1")  # и не перезапустил
 
     def test_stop_through_supervisor(self):
         """bormo serve --stop, когда рабочий не отвечает: останавливает сторож и нового не поднимает."""
-        with tempfile.TemporaryDirectory() as tmp:
-            sup = supervisor.Supervisor([sys.executable, "-c", HUNG_WORKER], Path(tmp) / "server.json")
-            result = []
-            thread = threading.Thread(target=lambda: result.append(sup.run()))
-            thread.start()
-            address = {"BORMO_SUPERVISOR": f"{sup.port}:{sup.key}"}
-            with mock.patch.dict(os.environ, address):
-                supervisor.call({"cmd": "stop"})
-            thread.join(15)
-            self.assertEqual(result, [0])
-            self.assertEqual(sup.restarts, [])
+        self.sup.start(HUNG_WORKER)
+        with self.sup.address():
+            supervisor.call({"cmd": "stop"})
+        self.assertEqual(self.sup.wait(), 0)
+        self.assertNotIn("перезапускаю", self.sup.log())
+
+    def test_wrong_key_refused(self):
+        self.sup.start(HUNG_WORKER)
+        with self.sup.address(key="чужой"), self.assertRaisesRegex(OSError, "wrong key"):
+            supervisor.call({"cmd": "stop"})
+        with self.sup.address():
+            self.assertEqual(supervisor.call({"cmd": "captures"}), [])  # работает дальше
 
     def test_restart_after_crash_keeps_capture(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            (tmp / "journal").mkdir()
-            cmd = [sys.executable, "-c", WORKER, str(tmp / "runs"), str(tmp / "journal"), str(tmp / "seen")]
-            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            with mock.patch.object(supervisor, "PING_S", 0.2):
-                code = sup.run()
-            self.assertEqual(code, 0)  # второй рабочий вышел сам
-            self.assertEqual((tmp / "runs").read_text(), "2")  # перезапущен один раз
-            self.assertEqual((tmp / "seen").read_text(), "[True]")  # захват пережил падение
-            self.assertEqual(sup.listing(), [])  # при выходе сторожа захваты закрыты
-            self.assertFalse((tmp / "journal").exists())  # и журнал звука удалён
+        journal, seen = self.sup.journals / "mic-1", self.sup.home / "seen"
+        journal.mkdir()
+        self.sup.start(WORKER, self.runs, journal, seen, ping_s=0.2)
+        self.assertEqual(self.sup.wait(), 0)  # второй рабочий вышел сам
+        self.assertEqual(self.runs.read_text(), "2")  # перезапущен один раз
+        [capture] = json.loads(seen.read_text(encoding="utf-8"))  # захват пережил падение
+        self.assertEqual(capture, {"kind": "mic", "spec": None, "host": "ноутбук", "path": str(journal),
+                                   "flags": ["raw"], "alive": True})
+        self.assertFalse(models.pid_alive(int((self.sup.home / "capture").read_text())))  # закрыт при выходе
+        self.assertFalse(journal.exists())  # и журнал звука удалён
 
     def test_worker_behind_launcher_not_killed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            cmd = [sys.executable, "-c", LAUNCHER, "-c", LAUNCHED_WORKER, str(tmp / "server.json"), str(tmp / "runs")]
-            sup = supervisor.Supervisor(cmd, tmp / "server.json", env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
-            # START_S - с запасом на запуск питона под нагрузкой (было 0.3 с), но меньше жизни рабочего
-            with mock.patch.object(supervisor, "PING_S", 0.1), mock.patch.object(supervisor, "START_S", 1.5):
-                self.assertEqual(sup.run(), 0)
-            self.assertEqual((tmp / "runs").read_text(), "1")  # не убит как зависший и не перезапущен
+        # срок запуска - с запасом на запуск питона под нагрузкой (было 0.3 с), но меньше жизни рабочего
+        self.sup.start(LAUNCHER, "-c", LAUNCHED_WORKER, self.sup.home / "server.json", self.runs, start_s=1.5)
+        self.assertEqual(self.sup.wait(), 0)
+        self.assertEqual(self.runs.read_text(), "1")  # не убит как зависший и не перезапущен
+
+    def test_hung_worker_restarted(self):
+        self.sup.start(HUNG_ONCE_WORKER, self.runs, start_s=1.5)
+        self.assertEqual(self.sup.wait(), 0)
+        self.assertEqual(self.runs.read_text(), "2")
+        self.assertIn("не отвечает, перезапускаю", self.sup.log())
 
     def test_gives_up_on_crash_loop(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            sup = supervisor.Supervisor([sys.executable, "-c", "raise SystemExit(2)"], Path(tmp) / "server.json")
-            with mock.patch.object(supervisor, "PING_S", 0.1):
-                self.assertEqual(sup.run(), 1)
-            self.assertEqual(len(sup.restarts), supervisor.MAX_RESTARTS + 1)
+        self.sup.start("import sys; print('запуск', file=sys.stderr); raise SystemExit(2)")
+        self.assertEqual(self.sup.wait(), 1)
+        self.assertEqual(self.sup.log().count("запуск\n"), 6)
+        self.assertIn("падает снова и снова (код 2)", self.sup.log())
 
+    def test_nothing_left_after_exit(self):
+        """Журналы прошлых запусков удаляются при запуске, свой supervisor.json - при выходе (#81)."""
+        (self.sup.journals / "mic-old").mkdir()
+        (self.sup.journals / "mic-old" / "info.json").write_text('{"pid": 0}')
+        self.sup.start("pass")
+        self.assertEqual(self.sup.wait(), 0)
+        self.assertEqual(list(self.sup.journals.iterdir()), [])
+        self.assertFalse((self.sup.home / "supervisor.json").exists())
 
-class StaleJournalTest(unittest.TestCase):
-    def test_only_dead_journals_are_stale(self):
-        """Сторож при запуске удаляет остатки прошлых запусков, но не журнал живого захвата другого экземпляра."""
-        import subprocess
-
-        gone = subprocess.Popen([sys.executable, "-c", "pass"])
-        gone.wait()
-        with tempfile.TemporaryDirectory() as tmp:
-            def make(name, pid=None, age=0):
-                path = Path(tmp) / name
-                path.mkdir()
-                if pid is not None:
-                    (path / "info.json").write_text(json.dumps({"pid": pid}))
-                (path / "000000.pcm").write_bytes(b"\0" * 10)
-                if age:
-                    for item in [*path.iterdir(), path]:
-                        os.utime(item, (time.time() - age, time.time() - age))
-                return path
-
-            self.assertTrue(supervisor.journal_alive(make("живой", os.getpid())))
-            self.assertTrue(supervisor.journal_alive(make("открывается")))  # info.json ещё нет
-            self.assertFalse(supervisor.journal_alive(make("процесса-нет", gone.pid)))
-            self.assertFalse(supervisor.journal_alive(make("давно-не-пишут", os.getpid(), age=600)))
-            self.assertFalse(supervisor.journal_alive(make("старый-без-описания", age=600)))
+    def test_worker_leaves_without_supervisor(self):
+        """Сторож снят: рабочий узнаёт об этом по закрытому stdin."""
+        self.sup.start(WATCHING_WORKER, self.runs)
+        deadline = time.time() + 20
+        while not self.runs.exists() and time.time() < deadline:
+            time.sleep(0.05)
+        pid = int(self.runs.read_text())
+        self.sup.proc.kill()
+        self.sup.proc.wait()
+        while models.pid_alive(pid) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(models.pid_alive(pid))
 
 
 class FakeAdopted:
@@ -249,31 +260,6 @@ class AdoptTest(unittest.TestCase):
                 self.assertLess(got[1]["t"], got[2]["t"])
             writer.close()
 
-
-
-class MainExitTest(unittest.TestCase):
-    def test_own_supervisor_json_removed_on_exit(self):
-        """Сторож при выходе убирает свой supervisor.json, а не падает (#81)."""
-        from bormotograf.core import models
-        from bormotograf.system import mute
-
-        class FakeSupervisor:
-            port, key = 1, "k"
-
-            def __init__(self, cmd, server_json):
-                pass
-
-            def run(self):
-                return 0
-
-        with tempfile.TemporaryDirectory() as tmp, \
-                mock.patch.dict(os.environ, {"BORMO_MODELS": tmp, "XDG_RUNTIME_DIR": tmp}), \
-                mock.patch.object(supervisor, "Supervisor", FakeSupervisor), \
-                mock.patch.object(mute, "restore_all", return_value=0), \
-                mock.patch.object(sys, "argv", ["supervisor"]):
-            (models.journals() / "mic-old").mkdir()  # журнал прошлого запуска: имя path было занято им
-            self.assertEqual(supervisor.main(), 0)
-            self.assertFalse((Path(tmp) / "supervisor.json").exists())
 
 if __name__ == "__main__":
     unittest.main()

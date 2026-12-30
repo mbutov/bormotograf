@@ -23,6 +23,9 @@
 //!   что играет на выходе --speaker
 //! * `bormotograf capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ...` - то же, но в
 //!   журнал фонового процесса bormo, формат - в journal.rs, источники - в capture.rs (#235)
+//! * `bormotograf supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА...` - сторож
+//!   фонового процесса bormo: запускает и перезапускает рабочий процесс (команду), держит
+//!   захваты звука (supervise/mod.rs, #235)
 //! * `bormotograf screen [--display N] [--fps N] [--no-cursor]` - экран, кадры
 //!   NV12 с отметкой времени (macOS 12.3+: ScreenCaptureKit, формат - в
 //!   macos/screen.rs)
@@ -50,10 +53,12 @@
 
 mod capture;
 mod devices;
+mod disk;
 mod fake;
 mod journal;
 mod remote;
 mod stream;
+mod supervise;
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))] // listen - только в Linux
 mod listen;
@@ -122,7 +127,7 @@ pub struct ScreenOptions {
     pub cursor: bool,
 }
 
-const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | host -- КОМАНДА...";
+const USAGE: &str = "использование: bormotograf --version | supports tap|screen|mic|aec|devices|play|listen | devices | play --rate N [--device ID] | listen --rate N [--output] | tap [--rate N] [--exclude-pid PID]... | mic [--device ID] [--rate N] [--loopback [--follow-default]] [--raw] [--aec [--speaker ID]] | screen [--display N] [--fps N] [--no-cursor] | capture --journal КАТАЛОГ --name ИМЯ mic|tap|remote ПАРАМЕТРЫ... | supervise --home КАТАЛОГ --journals КАТАЛОГ -- КОМАНДА... | speakable --engine piper|silero | synth --library ФАЙЛ --model ФАЙЛ --tokens ФАЙЛ --espeak КАТАЛОГ [--noise X] [--noise-w X] [--length X] [--threads N] | recognize --library ФАЙЛ --encoder ФАЙЛ --decoder ФАЙЛ --joiner ФАЙЛ --tokens ФАЙЛ --vad ФАЙЛ [--threads N] | split --library ФАЙЛ --vad ФАЙЛ | voiceprint --library ФАЙЛ --model ФАЙЛ [--threads N] | echo | host -- КОМАНДА...";
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<&String>) -> Result<T, String> {
     let value = value.ok_or_else(|| format!("{name}: нужно значение"))?;
@@ -336,6 +341,7 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("screen") => system::screen(&parse_screen(&args[1..])?),
         Some("mic") => capture_mic(&parse_mic(&args[1..])?, &mut stream::stdout()),
         Some("capture") => capture::run(&args[1..]),
+        Some("supervise") => supervise::run(&args[1..]),
         Some("play") => play_here(&parse_play(&args[1..])?),
         Some("speakable") => text::run(&args[1..]),
         Some("synth") => voice::synth::run(&args[1..]),

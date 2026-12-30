@@ -3,15 +3,16 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from bormotograf.client import supervisor
 from bormotograf.core import models
-from bormotograf.system import mute, sysmute
+from bormotograf.system import mute, native, sysmute
+from tests.supervised import Supervised
 
 PACTL = """#!/bin/sh
 # подменный pactl: состояние микрофона в файле; ответ, как у настоящего, переведён по локали
@@ -80,7 +81,6 @@ class MuteTest(unittest.TestCase):
         self.assertIn("нет связи", muted.problem)
         self.assertFalse((models.home() / "muted.json").exists())  # иначе позже включили бы чужой выключатель
         self.assertEqual(told, [True, False])
-        self.assertEqual(mute.restore_all(), 0)
 
     def test_unreadable_state_leaves_mic_alone(self):
         """pactl или ssh упал при чтении состояния: микрофон не трогать вслепую и сказать об этом."""
@@ -117,7 +117,8 @@ class MuteTest(unittest.TestCase):
         m = mute.Muted()
         m.__enter__()  # процесс упал посреди фразы: __exit__ не будет
         self.assertTrue(self.muted())
-        self.assertEqual(mute.restore_all(), 1)
+        [command] = json.loads((models.home() / "muted.json").read_text(encoding="utf-8")).values()
+        subprocess.run(command, check=True)  # её выполнит сторож
         self.assertFalse(self.muted())
 
 
@@ -152,57 +153,37 @@ class NativeMuteTest(unittest.TestCase):
         self.assertTrue(self.state["dev"])
 
 
-class RestoreAllTest(unittest.TestCase):
-    """Возврат по отметке после сбоя: из muted.json уходит только то, что вернулось."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        for patcher in (mock.patch.dict(os.environ, {"BORMO_MODELS": self.tmp.name}), mock.patch("sys.stderr")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def marks(self):
-        path = models.home() / "muted.json"
-        return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
-
-    def command(self, code, name="done"):
-        flag = Path(self.tmp.name) / name
-        script = f"import pathlib; pathlib.Path({str(flag)!r}).write_text('on'); raise SystemExit({code})"
-        return [sys.executable, "-c", script]
+@unittest.skipUnless(native.path(), "нет помощника bormotograf")
+class RestoreMarkedTest(unittest.TestCase):
+    """Сторож при запуске возвращает микрофоны по отметкам: из muted.json уходит только то, что вернулось."""
 
     def test_failed_command_keeps_mark(self):
         """ssh к выключенному ноутбуку (код 255), нет pactl: отметка остаётся до следующей попытки."""
-        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(255))
-        mute.remember("local:gone", ["/nonexistent/pactl", "set-source-mute", "gone", "0"])
-        mute.remember("local:headset", self.command(0))
-        self.assertEqual(mute.restore_all(), 1)
-        self.assertEqual(self.marks(), {"laptop:@DEFAULT_SOURCE@", "local:gone"})
-        self.assertTrue((Path(self.tmp.name) / "done").exists())
+        sup = Supervised(self)
+        done = sup.home / "done"
 
-    def test_success_removes_mark(self):
-        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(255))
-        self.assertEqual(mute.restore_all(), 0)
-        mute.remember("laptop:@DEFAULT_SOURCE@", self.command(0))  # ноутбук включили
-        self.assertEqual(mute.restore_all(), 1)
-        self.assertFalse((models.home() / "muted.json").exists())
-        self.assertEqual(mute.restore_all(), 0)
+        def command(code):
+            script = f"import pathlib; pathlib.Path({str(done)!r}).write_text('on'); raise SystemExit({code})"
+            return [sys.executable, "-c", script]
 
-    def test_concurrent_remember_not_lost(self):
-        """Пока идут команды, remember() добавил отметку или сменил команду: они остаются."""
-        mute.remember("local:headset", self.command(0))
-        mute.remember("volume:local:headset", self.command(0, "volume"))
-        real = mute.subprocess.run
+        def marks():
+            path = sup.home / "muted.json"
+            return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
 
-        def run(command, **kwargs):
-            if command == self.command(0, "volume"):
-                mute.remember("laptop:@DEFAULT_SOURCE@", self.command(0, "laptop"))
-                mute.remember("volume:local:headset", self.command(0, "volume2"))
-            return real(command, **kwargs)
-
-        with mock.patch.object(mute.subprocess, "run", side_effect=run):
-            self.assertEqual(mute.restore_all(), 2)
-        self.assertEqual(self.marks(), {"laptop:@DEFAULT_SOURCE@", "volume:local:headset"})
+        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(sup.home)}):
+            mute.remember("laptop:@DEFAULT_SOURCE@", [sys.executable, "-c", "import sys; sys.exit('нет связи')"])
+            mute.remember("local:gone", ["/nonexistent/pactl", "set-source-mute", "gone", "0"])
+            mute.remember("local:headset", command(0))
+            sup.start("pass")
+            self.assertEqual(sup.wait(), 0)
+            self.assertEqual(marks(), {"laptop:@DEFAULT_SOURCE@", "local:gone"})
+            self.assertTrue(done.exists())
+            self.assertIn("вернуть микрофон (laptop:@DEFAULT_SOURCE@)", sup.log())
+            mute.remember("laptop:@DEFAULT_SOURCE@", command(0))  # ноутбук включили
+            mute.forget("local:gone")
+            sup.start("pass")
+            self.assertEqual(sup.wait(), 0)
+            self.assertEqual(marks(), set())
 
 
 # подменный CoreAudio для `python -m bormotograf.system.sysmute`: процесс считает себя macOS, а вместо
@@ -246,65 +227,58 @@ ctypes.CDLL = lambda path, *args, **kwargs: LIB if "CoreAudio" in path else _cdl
 """
 
 
+@unittest.skipUnless(native.path(), "нет помощника bormotograf")
 class NativeRestoreTest(unittest.TestCase):
     """Windows и macOS: сторож выполняет `python -m bormotograf.system.sysmute unmute|volume` - настоящим процессом,
     с подменённым API системы (CoreAudio), без звуковых устройств."""
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        site = Path(self.tmp.name) / "site"
+    def test_restore_runs_sysmute(self):
+        sup = Supervised(self)
+        site = sup.home / "site"
         site.mkdir()
         (site / "sitecustomize.py").write_text(FAKE_COREAUDIO, encoding="utf-8")
-        self.coreaudio = Path(self.tmp.name) / "coreaudio.json"
-        self.coreaudio.write_text(json.dumps({"42": {"mute": 1, "volm": 0.9}, "13": {"mute": 1},
-                                              "broken": [13]}), encoding="utf-8")
-        for patcher in (mock.patch.dict(os.environ, {"BORMO_MODELS": self.tmp.name,
-                                                     "BORMO_FAKE_COREAUDIO": str(self.coreaudio),
-                                                     "PYTHONPATH": os.pathsep.join([str(site), *sys.path])}),
-                        mock.patch("sys.stderr")):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    def test_restore_runs_sysmute(self):
-        mute.remember("local:42", sysmute.unmute_command("42"))
-        mute.remember("volume:local:42", sysmute.volume_command("42", 0.4))
-        mute.remember("local:13", sysmute.unmute_command("13"))  # CoreAudio отказал: отметка остаётся
-        self.assertEqual(mute.restore_all(), 2)
-        state = json.loads(self.coreaudio.read_text(encoding="utf-8"))
+        coreaudio = sup.home / "coreaudio.json"
+        coreaudio.write_text(json.dumps({"42": {"mute": 1, "volm": 0.9}, "13": {"mute": 1}, "broken": [13]}),
+                             encoding="utf-8")
+        with mock.patch.dict(os.environ, {"BORMO_MODELS": str(sup.home), "BORMO_FAKE_COREAUDIO": str(coreaudio)}), \
+                mock.patch.object(sys, "path", [str(site), *sys.path]):
+            mute.remember("local:42", sysmute.unmute_command("42"))
+            mute.remember("volume:local:42", sysmute.volume_command("42", 0.4))
+            mute.remember("local:13", sysmute.unmute_command("13"))  # CoreAudio отказал: отметка остаётся
+            sup.start("pass")
+            self.assertEqual(sup.wait(), 0, sup.log())
+        state = json.loads(coreaudio.read_text(encoding="utf-8"))
         self.assertEqual(state["42"]["mute"], 0)
         self.assertAlmostEqual(state["42"]["volm"], 0.4, places=4)
         self.assertEqual(state["13"]["mute"], 1)
-        self.assertEqual(set(json.loads((models.home() / "muted.json").read_text(encoding="utf-8"))),
-                         {"local:13"})
+        self.assertEqual(set(json.loads((sup.home / "muted.json").read_text(encoding="utf-8"))), {"local:13"})
 
 
-# рабочий выключает "микрофон" и падает: сторож должен вернуть его
+# рабочий выключает "микрофон" и падает: сторож должен вернуть его до запуска нового
 WORKER = r"""
-import sys
+import pathlib, sys
 from bormotograf.client import supervisor
+runs, unmuted = map(pathlib.Path, sys.argv[1:])
+if runs.exists():
+    runs.write_text(f"микрофон включён: {unmuted.exists()}", encoding="utf-8")
+    sys.exit(0)
+runs.touch()
+supervisor.call({"cmd": "muted", "mic": "local:other", "command": ["/nonexistent"]})
+supervisor.call({"cmd": "muted", "mic": "local:other", "command": None})
 supervisor.call({"cmd": "muted", "mic": "local:headset", "command": [sys.executable, "-c",
-                 "import pathlib, sys; pathlib.Path(sys.argv[1]).write_text('on')", sys.argv[1]]})
-sys.exit(1 if len(sys.argv) < 3 else 0)
+                 "import pathlib, sys; pathlib.Path(sys.argv[1]).touch()", str(unmuted)]})
+sys.exit(1)
 """
 
 
+@unittest.skipUnless(native.path(), "нет помощника bormotograf")
 class SupervisorUnmuteTest(unittest.TestCase):
     def test_supervisor_unmutes_after_worker_crash(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            flag = Path(tmp) / "unmuted"
-            env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "BORMO_MODELS": tmp}
-            runs = Path(tmp) / "runs"
-            # первый запуск падает, второй выходит сам (обёртка считает запуски)
-            wrapper = (f"import pathlib, subprocess, sys; r = pathlib.Path({str(runs)!r}); "
-                       f"n = int(r.read_text()) + 1 if r.exists() else 1; r.write_text(str(n)); "
-                       f"sys.exit(subprocess.call([sys.executable, '-c', {WORKER!r}, {str(flag)!r}] + (['ok'] if n > 1 else [])))")
-            sup = supervisor.Supervisor([sys.executable, "-c", wrapper], Path(tmp) / "server.json", env=env)
-            with mock.patch.object(supervisor, "PING_S", 0.2), mock.patch.dict(os.environ, {"BORMO_MODELS": tmp}):
-                self.assertEqual(sup.run(), 0)
-            self.assertEqual(flag.read_text(), "on")  # микрофон включён сторожем
-            self.assertEqual(sup.muted, {})
-
+        sup = Supervised(self)
+        sup.start(WORKER, sup.home / "runs", sup.home / "unmuted")
+        self.assertEqual(sup.wait(), 0, sup.log())
+        self.assertEqual((sup.home / "runs").read_text(encoding="utf-8"), "микрофон включён: True")
+        self.assertIn("микрофонов включено после упавшего рабочего процесса: 1", sup.log())
 
 
 class FallbackSayTest(unittest.TestCase):

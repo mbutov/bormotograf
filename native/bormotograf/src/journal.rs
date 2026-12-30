@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use crate::disk::{Access, write_whole};
 use crate::stream::{Outlet, now};
 
 const SEGMENT_S: u64 = 60;
@@ -34,7 +35,7 @@ impl Journal {
     pub fn create(path: &Path, name: &str, rate: u32) -> std::io::Result<Self> {
         std::fs::create_dir_all(path)?;
         let info = serde_json::json!({"name": name, "pid": std::process::id(), "rate": rate});
-        write_whole(&path.join("info.json"), &info.to_string())?;
+        write_whole(&path.join("info.json"), &info.to_string(), Access::Common)?;
         Ok(Self {
             path: path.to_owned(),
             rate,
@@ -108,7 +109,7 @@ impl Journal {
     pub fn finish(self, error: Option<&str>) {
         // каталога уже может не быть: хозяин удалил журнал раньше, чем захват вышел
         if let Some(error) = error {
-            let _ = write_whole(&self.path.join("error"), error);
+            let _ = write_whole(&self.path.join("error"), error, Access::Common);
         }
         let _ = File::create(self.path.join("end"));
     }
@@ -132,13 +133,6 @@ fn pcm(sample: f32) -> i16 {
 
 fn append(path: &Path) -> std::io::Result<File> {
     OpenOptions::new().create(true).append(true).open(path)
-}
-
-/// Файл целиком или никак: читатель не застанет его пустым.
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, text)?;
-    std::fs::rename(&temporary, path)
 }
 
 fn segment_number(path: &Path) -> Option<u64> {

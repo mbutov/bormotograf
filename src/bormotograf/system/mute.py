@@ -13,7 +13,8 @@ macOS - API системы (sysmute.py).
 
 Надёжность: команду, которая вернёт микрофон, фоновый процесс отдаёт сторожу
 и пишет в файл (muted.json). Упал рабочий процесс - микрофон возвращает
-сторож; упал и сторож - следующий запуск фонового процесса.
+сторож (native/bormotograf/src/supervise/mics.rs); упал и сторож - следующий
+запуск фонового процесса.
 """
 
 import json
@@ -34,7 +35,6 @@ PACTL = "LC_ALL=C XDG_RUNTIME_DIR=/run/user/$(id -u) pactl"
 
 STATE_LOCK = threading.Lock()  # muted.json пишут и say --mute-mic, и --mic-gain system
 NATIVE = None  # prefix: микрофон этой машины через API системы (Windows, macOS), а не pactl
-NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
 
 
 def supported(host=None):
@@ -134,48 +134,6 @@ def _save(data):
 def active():
     """Микрофон сейчас выключен нами (say --mute-mic) или не возвращён после сбоя."""
     return any(not key.startswith("volume:") for key in _load())
-
-
-def _run_restore(command):
-    """Выполнить команду из отметки: None - вернула (код 0), иначе - что пошло не так."""
-    try:
-        done = subprocess.run(command, capture_output=True, timeout=10, check=False, **NO_WINDOW)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return str(e)
-    if done.returncode == 0:
-        return None
-    lines = (done.stderr or b"").decode(errors="replace").strip().splitlines()
-    return f"код {done.returncode}" + (f": {lines[-1]}" if lines else "")
-
-
-def restore_all():
-    """Вернуть все микрофоны, выключенные нами, и их громкость (--mic-gain system) после сбоя.
-
-    Из отметки уходит только то, что вернулось (команда с кодом 0), остальное
-    ждёт следующей попытки: ноутбук для --ssh выключен, PulseAudio ещё не
-    поднялся. Команды идут без STATE_LOCK (каждая - до 10 с), а отметка
-    перечитывается под ним: записи, добавленные remember() за это время, не
-    пропадают. Возвращает, сколько вернули.
-    """
-    with STATE_LOCK:
-        data = _load()
-    restored = {}
-    for key, command in data.items():
-        problem = _run_restore(command)
-        if problem is None:
-            restored[key] = command
-        else:
-            print(f"# не удалось вернуть микрофон ({key}), отметка осталась до следующей попытки: {problem}",
-                  file=sys.stderr, flush=True)
-    if not restored:
-        return 0
-    with STATE_LOCK:
-        data = _load()
-        for key, command in restored.items():
-            if data.get(key) == command:  # remember() за это время записал другую команду - её оставить
-                data.pop(key)
-        _save(data)
-    return len(restored)
 
 
 class Muted:

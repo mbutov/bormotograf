@@ -323,7 +323,7 @@ devices` - какие устройства по умолчанию, при не�
 - [server.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/server.py):
   фоновый процесс `bormo serve` снаружи: запуск, запросы, остановка;
   [daemon.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/daemon.py) - изнутри: очереди озвучки и распознавания.
-- [supervisor.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/client/supervisor.py):
+- [supervise](https://github.com/mbutov/bormotograf/tree/main/native/bormotograf/src/supervise):
   сторож фонового процесса: перезапуск рабочего, процессы захвата звука.
 - [hub.py](https://github.com/mbutov/bormotograf/blob/main/src/bormotograf/service/hub.py):
   звук в фоновом процессе: подписки `chat` и `live`, фразы;
