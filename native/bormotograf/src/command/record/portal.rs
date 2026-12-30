@@ -42,6 +42,9 @@ const CALL: Duration = Duration::from_secs(30);
 /// Окно выбора экранов ждёт человека.
 const ANSWER: Duration = Duration::from_secs(300);
 const STEP: Duration = Duration::from_millis(100);
+/// Портал GNOME падает, если прошлую запись прервали при открытом окне выбора, и первый запрос к
+/// нему отказывает: столько он запускается заново.
+const RESTART: Duration = Duration::from_secs(1);
 const CLOSE: Duration = Duration::from_secs(5);
 const INSPECT: Duration = Duration::from_secs(20);
 
@@ -221,13 +224,13 @@ async fn open(token: Option<&str>) -> Result<Portal, String> {
     let connection = connection.map_err(|e| format!("нет сеансовой шины D-Bus: {e}"))?;
     let portal = Proxy::new(&connection, PORTAL, PORTAL_PATH, SCREENCAST).await;
     let portal = Calls(portal.map_err(|e| e.to_string())?);
-    let own = format!("bormo{}", std::process::id());
-    let named = Options::from([("session_handle_token", Variant::from(own.as_str()))]);
-    let created = portal.request("CreateSession", named, CALL, |options| (options,));
-    let session = created
-        .await?
-        .session_handle
-        .ok_or("портал не открыл сеанс")?;
+    let session = match portal.session("a").await {
+        Err(_) if !is_stop_asked() => {
+            std::thread::sleep(RESTART);
+            portal.session("b").await?
+        }
+        session => session?,
+    };
     // тип аргумента - путь объекта, хотя в ответе он строкой
     let session = zbus::ObjectPath::try_from(session.as_str()).map_err(|e| e.to_string())?;
 
@@ -293,6 +296,15 @@ fn screens(streams: Vec<(u32, Place)>) -> Vec<(Screen, u32)> {
 struct Calls<'a>(Proxy<'a>);
 
 impl Calls<'_> {
+    /// Открыть сеанс; attempt - буква попытки: имя сеанса не должно повториться.
+    async fn session(&self, attempt: &str) -> Result<String, String> {
+        let own = format!("bormo{}{attempt}", std::process::id());
+        let named = Options::from([("session_handle_token", Variant::from(own.as_str()))]);
+        let created = self.request("CreateSession", named, CALL, |options| (options,));
+        let handle = created.await?.session_handle;
+        handle.ok_or_else(|| "портал не открыл сеанс".into())
+    }
+
     /// Вызов с ответом через сигнал Request.Response: портал отвечает, когда всё готово.
     async fn request<'o, B>(
         &self,
