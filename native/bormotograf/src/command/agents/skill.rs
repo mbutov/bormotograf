@@ -393,6 +393,14 @@ mod tests {
     }
 
     #[test]
+    fn own_skill_is_as_released() {
+        let own = Packaged::new(OWN.into(), OWN_RELEASED);
+        assert!(!own.text.contains('\r') && !OWN_RELEASED.contains('\r'));
+        assert!(Version::parse(&own.version).is_some());
+        assert!(own.released.len() > 1);
+    }
+
+    #[test]
     fn version_and_name_from_head() {
         assert_eq!(version(&text("bormo", "0.10.0", "")), Some("0.10.0"));
         assert_eq!(
