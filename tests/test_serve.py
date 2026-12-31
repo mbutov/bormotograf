@@ -14,6 +14,7 @@ import numpy as np
 
 from tests import daemon, fakemodels
 from tests.daemon import Daemon, R, answer, until
+from tests.signals import bursts
 
 PLAYED = {"ok": True}
 INTERRUPTED = {"ok": True, "interrupted": True}
@@ -57,12 +58,35 @@ class SpeakingTest(unittest.TestCase):
         user = np.zeros(4 * R, np.float32)
         user[2 * R:] = np.random.default_rng(1).normal(0, 0.1, 2 * R)
         serve.play({"mic": user + np.random.default_rng(2).normal(0, 0.0005, 4 * R)}, 3.0, answer_at=0.0)
-        serve.listen("mic", interrupt=True)
+        heard = serve.listen("mic", interrupt=True)
         saying = [self.say(serve, level(value, 6)) for value in (0.1, 0.2, 0.3)]
         self.assertEqual([answer(connection) for connection in saying], [INTERRUPTED] * 3)
         self.assertEqual(self.played(serve), [0.1])
         self.assertLess(len(serve.devices.played("out")) / R, 5)  # оборван, а не доигран
+        heard.wait(1)
         self.assertEqual(answer(self.say(serve, level(0.4, 0.2))), PLAYED)  # после - играет
+
+    def test_answer_waits_for_user(self):
+        """Пользователь уже говорит: ответ не звучит поверх. Договорил - ответ устарел (#281)."""
+        for interrupt, said, played in ((True, INTERRUPTED, []), (False, PLAYED, [0.1])):
+            with self.subTest(interrupt=interrupt):
+                serve = Daemon(self)
+                serve.play({"mic": bursts([1.0], 3.0, length_s=1.5)}, 3.0)
+                heard = serve.listen("mic", interrupt=interrupt, speech=True)
+                heard.wait(1)
+                self.assertEqual(heard.events[0], {"speech": True})
+                self.assertEqual(answer(self.say(serve, level(0.1, 0.3))), said)
+                self.assertEqual(self.played(serve), played)
+                self.assertEqual(answer(self.say(serve, level(0.2, 0.3))), PLAYED)  # ответ на его фразу
+
+    def test_noise_does_not_hold_answer(self):
+        """Шум приняли за речь, но слов в нём нет: ответ прозвучит."""
+        serve = Daemon(self, env={fakemodels.WORDLESS: "1"})
+        serve.play({"mic": bursts([1.0], 3.0, length_s=1.5)}, 3.0)
+        heard = serve.listen("mic", interrupt=True, speech=True)
+        heard.wait(1)
+        self.assertEqual(answer(self.say(serve, level(0.1, 0.3))), PLAYED)
+        self.assertEqual(heard.phrases(), [])
 
     def test_file_output(self):
         serve = Daemon(self)

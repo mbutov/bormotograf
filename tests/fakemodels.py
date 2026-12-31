@@ -23,6 +23,7 @@ S_PER_LETTER = 0.05
 SOUND = "звук "
 LOG = "BORMO_TEST_MODELS_LOG"  # сюда - запуски моделей: вид и название
 SLOW = "BORMO_TEST_MODELS_SLOW"  # распознавание фразы и файла занимает столько секунд
+WORDLESS = "BORMO_TEST_MODELS_WORDLESS"  # слов во фразах нет: шум
 BROKEN = "BORMO_TEST_MODELS_BROKEN"  # есть такой файл - модель не загружается и удаляет его
 # начало имени файла: [(начало, конец, текст, дорожка)]
 FILES = {
@@ -58,7 +59,7 @@ class Unreadable(ValueError):
 def recognized(kind, data):
     time.sleep(float(os.environ.get(SLOW) or 0))
     if kind == "phrase":
-        return f"фраза {len(data) / 4 / RATE:.1f}"
+        return "" if os.environ.get(WORDLESS) else f"фраза {len(data) / 4 / RATE:.1f}"
     options, path = data.split(b"\n", 1)
     name = _name(Path(os.fsdecode(path)))
     if "не звук" in name:

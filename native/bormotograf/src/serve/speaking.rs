@@ -120,7 +120,8 @@ fn write(path: &str, sound: &Sound) -> Result<(), String> {
 }
 
 fn play_all(hub: &Hub, playing: &Playing, ready: &Receiver<(Job, Sound)>) {
-    // когда агента перебили, по машинам: ответы, пришедшие раньше, уже не нужны
+    // когда агента перебили - посреди ответа или до него, - по машинам: ответы, пришедшие раньше,
+    // уже не нужны
     let mut interrupted: HashMap<Option<String>, f64> = HashMap::new();
     for (job, sound) in ready {
         if job.caller.is_gone() {
@@ -142,6 +143,14 @@ fn play_all(hub: &Hub, playing: &Playing, ready: &Receiver<(Job, Sound)>) {
             .is_some_and(|at| arrived < *at)
         {
             caller.answer(json!({"interrupted": true}));
+            continue;
+        }
+        if !hub.wait_turn(manner.host.as_deref(), || caller.is_gone()) {
+            interrupted.insert(manner.host, now());
+            caller.answer(json!({"interrupted": true}));
+            continue;
+        }
+        if caller.is_gone() {
             continue;
         }
         let played = playing.play(hub, &sound, &say.text, &manner);
