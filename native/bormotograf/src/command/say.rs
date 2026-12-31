@@ -32,7 +32,7 @@ pub fn run(entry: &Entry, options: Options) -> Result<(), String> {
     let output = options.text("out").map(Output::new).transpose()?;
     if engine == "silero" && std::env::var_os(FAKE).is_none() {
         // torch и модель - здесь, с выводом в терминал, а не в фоновом процессе
-        silero::prepare(&entry.python, &entry.packages).map_err(Failure::reason)?;
+        silero::prepare_for(entry).map_err(Failure::reason)?;
     }
     if text::for_piper(&text).trim().is_empty() {
         // эмодзи, разметка - и не играть тишину
@@ -111,6 +111,7 @@ fn spoken(entry: &Entry, engine: &str, text: &str) -> Result<String, String> {
     if engine != "silero" {
         return Ok(text::for_piper(text));
     }
+    silero::python(entry)?;
     let mut line = silero::program(entry);
     line.push("--words".into()); // ударения RUAccent - на Python
     let mut child = process::command(&line)?

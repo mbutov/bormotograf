@@ -22,6 +22,7 @@ use crate::{config, disk, silero};
 use install::Job;
 
 const PACKAGE: &str = "bormotograf";
+const RELEASES: &str = "https://github.com/mbutov/bormotograf/releases";
 /// Как в установщике: для самого нового Python у sherpa-onnx может не быть готового пакета.
 const PYTHON: &str = "3.13";
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -42,7 +43,10 @@ pub fn run(entry: &Entry, options: Options) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
     };
-    let uv = Uv::find().filter(|uv| is_uv_tool(uv, &entry.python));
+    let python = entry.python.as_ref().ok_or_else(|| {
+        format!("вышла {PACKAGE} {target}, программа без Python сама не обновляется: {RELEASES}")
+    })?;
+    let uv = Uv::find().filter(|uv| is_uv_tool(uv, &python.program));
     let uv = uv.ok_or_else(|| {
         format!(
             "{PACKAGE} поставлен не через uv tool install, обновить: pipx upgrade {PACKAGE} или \
@@ -52,12 +56,12 @@ pub fn run(entry: &Entry, options: Options) -> Result<ExitCode, String> {
     shared::stop(false); // в Windows его файлы заняты, обновить их нельзя
     let has_agents = !options.is_set("no_agents");
     let is_older = Version::parse(&target) < Version::parse(current);
-    let packaged = Packaged::load(&entry.package);
+    let packaged = Packaged::of(entry);
     let newer = match has_agents && is_older {
         true => skill::newer(&target, packaged.as_ref()),
         false => Vec::new(),
     };
-    let args = arguments(&target, silero::has(&entry.packages, "torch"));
+    let args = arguments(&target, silero::has(&python.packages, "torch"));
     Job::new(uv, args, target, has_agents, newer).start()
 }
 

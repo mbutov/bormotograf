@@ -63,7 +63,11 @@ fn place(program: &Path) -> Option<PathBuf> {
         return None;
     }
     let program = std::path::absolute(program).ok()?;
-    let root = program.parent()?.parent()?;
+    let folder = program.parent()?;
+    if folder.file_name()? != "bin" {
+        return None; // распакованный архив: каталог рядом - чужой
+    }
+    let root = folder.parent()?;
     Some(root.join("share/man/man1/bormo.1"))
 }
 
@@ -273,5 +277,8 @@ mod tests {
         let other = folder.join("bin/python");
         std::fs::write(&other, "").unwrap();
         assert_eq!(place(&other), None);
+        let unpacked = folder.join("bormo");
+        std::fs::write(&unpacked, "").unwrap();
+        assert_eq!(place(&unpacked), None);
     }
 }

@@ -1,7 +1,7 @@
 //! Скилл bormo у агентов: поставить, обновить, показать (#168, #175).
 //!
-//! Скилл лежит в самом пакете (skill/SKILL.md, в репозитории - skills/bormo): у каждой версии bormo
-//! свой, ровно под её ключи. Копии ищутся в общих каталогах скиллов; каталоги внутри проектов ведут
+//! Скилл лежит в самом пакете (skill/SKILL.md, в репозитории - skills/bormo), а у программы без
+//! Python - в ней самой (#237): у каждой версии bormo свой, ровно под её ключи. Копии ищутся в общих каталогах скиллов; каталоги внутри проектов ведут
 //! сами проекты.
 //!
 //! Копия старше заменяется той, что в пакете. Прежняя сохраняется, только если её правили: она не
@@ -16,11 +16,14 @@ use sha2::Digest;
 
 use super::{NAME, backup, scan};
 use crate::disk::{self, Access};
+use crate::entry::Entry;
 use crate::personal::{home, short_path};
 use crate::programs;
 use crate::version::Version;
 
 const FILE: &str = "SKILL.md";
+const OWN: &str = include_str!("../../../../../skills/bormo/SKILL.md");
+const OWN_RELEASED: &str = include_str!("../../../../../src/bormotograf/released-skills.txt");
 const RESTART: &str = "агент подхватит скилл в новой сессии; дальше его обновляет bormo update";
 
 /// Скилл этой версии bormo.
@@ -48,6 +51,14 @@ struct Outcome {
 }
 
 impl Packaged {
+    /// Скилл этого bormo.
+    pub fn of(entry: &Entry) -> Option<Self> {
+        match &entry.python {
+            Some(python) => Self::load(&python.package),
+            None => Some(Self::new(OWN.into(), OWN_RELEASED)),
+        }
+    }
+
     /// Из каталога пакета bormotograf, а в исходниках - из skills/bormo.
     pub fn load(package: &Path) -> Option<Self> {
         let inside = package.join("skill").join(FILE);
@@ -58,14 +69,21 @@ impl Packaged {
         let read = |path: PathBuf| std::fs::read_to_string(path).ok();
         let text = read(inside).or_else(|| read(source()?))?;
         let list = package.join("released-skills.txt");
-        let list = std::fs::read_to_string(list).unwrap_or_default();
-        let lines = list.lines().filter(|line| !line.starts_with('#'));
+        Some(Self::new(
+            text,
+            &std::fs::read_to_string(list).unwrap_or_default(),
+        ))
+    }
+
+    /// released - released-skills.txt: "ВЕРСИЯ ОТПЕЧАТОК" строками.
+    fn new(text: String, released: &str) -> Self {
+        let lines = released.lines().filter(|line| !line.starts_with('#'));
         let digests = lines.filter_map(|line| Some(line.split_whitespace().nth(1)?.to_owned()));
-        Some(Self {
+        Self {
             version: version(&text).unwrap_or("?").to_owned(),
             text,
             released: digests.collect(),
-        })
+        }
     }
 
     /// Копию правили или поставили не из выпуска.

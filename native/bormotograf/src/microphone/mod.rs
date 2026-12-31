@@ -19,7 +19,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::fetch::{Failure, reply};
-use crate::{USAGE, choose, fake, listed_devices, number, process, ssh, system};
+use crate::{USAGE, choose, fake, listed_devices, number, own, process, ssh, system};
 
 /// Столько ждать звуковую систему или ssh.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -129,10 +129,7 @@ impl Microphone {
             let line = format!("input {}", words.join(" "));
             return Ok(ssh::helper_command(host, helper, &line));
         }
-        let me = std::env::current_exe().map_err(|e| e.to_string())?;
-        let mut line = vec![me.to_string_lossy().into_owned(), "input".into()];
-        line.extend(words.iter().map(|&word| word.into()));
-        Ok(line)
+        Ok(own::line(&[&["input"], words].concat()))
     }
 
     fn ask(&self, words: &[&str]) -> Result<Value, String> {

@@ -83,7 +83,7 @@ impl Wanted {
             models::get("speakers", None)?;
         }
         if self.has_silero {
-            silero::prepare(&entry.python, &entry.packages)?;
+            silero::prepare_for(entry)?;
         }
         Ok(())
     }

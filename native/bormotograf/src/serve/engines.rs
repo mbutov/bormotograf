@@ -247,7 +247,7 @@ impl Engines {
 
     /// Команда Silero: пакеты и модель, если их ещё нет, ставит команда `silero` - это минуты.
     fn silero_line(&self, voice: &str) -> Result<Vec<String>, String> {
-        let python = self.silero.first().ok_or("Silero: нет Python")?;
+        let python = self.silero.first().ok_or(silero::NEEDS_PYTHON)?;
         let found = own::ask(&["silero", python, &self.packages])?;
         let model = own::text_of(&found["model"]).ok_or("Silero: нет модели")?;
         let options = ["--model".into(), model, "--voice".into(), voice.to_owned()];

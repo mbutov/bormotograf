@@ -169,7 +169,7 @@ impl Bormo {
         options: &[String],
         stdin: Stdio,
     ) -> Result<Self, String> {
-        let mut line = entry.module(crate::entry::COMMAND_LINE);
+        let mut line = entry.command_line();
         line.push(command.into());
         line.extend_from_slice(options);
         let started = process::command(&line)?

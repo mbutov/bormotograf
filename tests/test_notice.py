@@ -6,7 +6,6 @@ import unittest
 
 from hubserver import HubServer
 
-from bormotograf import __version__
 from bormotograf.core import helper
 from tests.bormo import Bormo
 from tests.daemon import until
@@ -55,7 +54,8 @@ class NoticeTest(unittest.TestCase):
         self.assertEqual(self.told(), [])
         self.assertEqual(self.checked(), NEW)
         (line,) = self.told()
-        self.assertIn(f"{NEW} (установлена {__version__})", line)
+        installed = self.bormo.ok("--version").split()[1]
+        self.assertIn(f"{NEW} (установлена {installed})", line)
         self.assertEqual(len(self.server.requests), 1)  # срок не вышел
 
     def test_old_answer_checked_again(self):

@@ -16,19 +16,31 @@ use crate::process;
 const DEVICES: Duration = Duration::from_secs(15);
 const TAP_NAME: &str = "звук выхода (process tap)";
 
-/// Команда этого же помощника.
-pub fn line(args: &[&str]) -> Vec<String> {
+/// Первое слово внутренней команды у программы с именем bormo: без него она разобрала бы её как
+/// команду пользователя.
+pub const MARK: &str = "--helper";
+
+/// Путь к этой программе.
+pub fn program() -> &'static str {
     static PROGRAM: OnceLock<String> = OnceLock::new();
     // путь из командной строки: после обновления пакета current_exe в Linux - удалённый файл
-    let program = PROGRAM.get_or_init(|| {
+    PROGRAM.get_or_init(|| {
         let given = std::env::args().next().unwrap_or_default();
         match std::env::current_exe() {
             Ok(found) if !std::path::Path::new(&given).is_absolute() => found.display().to_string(),
             _ => given,
         }
-    });
-    let args = args.iter().map(|&arg| arg.to_owned());
-    std::iter::once(program.clone()).chain(args).collect()
+    })
+}
+
+/// Внутренняя команда этой же программы.
+pub fn line(args: &[&str]) -> Vec<String> {
+    let mark = crate::cli::is_called(program()).then_some(MARK);
+    let words = std::iter::once(program()).chain(mark);
+    words
+        .chain(args.iter().copied())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Ответ своей команды.
@@ -52,7 +64,10 @@ pub fn ask_line(line: &[String]) -> Result<Value, String> {
         let code = process::code(status);
         format!(
             "команда {} вышла с кодом {code}",
-            line.get(1).map_or("", String::as_str)
+            line[1..]
+                .iter()
+                .find(|word| *word != MARK)
+                .map_or("", String::as_str)
         )
     })?;
     match status.success() {
