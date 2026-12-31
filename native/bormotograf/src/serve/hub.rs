@@ -375,11 +375,12 @@ impl Hub {
         }
     }
 
-    /// Пользователь на машине host перебил агента: ответу - замолчать.
+    /// Пользователь на машине host перебил агента в момент t: ответу - замолчать.
     ///
     /// Образец голоса агента обрежет stopped, когда звук на самом деле смолкнет: иначе хвост ответа
     /// остался бы в микрофоне невычтенным.
-    pub fn interrupt(&self, host: Option<&str>) {
+    pub fn interrupt(&self, host: Option<&str>, t: f64) {
+        self.said.interrupted(host, t);
         self.playing.interrupt(host);
     }
 

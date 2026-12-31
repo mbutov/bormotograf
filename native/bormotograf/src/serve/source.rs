@@ -450,7 +450,7 @@ impl Source {
             Event::Phrase(phrase) => self.cut(phrase),
             Event::Barge(t) => {
                 debug(|| format!("mic: пользователь перебил агента, t={t:.2}"));
-                self.hub.interrupt(self.key.host.as_deref());
+                self.hub.interrupt(self.key.host.as_deref(), t);
             }
             // выключили мы сами на время подсказки (say --mute-mic) - не предупреждать
             Event::Silent(_) if marks::is_muted(&self.hub.home) => {}

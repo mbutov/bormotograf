@@ -21,6 +21,7 @@ ENV = "BORMO_TEST_MODELS"
 RATE = 16000
 S_PER_LETTER = 0.05
 SOUND = "звук "
+SOUNDS = "BORMO_TEST_MODELS_SOUNDS"  # каталог, где лежит звук таких ответов
 LOG = "BORMO_TEST_MODELS_LOG"  # сюда - запуски моделей: вид и название
 SLOW = "BORMO_TEST_MODELS_SLOW"  # распознавание фразы и файла занимает столько секунд
 WORDLESS = "BORMO_TEST_MODELS_WORDLESS"  # слов во фразах нет: шум
@@ -78,7 +79,7 @@ def synthesized(text):
     if "ошибка" in text:
         raise ValueError("нет такого слова")
     if text.startswith(SOUND):
-        return np.fromfile(text.removeprefix(SOUND), dtype="<f4")
+        return np.fromfile(Path(os.environ[SOUNDS]) / text.removeprefix(SOUND), dtype="<f4")
     return np.zeros(int(S_PER_LETTER * len(text) * RATE), dtype="<f4")
 
 

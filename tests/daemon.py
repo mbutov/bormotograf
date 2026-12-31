@@ -24,6 +24,7 @@ from tests.signals import bursts
 START_S = 20  # запуск на загруженной машине
 READY_S = 1.5  # звук подменных входов начинается через столько после сборки сигналов: входы успеют открыться
 ANSWER_S = 60
+SETTLED_S = 0.3
 
 
 def temporary(test):
@@ -59,7 +60,7 @@ class Daemon:
             self.play(signals)
         self.log = self.tmp / "server.log"
         self.env = {**os.environ, "BORMO_MODELS": str(self.home), "XDG_CONFIG_HOME": str(self.home),
-                    **self.devices.env, **fakemodels.env(), **(env or {})}
+                    **self.devices.env, **fakemodels.env(**{fakemodels.SOUNDS: str(self.sound)}), **(env or {})}
         for name in ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_NATIVE_APP"):
             self.env.pop(name, None)
         command = [str(helper.path()), "serve", "--version", "проверка", "--library", "нет", "--silero", "[]",
@@ -121,9 +122,10 @@ class Daemon:
 
     def text_with(self, samples):
         """Текст, который подменный синтез озвучит этими отсчётами 16 кГц."""
-        path = self.sound / f"say-{len(list(self.sound.glob('say-*')))}.f32"
-        np.asarray(samples, dtype="<f4").tofile(path)
-        return f"{fakemodels.SOUND}{path}"
+        # без цифр: распознанное "фраза 4.6" иначе сошло бы за слова ответа
+        name = "say" + "x" * len(list(self.sound.glob("say*")))
+        np.asarray(samples, dtype="<f4").tofile(self.sound / name)
+        return f"{fakemodels.SOUND}{name}"
 
     def playing(self):
         """Когда начал звучать ответ, который звучит сейчас, или None."""
@@ -147,6 +149,10 @@ class Daemon:
         """Дождаться, пока весь звук входов разобран: дальше фраз не будет."""
         for kind in kinds or ["mic"]:
             until(lambda kind=kind: self.position(kind) > self.start + self.seconds + 0.8, ANSWER_S, self.said)
+        # последнее событие отдано процессом, но подписчик теста мог его ещё не прочитать
+        count = None
+        while count != (count := sum(len(listener.events) for listener in self.listeners)):
+            time.sleep(SETTLED_S)
 
     def processes_of(self, words):
         """Номера процессов с такими словами в команде, запущенных этим фоновым процессом."""

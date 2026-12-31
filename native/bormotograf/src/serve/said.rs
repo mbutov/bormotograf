@@ -25,7 +25,10 @@ const LONG: usize = 8;
 const SIMILAR: f64 = 0.8;
 /// Короткие слова ("да", "нет", "так") - только точно.
 const SIMILAR_MIN: usize = 4;
-/// Числительные в разных падежах совпадают хотя бы в стольких буквах: "пятая" - "пятую".
+/// Числительное в другом падеже: окончание не длиннее, а общее начало не короче стольких букв
+/// ("пятая" - "пятую", но не "три" - "тридцать"). Короткие ("три", "сто") - только точно:
+/// "три" - начало и у "триста".
+const NUMBER_ENDING: usize = 3;
 const NUMBER_STEM: usize = 3;
 /// Фраза началась вместе с ответом, с: отозваться на него человек так быстро не успевает. Раньше ответа -
 /// потому что нарезчик берёт в фразу и звук до речи.
@@ -37,7 +40,7 @@ struct Answer {
     start: f64,
     sound: Arc<[f32]>,
     text: Vec<char>,
-    is_cut: bool,
+    is_interrupted: bool,
 }
 
 impl Answer {
@@ -61,7 +64,7 @@ impl Said {
             start,
             sound,
             text,
-            is_cut: false,
+            is_interrupted: false,
         });
         answers.retain(|answer| answer.start + answer.length() >= now() - KEEP_S);
     }
@@ -90,7 +93,6 @@ impl Said {
                 let letters = answer.text.len() * keep / answer.sound.len().max(1);
                 answer.text.truncate(letters);
                 answer.sound = answer.sound[..keep].into();
-                answer.is_cut = true;
             }
         }
     }
@@ -118,6 +120,17 @@ impl Said {
         parts.join(" ")
     }
 
+    /// Пользователь перебил ответ в момент t. Отметить сразу, а не когда звук смолкнет (cut): фраза, которой
+    /// перебили, на медленной машине приходит раньше.
+    pub fn interrupted(&self, host: Option<&str>, t: f64) {
+        let mut answers = lock(&self.answers);
+        let answers = answers.get_mut(&host.map(str::to_owned));
+        let last = answers.and_then(|answers| answers.iter_mut().rfind(|answer| answer.start <= t));
+        if let Some(answer) = last {
+            answer.is_interrupted = true;
+        }
+    }
+
     /// Фраза - эхо начала ответа (#286): началась вместе с ним, кончилась не позже него, а ответ никто
     /// не перебил.
     ///
@@ -129,7 +142,7 @@ impl Said {
         let mut answers = answers.get(&host.map(str::to_owned)).into_iter().flatten();
         answers.any(|answer| {
             let answer_end = answer.start + answer.length();
-            !answer.is_cut
+            !answer.is_interrupted
                 && OPENING_S.contains(&(start - answer.start))
                 && end <= answer_end + OPENING_TAIL_S
         })
@@ -199,10 +212,15 @@ fn is_known_number(word: &[char], known: &HashSet<Vec<char>>) -> bool {
     }
     let read = words(&text::for_piper(&word.iter().collect::<String>()));
     let is_said = |word: &Vec<char>| {
-        let stem = &word[..word.len().min(NUMBER_STEM)];
-        known.iter().any(|other| other.starts_with(stem))
+        known.contains(word) || known.iter().any(|other| is_same_number(word, other))
     };
     !read.is_empty() && read.iter().all(is_said)
+}
+
+fn is_same_number(a: &[char], b: &[char]) -> bool {
+    let stem = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let is_long = a.len().min(b.len()) > NUMBER_STEM;
+    is_long && stem >= NUMBER_STEM && a.len().max(b.len()) - stem <= NUMBER_ENDING
 }
 
 /// Слово агента и в искажённом эхе: распознаватель меняет окончания. Длинное - похоже не меньше
@@ -277,6 +295,10 @@ mod tests {
         assert!(!repeats("144-я, исправляем", answer)); // ответ пользователя
         assert!(!repeats("Следующая 145-я", answer));
         assert!(repeats("сто сорок четвёртая", "Готова #144-я"));
+        for user in ["3", "30", "5", "60"] {
+            let answer = "Осталось триста тридцать два теста, пятнадцать и шесть.";
+            assert_eq!(repeats(user, answer), user == "30", "{user}");
+        }
         let answer = "Следующая, сто сорок пятая. Свой копировщик регистрирует объект, а его поля \
                       заполняет позже, отложенной задачей.";
         let echo = "Ещё 145-я копировщик регистрирует объект, а его полис выполняет после \
@@ -301,7 +323,9 @@ mod tests {
         assert!(!said.is_opening(None, t + 0.8, t + 2.4)); // пользователь отозвался на ответ
         assert!(!said.is_opening(None, t + 0.2, t + 7.0)); // говорит дольше ответа
         assert!(!said.is_opening(Some("laptop"), t + 0.2, t + 2.4));
-        said.cut(None, t + 1.5); // перебил
+        said.cut(None, t + 3.0); // звук оборвался не из-за пользователя
+        assert!(said.is_opening(None, t + 0.2, t + 2.4));
+        said.interrupted(None, t + 1.5);
         assert!(!said.is_opening(None, t + 0.2, t + 2.4));
     }
 
