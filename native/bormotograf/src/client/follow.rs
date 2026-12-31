@@ -21,6 +21,9 @@ const AGAIN: Duration = Duration::from_secs(1);
 /// журнале уже больше. Две разные фразы так близко не начинаются (#270).
 const SAME_PHRASE_S: f64 = 0.3;
 
+/// Нарезчик режет фразы до 8 с: речь дольше без фразы - шум или отсеянное (эхо, чужой голос).
+pub const SPEECH_STUCK: Duration = Duration::from_secs(12);
+
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// Началась (true) или кончилась речь.
@@ -70,16 +73,25 @@ impl Phrases {
         self.names[source].as_str()
     }
 
-    /// Ждать следующего события; Err - слушать больше нечего, с причиной.
-    pub fn next(&mut self) -> Result<Event, String> {
+    /// Ждать следующего события, не дольше limit; None - его не было. Err - слушать больше нечего, с
+    /// причиной.
+    pub fn next(&mut self, limit: Option<Duration>) -> Result<Option<Event>, String> {
+        let started = Instant::now();
         loop {
+            let left = limit.map(|limit| limit.saturating_sub(started.elapsed()));
+            if left.is_some_and(|left| left.is_zero()) {
+                return Ok(None);
+            }
             let is_shared = self.daemon.is_shared();
             let relay = &mut self.daemon.relay;
-            let line = self.lines.next(None, || {
+            let line = self.lines.next(left, || {
                 if is_shared {
                     relay.poll();
                 }
             });
+            if matches!(line, Err(Trouble::Unreachable)) {
+                return Ok(None);
+            }
             // оборвана посреди строки - тоже обрыв связи (#137)
             let event = line
                 .ok()
@@ -89,7 +101,7 @@ impl Phrases {
                 continue;
             };
             if let Some(event) = self.heard.told(&event)? {
-                return Ok(event);
+                return Ok(Some(event));
             }
         }
     }

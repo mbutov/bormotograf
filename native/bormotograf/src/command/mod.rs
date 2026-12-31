@@ -15,6 +15,7 @@ mod said;
 mod say;
 mod setup;
 mod stop;
+mod thoughts;
 mod transcribe;
 pub mod update;
 

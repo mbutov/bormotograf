@@ -310,8 +310,8 @@ fn advice(is_muted: bool, is_echo: bool, level: Option<f64>, wait_s: f64) -> Vec
     }
     if is_echo {
         tips.push(
-            "микрофон слышит динамики (без наушников): в разговоре голосом агента можно перебивать \
-             - bormo chat --interrupt, подсказки на звонке - в наушники или say --mute-mic, иначе \
+            "микрофон слышит динамики (без наушников): перебивая агента, говорите громче его ответа \
+             (или тише звук), подсказки на звонке - в наушники или say --mute-mic, иначе \
              их услышат собеседники"
                 .into(),
         );
@@ -485,7 +485,7 @@ mod tests {
         assert!(tips(true, false, None).starts_with("микрофон отдаёт тишину"));
         assert!(tips(false, false, Some(-50.0)).contains("--mic-gain system"));
         assert!(tips(false, false, Some(-3.0)).contains("перегружен"));
-        assert!(tips(false, true, Some(-25.0)).contains("--interrupt"));
+        assert!(tips(false, true, Some(-25.0)).contains("--mute-mic"));
         assert!(!tips(false, true, Some(-25.0)).contains("в порядке"));
     }
 }

@@ -6,11 +6,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::call::{Bormo, Call, Refusal, ending};
+use crate::client::SPEECH_STUCK;
 use crate::entry::Entry;
 use crate::process;
 
-/// Нарезчик режет фразы до 8 с: речь дольше без строки - шум или отсеянное (эхо, чужой голос).
-const SPEECH_STUCK: Duration = Duration::from_secs(12);
 const PROGRESS: Duration = Duration::from_secs(5);
 /// Так часто смотреть, не отменён ли вызов и не вышел ли процесс.
 const STEP: Duration = Duration::from_millis(200);

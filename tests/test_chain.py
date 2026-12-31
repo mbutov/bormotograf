@@ -64,7 +64,7 @@ class ChainTest(unittest.TestCase):
         return json.loads((self.home / "server.json").read_text(encoding="utf-8"))["pid"]
 
     def chat(self, stderr=subprocess.DEVNULL):
-        chat = subprocess.Popen([sys.executable, "-m", "bormotograf.cli", "chat"], env=self.env, text=True,
+        chat = subprocess.Popen([sys.executable, "-m", "bormotograf.cli", "chat", "--pause", "0"], env=self.env, text=True,
                                 encoding="utf-8", stdout=subprocess.PIPE, stderr=stderr)
         self.addCleanup(chat.stdout.close)
         self.addCleanup(chat.kill)
@@ -102,7 +102,7 @@ class ChainTest(unittest.TestCase):
     def test_failed_microphone_is_told(self):
         self.devices.inputs[0]["fail_after"] = 2
         self.devices.write()
-        chat = subprocess.run([sys.executable, "-m", "bormotograf.cli", "chat"], env=self.env, timeout=90,
+        chat = subprocess.run([sys.executable, "-m", "bormotograf.cli", "chat", "--pause", "0"], env=self.env, timeout=90,
                               capture_output=True, text=True, encoding="utf-8", check=False)
         self.assertNotEqual(chat.returncode, 0)
         self.assertIn("устройство отказало: Гарнитура", chat.stderr)
