@@ -23,6 +23,7 @@
 //! * `{"silent": true}` - ровные нули.
 
 mod barge;
+mod lag;
 pub mod level;
 mod reference;
 mod requests;
@@ -41,6 +42,7 @@ use crate::journal::reader::Reader;
 use crate::voice::exchange;
 use crate::voice::options::Options;
 use barge::{BargeIn, Moment};
+use lag::Lag;
 use reference::Subtraction;
 use requests::{Request, State};
 use residual::{TAIL, is_residual};
@@ -135,6 +137,7 @@ struct Ear<W> {
     segmenter: Segmenter,
     subtraction: Option<Subtraction>,
     barge: BargeIn,
+    lag: Lag,
     /// Прочитано, но ещё не разобрано.
     waiting: Vec<f32>,
     /// Разбора нет: слушает только запись.
@@ -157,6 +160,7 @@ impl<W: Write> Ear<W> {
             segmenter: Segmenter::new(settings.gain, settings.typing),
             subtraction: None,
             barge: BargeIn::new(),
+            lag: Lag::new(),
             waiting: Vec::new(),
             is_idle: false,
             silence_left: Some((settings.silent_s * RATE as f64) as usize).filter(|n| *n > 0),
@@ -298,10 +302,20 @@ impl<W: Write> Ear<W> {
 
     fn watch(&mut self, t: f64, moment: Moment<'_>) -> Result<(), String> {
         let (answer, threshold) = (self.said.playing(t), self.segmenter.threshold());
-        match self.barge.watch(t, answer, threshold, moment) {
-            true => self.tell(&json!({"barge": t}), &[]),
-            false => Ok(()),
+        if let Some(answer) = answer
+            && self.lag.hear(t, moment.raw, answer, &mut self.said)
+        {
+            self.barge.moved(t);
         }
+        if !self.barge.watch(t, answer, threshold, moment) {
+            return Ok(());
+        }
+        let Some(answer) = answer.filter(|_| !self.lag.follow(t, &mut self.said)) else {
+            self.barge.moved(t); // не пользователь, а эхо, которое отстало от образца
+            return Ok(());
+        };
+        self.barge.done(answer);
+        self.tell(&json!({"barge": t}), &[])
     }
 
     /// Отдать начатую фразу.

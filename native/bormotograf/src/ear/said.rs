@@ -42,6 +42,25 @@ impl Said {
         }
     }
 
+    /// Ответ, начавшийся в start, с момента from звучит на by с позже (меньше нуля - раньше).
+    pub fn shift(&mut self, start: f64, from: f64, by: f64) {
+        let count = (by.abs() * RATE as f64).round() as usize;
+        for answer in self
+            .answers
+            .iter_mut()
+            .filter(|answer| answer.start == start)
+        {
+            let at = ((from - start).max(0.0) * RATE as f64) as usize;
+            let at = at.min(answer.sound.len());
+            if by > 0.0 {
+                answer.sound.splice(at..at, std::iter::repeat_n(0.0, count));
+            } else {
+                let end = (at + count).min(answer.sound.len());
+                answer.sound.drain(at..end);
+            }
+        }
+    }
+
     /// Агент говорил недавно: его голос стоит вычитать.
     pub fn active(&mut self, now: f64) -> bool {
         self.answers.retain(|answer| answer.end() >= now - KEEP_S);
@@ -94,5 +113,25 @@ mod tests {
         assert_eq!(said.sound(100.0, RATE).iter().sum::<f32>(), 4000.0);
         assert!(said.active(220.0));
         assert!(!said.active(221.0)); // забыт
+    }
+    #[test]
+    fn shifted_from_moment() {
+        let mut said = Said::default();
+        said.add(100.0, vec![1.0; RATE]);
+        said.shift(100.0, 100.5, 0.25);
+        let expected = [
+            [1.0; RATE / 4],
+            [1.0; RATE / 4],
+            [0.0; RATE / 4],
+            [1.0; RATE / 4],
+        ];
+        assert_eq!(said.sound(100.0, RATE), expected.concat());
+        assert_eq!(said.playing(101.2), Some(100.0)); // звучит дольше
+        said.shift(100.0, 100.5, -0.25);
+        assert_eq!(said.sound(100.0, RATE), vec![1.0; RATE]);
+        assert_eq!(said.playing(101.2), None);
+        said.shift(100.0, 200.0, -1.0); // за концом ответа сдвигать нечего
+        said.shift(50.0, 50.0, 1.0); // такого ответа нет
+        assert_eq!(said.playing(100.9), Some(100.0));
     }
 }

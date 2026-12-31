@@ -20,6 +20,9 @@
 //! остатка эха) говорит, что эхо тише порога речи (или микрофон при звучащем агенте не громче
 //! шума), значит, кадр громче порога, шума и эха - пользователь.
 //!
+//! Эхо отстало от образца - это не пользователь: образец сдвигает lag.rs, и ответу снова даётся
+//! GRACE_S.
+//!
 //! Постоянный шум подавитель то глушит, то отпускает, и отпущенный выше порога нарезчика:
 //! речью считается только кадр громче шума сырого микрофона (#252).
 
@@ -99,6 +102,8 @@ pub struct BargeIn {
     raw: Recent<f64>,
     /// Начало ответа, который уже перебит: он ещё звучит, пока не оборвётся.
     interrupted: Option<f64>,
+    /// Образец сдвинут в этот момент: подавитель подстраивается заново.
+    moved: f64,
 }
 
 impl BargeIn {
@@ -110,6 +115,7 @@ impl BargeIn {
             coupling: Recent::new(ECHO_FIT),
             raw: Recent::new(ECHO_FIT),
             interrupted: None,
+            moved: f64::NEG_INFINITY,
         }
     }
 
@@ -126,18 +132,29 @@ impl BargeIn {
             self.frames.values.clear();
             return false;
         };
-        // первая секунда: перебивать нельзя, но остаток эха - запомнить
+        // первая секунда ответа и после сдвига: перебивать нельзя, но остаток эха - запомнить
         let expected = self.learn(moment);
-        if t - answer < GRACE_S {
+        if t - answer.max(self.moved) < GRACE_S {
             self.frames.values.clear();
             return false;
         }
         let is_barge = self.judge(threshold, moment, expected.as_ref());
         if is_barge {
             self.frames.values.clear();
-            self.interrupted = Some(answer);
         }
         is_barge
+    }
+
+    /// В момент t образец сдвинут за эхом (lag.rs).
+    pub fn moved(&mut self, t: f64) {
+        self.moved = t;
+        self.residual.values.clear(); // мерился по образцу не на своём месте
+        self.coupling.values.clear();
+    }
+
+    /// Ответ, начавшийся в answer, перебит: больше о нём не сообщать.
+    pub fn done(&mut self, answer: f64) {
+        self.interrupted = Some(answer);
     }
 
     /// Запомнить остаток эха, пока звучит ответ.

@@ -21,6 +21,7 @@ from tests.signals import RATE as R
 
 AGENT_S = 8.0
 USER_AT = 4.0
+STALL_AT = 1.75  # между словами агента
 ECHO_ONLY = (2.0, 3.9)  # агент говорит, пользователь молчит; подавитель уже сошёлся
 USER_SPAN = (4.1, 4.7)  # пользователь говорит поверх агента
 
@@ -159,6 +160,39 @@ class RoomEchoTest(unittest.TestCase):
                     at = barge_in(raw, ref)
                     self.assertIsNotNone(at)
                     self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
+
+
+    def unlike(self):
+        """Агент, у которого, как у живой речи, один слог не похож на другой: voiced - ровный тон."""
+        noise = np.random.default_rng(8).standard_normal(int(AGENT_S * R)).astype(np.float32)
+        smooth = np.convolve(np.abs(agent()), np.ones(FRAME) / FRAME, "same")
+        return (agent() * 0.5 + 0.7 * noise * smooth).astype(np.float32)
+
+    def late_echo(self, room, delay_s=0.0, stall_s=0.0, near=None):
+        """Эхо, отставшее от образца: выход запаздывает на delay_s, а на STALL_AT звук запнулся на stall_s."""
+        ref = self.unlike()
+        echo, at = room.echo(ref), int(STALL_AT * R)
+        gap = np.zeros(int(stall_s * R), dtype=np.float32)
+        late = np.concatenate([np.zeros(int(delay_s * R), dtype=np.float32), echo[:at], gap, echo[at:]])[:len(ref)]
+        raw = late + room.noise(len(ref))
+        return ref, (raw if near is None else raw + near).astype(np.float32)
+
+    def test_late_echo_not_barge_in(self):
+        """Звук ответа запнулся или запаздывает: ответ не обрывается своим голосом (#278)."""
+        cases = [(delay_s, 0.0) for delay_s in (0.3, 0.45, 0.8, 1.5)] + [(0.05, s) for s in (0.1, 0.2, 0.4, 0.8, 1.5)]
+        for name in ("комната с отзвуком", "динамик ноутбука", "громкий динамик"):
+            for delay_s, stall_s in cases:
+                with self.subTest(name, delay_s=delay_s, stall_s=stall_s):
+                    ref, raw = self.late_echo(ROOMS[name], delay_s, stall_s)
+                    self.assertIsNone(barge_in(raw, ref))
+
+    def test_user_barge_in_after_stall(self):
+        """Звук запнулся, а потом заговорил пользователь: его слышно."""
+        for stall_s in (0.1, 0.4):
+            with self.subTest(stall_s=stall_s):
+                at = barge_in(*reversed(self.late_echo(ROOMS["динамик ноутбука"], 0.05, stall_s, user())))
+                self.assertIsNotNone(at)
+                self.assertTrue(USER_AT < at < USER_AT + 1.0, at)
 
 
 class RecordingRoomTest(unittest.TestCase):
