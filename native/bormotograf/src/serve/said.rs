@@ -27,11 +27,17 @@ const SIMILAR: f64 = 0.8;
 const SIMILAR_MIN: usize = 4;
 /// Числительные в разных падежах совпадают хотя бы в стольких буквах: "пятая" - "пятую".
 const NUMBER_STEM: usize = 3;
+/// Фраза началась вместе с ответом, с: отозваться на него человек так быстро не успевает. Раньше ответа -
+/// потому что нарезчик берёт в фразу и звук до речи.
+const OPENING_S: std::ops::Range<f64> = -0.5..0.6;
+/// Эхо кончается не позже чем через столько после ответа: отзвук и тишина в конце фразы.
+const OPENING_TAIL_S: f64 = 1.0;
 
 struct Answer {
     start: f64,
     sound: Arc<[f32]>,
     text: Vec<char>,
+    is_cut: bool,
 }
 
 impl Answer {
@@ -51,7 +57,12 @@ impl Said {
         let mut answers = lock(&self.answers);
         let answers = answers.entry(host.map(str::to_owned)).or_default();
         let text = text.chars().collect();
-        answers.push(Answer { start, sound, text });
+        answers.push(Answer {
+            start,
+            sound,
+            text,
+            is_cut: false,
+        });
         answers.retain(|answer| answer.start + answer.length() >= now() - KEEP_S);
     }
 
@@ -79,6 +90,7 @@ impl Said {
                 let letters = answer.text.len() * keep / answer.sound.len().max(1);
                 answer.text.truncate(letters);
                 answer.sound = answer.sound[..keep].into();
+                answer.is_cut = true;
             }
         }
     }
@@ -104,6 +116,23 @@ impl Said {
             parts.push(whole_words(&answer.text, first, last));
         }
         parts.join(" ")
+    }
+
+    /// Фраза - эхо начала ответа (#286): началась вместе с ним, кончилась не позже него, а ответ никто
+    /// не перебил.
+    ///
+    /// Подавитель в эту секунду ещё не подстроился, и слова искажены до неузнаваемости: "тесты прошли" -
+    /// "сейчас посмотрю". Годится, только если ответ можно перебить: иначе он не оборван и тогда, когда
+    /// пользователь говорил.
+    pub fn is_opening(&self, host: Option<&str>, start: f64, end: f64) -> bool {
+        let answers = lock(&self.answers);
+        let mut answers = answers.get(&host.map(str::to_owned)).into_iter().flatten();
+        answers.any(|answer| {
+            let answer_end = answer.start + answer.length();
+            !answer.is_cut
+                && OPENING_S.contains(&(start - answer.start))
+                && end <= answer_end + OPENING_TAIL_S
+        })
     }
 }
 
@@ -257,6 +286,23 @@ mod tests {
             "Нет, для 145-й копировщик не трогай, а запиши всё это в документацию",
             answer
         ));
+    }
+
+    #[test]
+    fn opening_of_answer() {
+        let (said, t) = (Said::default(), now());
+        said.add(
+            None,
+            t,
+            silence(5.0),
+            "Тесты прошли, осталось обновить документацию.",
+        );
+        assert!(said.is_opening(None, t + 0.2, t + 2.4));
+        assert!(!said.is_opening(None, t + 0.8, t + 2.4)); // пользователь отозвался на ответ
+        assert!(!said.is_opening(None, t + 0.2, t + 7.0)); // говорит дольше ответа
+        assert!(!said.is_opening(Some("laptop"), t + 0.2, t + 2.4));
+        said.cut(None, t + 1.5); // перебил
+        assert!(!said.is_opening(None, t + 0.2, t + 2.4));
     }
 
     #[test]

@@ -482,6 +482,13 @@ impl Hub {
         if self.is_only_recorded(&source.key) {
             return Ok(());
         }
+        if kind == Kind::Mic
+            && self.is_interrupted_by(&source.key)
+            && self.said.is_opening(host, start, end)
+        {
+            debug(|| format!("mic: фраза с {start:.2} - начало ответа агента, отброшена"));
+            return Ok(());
+        }
         let text = self.engines.recognize(&phrase.sound, None)?;
         if kind == Kind::Mic && repeats(&text, &self.said.text(host, start, end)) {
             debug(|| format!("mic: слова агента, отброшена, {SAID}{text}"));
