@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::process;
+use crate::{own, process};
 
 const FOLDER: &str = "muted";
 /// Отметки прежних версий (до 0.23): все в одном файле, микрофон -> команда.
@@ -172,12 +172,12 @@ fn adopt_old(home: &Path, folder: &Path) {
 /// что у `input`.
 fn modern(line: Vec<String>) -> Vec<String> {
     let module = line.iter().position(|word| word == OLD_MODULE);
-    match (module, std::env::current_exe()) {
-        (Some(at), Ok(me)) => [me.to_string_lossy().into_owned(), "input".into()]
+    match module {
+        Some(at) => own::line(&["input"])
             .into_iter()
             .chain(line[at + 1..].iter().cloned())
             .collect(),
-        _ => line,
+        None => line,
     }
 }
 

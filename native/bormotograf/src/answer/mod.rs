@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::fetch::{Failure, reply};
 use crate::microphone::{Remote, muted};
 use crate::stream::now;
-use crate::{choose, listed_devices, models, number, process, ssh};
+use crate::{choose, listed_devices, models, number, own, process, ssh};
 use marks::Mark;
 use session::{Event, Player};
 
@@ -181,20 +181,9 @@ fn player(request: &Request, rate: u32) -> Result<(Player, Option<String>), Stri
     let found = listed_devices()?;
     let wanted = choose::wanted_speaker(request.speaker.as_deref());
     let output = choose::speaker(&found, wanted.as_deref())?;
-    let me = std::env::current_exe().map_err(|e| e.to_string())?;
-    let me = me.to_string_lossy();
     let prompt = choose::microphone_prompt(&found, output);
     let player = Player {
-        command: [
-            &me,
-            "play",
-            "--rate",
-            &rate.to_string(),
-            "--device",
-            &output.id,
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        command: own::line(&["play", "--rate", &rate.to_string(), "--device", &output.id]),
         place: format!("выход {}", output.name),
         patience,
     };

@@ -6,6 +6,7 @@
 //! stdin: запустивший процесс пропал или закрыл его - помощник заканчивает работу.
 //!
 //! Под именем `bormo` помощник - сама команда bormo: разбор ключей и справка - cli/mod.rs (#236).
+//! Команды помощника тогда - после слова `--helper`: `bormo --helper devices` (#237).
 //!
 //! Команды помощника:
 //!
@@ -470,8 +471,10 @@ fn main() -> ExitCode {
             }
         }
     }
-    let args = words.split_off(1.min(words.len()));
-    if words.first().is_some_and(|program| cli::is_called(program)) {
+    let mut args = words.split_off(1.min(words.len()));
+    if args.first().is_some_and(|word| word == own::MARK) {
+        args.remove(0);
+    } else if words.first().is_some_and(|program| cli::is_called(program)) {
         return cli::run(&args);
     }
     if let Some(code) = files::run(&args) {

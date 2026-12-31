@@ -42,6 +42,8 @@ pub fn idle_minutes(given: Option<f64>) -> Result<f64, String> {
 pub fn worker(entry: &Entry, idle: Option<f64>) -> Result<Vec<String>, String> {
     let silero = json!(silero::program(entry)).to_string();
     let library = entry.library()?.to_string_lossy();
+    let packages = entry.python.as_ref().map(|python| python.packages.clone());
+    let packages = packages.unwrap_or_default();
     let journals = models::journals().map_err(|e| format!("каталог журналов звука: {e}"))?;
     Ok(own::line(&[
         "serve",
@@ -52,7 +54,7 @@ pub fn worker(entry: &Entry, idle: Option<f64>) -> Result<Vec<String>, String> {
         "--silero",
         &silero,
         "--packages",
-        &entry.packages.to_string_lossy(),
+        &packages.to_string_lossy(),
         "--journals",
         &journals.to_string_lossy(),
         "--idle",

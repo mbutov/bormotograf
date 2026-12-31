@@ -10,7 +10,8 @@ import numpy as np
 from tests import fakedevices, fakemodels, processtable
 from tests.daemon import R, temporary, until
 
-COMMAND = [sys.executable, "-m", "bormotograf.cli"]
+# BORMO_BIN - другая программа bormo, например без Python (tests/standalone.py)
+COMMAND = [os.environ["BORMO_BIN"]] if os.environ.get("BORMO_BIN") else [sys.executable, "-m", "bormotograf.cli"]
 OWN_VARIABLES = ("BORMO_MIC", "BORMO_SPEAKER", "BORMO_ASR", "BORMO_MIC_GAIN", "BORMO_NO_SERVER")
 
 
@@ -20,8 +21,9 @@ class Bormo:
     Общий фоновый процесс, если команды его запустили, остановится вместе с тестом.
     """
 
-    def __init__(self, test, mic=None, out=None, **env):
+    def __init__(self, test, mic=None, out=None, command=None, **env):
         self.test = test
+        self.command = command or COMMAND
         self.tmp = temporary(test)
         self.home, runtime, sound = (self.tmp / name for name in ("home", "run", "audio"))
         for path in (self.home, runtime, sound):
@@ -42,7 +44,7 @@ class Bormo:
 
     def __call__(self, *args, stdin="", timeout=90, **env):
         """Выполнить команду до конца."""
-        return subprocess.run([*COMMAND, *args], env={**self.env, **env}, timeout=timeout, input=stdin,
+        return subprocess.run([*self.command, *args], env={**self.env, **env}, timeout=timeout, input=stdin,
                               capture_output=True, encoding="utf-8", check=False)
 
     def ok(self, *args, **options):
@@ -53,7 +55,7 @@ class Bormo:
 
     def start(self, *args, **options):
         """Запустить команду и не ждать её."""
-        process = subprocess.Popen([*COMMAND, *args], env=self.env, encoding="utf-8", stdin=subprocess.DEVNULL,
+        process = subprocess.Popen([*self.command, *args], env=self.env, encoding="utf-8", stdin=subprocess.DEVNULL,
                                    **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, **options})
         self.test.addCleanup(process.wait)
         for stream in filter(None, (process.stdout, process.stderr)):

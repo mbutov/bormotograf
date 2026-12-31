@@ -10,7 +10,7 @@ use std::process::Stdio;
 
 use serde_json::Value;
 
-use crate::entry::{Entry, metadata};
+use crate::entry::{Entry, Python, metadata};
 use crate::fetch::{self, Failure};
 use crate::uv::{TORCH, TORCH_INDEX, Uv};
 use crate::{models, terminal};
@@ -19,9 +19,24 @@ pub const VOICES: [&str; 5] = ["xenia", "baya", "kseniya", "aidar", "eugene"];
 const MODULE: &str = "bormotograf.voice.silero";
 const EXTRA: &str = "silero";
 
-/// Команда голоса без её параметров.
+pub const NEEDS_PYTHON: &str = "голоса Silero говорят только в bormo, поставленном с Python: uv tool \
+                            install --python 3.13 bormotograf";
+
+/// Команда голоса без её параметров; пустая - Python нет.
 pub fn program(entry: &Entry) -> Vec<String> {
-    entry.module(MODULE)
+    let python = entry.python.as_ref();
+    python.map_or_else(Vec::new, |python| python.module(MODULE))
+}
+
+/// Python, которым говорит Silero.
+pub fn python(entry: &Entry) -> Result<&Python, String> {
+    entry.python.as_ref().ok_or_else(|| NEEDS_PYTHON.into())
+}
+
+/// Поставить и скачать всё для Python этого bormo.
+pub fn prepare_for(entry: &Entry) -> Result<Value, Failure> {
+    let python = python(entry).map_err(Failure::Refused)?;
+    prepare(&python.program, &python.packages)
 }
 
 /// Команда `silero`.
@@ -33,7 +48,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 /// Поставить пакеты и скачать модели; ответ команды `model silero`.
-pub fn prepare(python: &Path, packages: &Path) -> Result<Value, Failure> {
+fn prepare(python: &Path, packages: &Path) -> Result<Value, Failure> {
     install(python, packages).map_err(Failure::Refused)?;
     let model = models::get("silero", None)?;
     if models::get("stress", None)?.is_null() {

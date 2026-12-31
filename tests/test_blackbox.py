@@ -90,6 +90,7 @@ class BlackboxTest(unittest.TestCase):
             with self.subTest(text=case["text"]):
                 self.assertEqual(got, case["spoken"])
 
+    @unittest.skipIf(os.environ.get("BORMO_BIN"), "у программы без Python голосов Silero нет (#237)")
     def test_say_dry_run_stress_by_engine(self):
         """Ударение в тексте (#242): Silero получает плюс перед гласной, Piper - слово без знаков."""
         text = "Это втор+ой за\u0301мок, 2+2 и C++."

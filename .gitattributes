@@ -1,0 +1,4 @@
+# входят в программу при сборке (native/bormotograf/src/command/agents/skill.rs): с концами строк
+# Windows отпечаток скилла был бы другим, и bormo счёл бы его правленым (#237)
+skills/bormo/SKILL.md text eol=lf
+src/bormotograf/released-skills.txt text eol=lf

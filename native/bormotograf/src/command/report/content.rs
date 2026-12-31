@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::client::{self, launch};
 use crate::command::{agents, devices, failure};
-use crate::entry::{self, Entry};
+use crate::entry::{self, Entry, Python};
 use crate::stream::now;
 use crate::{clock, models, personal, platform};
 
@@ -115,10 +115,18 @@ fn text(entry: &Value, name: &str) -> String {
 }
 
 fn versions(entry: &Entry) -> String {
+    let Some(python) = &entry.python else {
+        return format!(
+            "* bormotograf {}\n* {}\n* установка: {}",
+            entry.version,
+            platform::name(),
+            installed(entry)
+        );
+    };
     let own = format!("bormotograf-native {}", env!("CARGO_PKG_VERSION"));
     let others = [("sherpa-onnx-core", "sherpa_onnx_core"), ("torch", "torch")];
     let others = others.iter().filter_map(|(title, name)| {
-        let version = entry::version(&entry.packages, name)?;
+        let version = entry::version(&python.packages, name)?;
         Some(format!("{title} {version}"))
     });
     let packages: Vec<String> = std::iter::once(own).chain(others).collect();
@@ -133,7 +141,7 @@ fn versions(entry: &Entry) -> String {
 
 /// Система и Python.
 fn system(entry: &Entry) -> String {
-    match entry.python_version() {
+    match entry.python.as_ref().and_then(Python::version) {
         Some(version) => format!("{}, Python {version}", platform::name()),
         None => platform::name(),
     }
@@ -141,7 +149,10 @@ fn system(entry: &Entry) -> String {
 
 /// Как поставлен bormo.
 fn installed(entry: &Entry) -> &'static str {
-    let python = entry.python.to_string_lossy().replace('\\', "/");
+    let Some(python) = &entry.python else {
+        return "программа без Python";
+    };
+    let python = python.program.to_string_lossy().replace('\\', "/");
     if python.contains("/uv/tools/") {
         "uv tool"
     } else if python.contains("/.venv/") || std::env::var_os("VIRTUAL_ENV").is_some() {

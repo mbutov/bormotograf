@@ -32,7 +32,7 @@ const EXTENSION: &str =
 const REFRESH: Duration = Duration::from_secs(180);
 
 pub fn run(entry: &Entry, options: Options) {
-    let packaged = Packaged::load(&entry.package);
+    let packaged = Packaged::of(entry);
     let packaged = packaged.as_ref();
     let names = options.words("install_mcp");
     let lines = if options.is_given("install_mcp") {
@@ -50,7 +50,7 @@ pub fn run(entry: &Entry, options: Options) {
 /// Что подключено, строками.
 pub fn status(entry: &Entry) -> Vec<String> {
     let mut lines = vec![format!("bormo {}", entry.version)];
-    lines.extend(skill::status(Packaged::load(&entry.package).as_ref()));
+    lines.extend(skill::status(Packaged::of(entry).as_ref()));
     if let Some(plugin) = scan::claude_plugin() {
         lines.push(format!(
             "плагин Claude Code: {}, версия {}",
