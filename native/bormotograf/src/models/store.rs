@@ -5,6 +5,7 @@
 //! * Скачанное прежними версиями в каталог bormo переходит в общий кэш: совпавшее по сумме
 //!   перекладывается, скачивается только недостающее.
 
+use std::env::consts::DLL_EXTENSION;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -139,6 +140,23 @@ impl Store {
         Ok(target)
     }
 
+    /// Каталог с библиотеками из пакета Python (.whl): сам каталог называется как пакет.
+    pub fn libraries(&self, package: &WebFile) -> Result<PathBuf, Failure> {
+        let name = package.name.trim_end_matches(".whl");
+        let target = self.home.join(name);
+        if target.is_dir() {
+            return Ok(target);
+        }
+        let staging = Staging::new(&self.home, name)?;
+        let packed = staging.path.join(&package.name);
+        self.download(package, &packed)?;
+        let fresh = staging.path.join("lib");
+        unpack_libraries(&packed, &fresh)
+            .map_err(|e| Failure::Download(format!("{}: {e}", package.name)))?;
+        settle(&fresh, &target, Path::is_dir)?;
+        Ok(target)
+    }
+
     pub fn download(&self, file: &WebFile, target: &Path) -> Result<(), Failure> {
         if place::offline() {
             return Err(Failure::Refused(format!(
@@ -186,6 +204,25 @@ fn unpack(archive: &Path, target: &Path) -> std::io::Result<()> {
             return Err(std::io::Error::other(format!(
                 "архив модели с недопустимым элементом {name}"
             )));
+        }
+    }
+    Ok(())
+}
+
+/// Библиотеки из каталога lib пакета - в каталог target, остальное не нужно.
+fn unpack_libraries(package: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::create_dir(target)?;
+    let mut archive = zip::ZipArchive::new(File::open(package)?)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        // путь из чужого архива: берётся только имя файла
+        let Some(path) = entry.enclosed_name() else {
+            continue;
+        };
+        let is_library = path.parent().is_some_and(|folder| folder.ends_with("lib"))
+            && path.extension().is_some_and(|kind| kind == DLL_EXTENSION);
+        if let Some(name) = path.file_name().filter(|_| is_library) {
+            std::io::copy(&mut entry, &mut File::create(target.join(name))?)?;
         }
     }
     Ok(())
@@ -276,6 +313,31 @@ mod tests {
             assert!(unpack(&packed, &target).is_err(), "{name}");
         }
         assert!(!root.join("evil").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_libraries_from_package() {
+        let root = temp_dir("libraries");
+        let package = root.join("p.whl");
+        let mut packed = zip::ZipWriter::new(File::create(&package).unwrap());
+        let library = format!("libone.{DLL_EXTENSION}");
+        for name in [
+            format!("sherpa_onnx/lib/{library}"),
+            "sherpa_onnx/lib/one.lib".into(),
+            format!("sherpa_onnx/other.{DLL_EXTENSION}"),
+            format!("../lib/evil.{DLL_EXTENSION}"),
+        ] {
+            let options = zip::write::SimpleFileOptions::default();
+            packed.start_file(name, options).unwrap();
+            packed.write_all(b"x").unwrap();
+        }
+        packed.finish().unwrap();
+        let target = root.join("target");
+        unpack_libraries(&package, &target).unwrap();
+        let found = std::fs::read_dir(&target).unwrap().flatten();
+        let found: Vec<_> = found.map(|entry| entry.file_name()).collect();
+        assert_eq!(found, [library.as_str()]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

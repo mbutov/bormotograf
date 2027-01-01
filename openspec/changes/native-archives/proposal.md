@@ -13,6 +13,8 @@
 
 * К выпуску на GitHub прилагаются архивы готовой программы: Linux x86_64 и
   aarch64, macOS (один на оба процессора), Windows x64 и arm64, и суммы SHA-256.
+* В архиве один файл программы: библиотеку распознавания и синтеза
+  (sherpa-onnx) она скачивает сама, как и модели, если не нашла рядом.
 * `bormo update` обновляет и программу из архива: скачивает, сверяет сумму,
   проверяет запуском и заменяет на месте.
 * macOS: приложение "Бормотограф" больше не пересобирается при каждом
@@ -36,12 +38,13 @@
 
 ### Modified Capabilities
 
-* `standalone-program`: состав архива, обновление без Python.
+* `standalone-program`: состав архива, откуда берётся sherpa-onnx, обновление без
+  Python.
 * `program-update`: обновление программы из архива.
 
 ## Impact
 
 * Обещание совместимости 1.0 не задето: способ установки в него не входит.
-* Код: native/bormotograf/src/command/update, entry.rs, macos/app.rs,
+* Код: native/bormotograf/src/command/update, models, entry.rs, macos/app.rs,
   .github/workflows/release.yml и native.yml.
 * Первое обновление в macOS спросит разрешения ещё раз, следующие - нет.

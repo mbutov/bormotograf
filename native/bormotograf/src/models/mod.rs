@@ -69,6 +69,16 @@ pub fn get(kind: &str, name: Option<&str>) -> Result<Value, Failure> {
     })
 }
 
+/// Каталог с библиотекой sherpa-onnx для этой системы; нет его - скачать.
+pub fn library() -> Result<PathBuf, Failure> {
+    let catalog = Catalog::load().map_err(Failure::Refused)?;
+    let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let package = catalog.library.get(&system).ok_or_else(|| {
+        Failure::Refused(format!("для {system} нет готовой библиотеки sherpa-onnx"))
+    })?;
+    Store::open(crate::fetch::DEFAULT_TIMEOUT)?.libraries(package)
+}
+
 /// Каталоги моделей и что из них уже есть: ответ команды `model list`.
 pub fn listed() -> Result<Value, String> {
     Catalog::load().map(|catalog| list(&catalog))
