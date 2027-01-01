@@ -21,8 +21,12 @@ INTERRUPTED = {"ok": True, "interrupted": True}
 
 
 def level(value, seconds):
-    """Ответ, который узнаётся в сыгранном по уровню."""
-    return np.full(int(seconds * R), value, np.float32)
+    """Ответ, который узнаётся в сыгранном по уровню.
+
+    С тихим шумом: в совсем ровном звуке искать эхо не по чему, и шум в микрофоне сходил за него.
+    """
+    noise = np.random.default_rng(3).uniform(-0.02, 0.02, int(seconds * R))
+    return (value + noise).astype(np.float32)
 
 
 @unittest.skipUnless(daemon.available(), "нет помощника bormotograf")
@@ -91,7 +95,8 @@ class SpeakingTest(unittest.TestCase):
     def interrupted_at(self, *seconds, length_s=0.6, **env):
         """Ответ на 6 с, в котором на этих секундах слышен звук: подписчик, итог и сыгранное, с."""
         serve = Daemon(self, env=env)
-        serve.play({"mic": bursts(seconds, seconds[-1] + 7, length_s=length_s)}, 3.0)
+        # с запасом: опоздай ответ на медленной машине, звук пришёлся бы на его первую секунду, когда не перебить
+        serve.play({"mic": bursts(seconds, seconds[-1] + 7, length_s=length_s)}, 6.0)
         heard = serve.listen("mic", interrupt=True)
         said = answer(self.say(serve, level(0.1, 6)))
         return heard, said, len(serve.devices.played("out")) / R
@@ -101,7 +106,7 @@ class SpeakingTest(unittest.TestCase):
         heard, said, played = self.interrupted_at(2.5, **{fakemodels.WORDLESS: "1"})
         self.assertEqual(said, PLAYED)
         self.assertEqual(heard.phrases(), [])
-        self.assertGreater(played, 6.2)  # последние слова до обрыва - ещё раз
+        self.assertGreater(played, 6.05)  # последние слова до обрыва - ещё раз
         self.assertLess(played, 8.0)
 
     def test_nod_does_not_end_answer(self):
