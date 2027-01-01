@@ -15,7 +15,7 @@ import numpy as np
 from tests import journalwriter
 from tests.canceller import cancelled, recording
 from tests.earprocess import Ear
-from tests.room import ROOMS, Room
+from tests.room import ROOMS, Room, band, convolve
 from tests.signals import FRAME, level_db, voiced
 from tests.signals import RATE as R
 
@@ -107,6 +107,17 @@ class RoomEchoTest(unittest.TestCase):
                 near = user()
                 ref, raw = self.run_room(room, near)
                 self.assertGreater(kept_db(cancelled(raw, ref), near, USER_SPAN), -4.5)
+
+    def test_hiss_kept_over_echo(self):
+        """Глухой согласный поверх агента остаётся: без "ст" короткое "стоп" распознаётся как "оп" (#293)."""
+        count, at = int(0.15 * R), int(USER_AT * R)
+        near = np.zeros(int(AGENT_S * R), np.float32)
+        near[at:at + count] = np.random.default_rng(7).standard_normal(count) * np.hanning(count) * 0.04
+        near = convolve(near, band(3500, 7500))
+        for name, room in ROOMS.items():
+            with self.subTest(name):
+                ref, raw = self.run_room(room, near)
+                self.assertGreater(kept_db(cancelled(raw, ref), near, (USER_AT, USER_AT + 0.15)), -5)
 
     def test_loud_echo_user_barge_in(self):
         """Эхо на 5 дБ громче пользователя (громкий динамик рядом): AEC3 при двойной речи глушит

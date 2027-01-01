@@ -541,6 +541,11 @@ impl Hub {
             debug(|| format!("mic: слова агента, отброшена, {SAID}{text}"));
             return Ok(());
         }
+        // короткое "стоп" тише эха, которое звучит рядом, и отличить его можно только по словам (#293)
+        if phrase.echo && !(is_stop(&text) && self.said.is_during(host, start)) {
+            debug(|| format!("mic: остаток эха, отброшен, {SAID}{text}"));
+            return Ok(());
+        }
         let print = self.print_for(source, &text, &phrase.sound)?;
         let listeners = self.remember(cut, &text, print.as_ref());
         self.deliver(cut, text, print.as_deref(), &listeners)

@@ -15,7 +15,8 @@
 //! * `{"speech": true|false}` - речь началась или кончилась;
 //! * `{"phrase": {"first": N, "started": T, "echo": B, "subtracted": B, "level": дБ,
 //!   "peak": X, "count": N}}` и count отсчётов float32 (little-endian, 16 кГц): фраза, её первый
-//!   отсчёт журнала и время по часам; echo - в ней только эхо, звука нет; subtracted - голос
+//!   отсчёт журнала и время по часам; echo - в ней, похоже, только эхо: звук есть, только если это
+//!   эхо голоса агента, коротким словом пользователя оно тоже бывает (#293); subtracted - голос
 //!   агента вычтен и проверен; level и peak - уровень речи и самый громкий отсчёт до усиления;
 //! * `{"position": {"read": N, "safe": N}}` - прочитано до отсчёта read, а начать с safe - значит
 //!   не потерять ещё не отданной фразы;
@@ -351,8 +352,10 @@ impl<W: Write> Ear<W> {
         let is_subtracted = self.state.interrupt && self.subtraction.is_some();
         let is_echo = self.is_echo(started, &sound, is_subtracted);
         let peak = level::peak(&sound);
+        let is_over_agent =
+            is_subtracted && self.subtraction.as_ref().is_some_and(Subtraction::is_said);
         // проверка эха - по сырому звуку, распознаванию и отпечатку голоса - поднятый
-        if is_echo {
+        if is_echo && !is_over_agent {
             sound.clear();
         } else if self.gain {
             level::normalize(&mut sound);

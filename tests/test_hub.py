@@ -216,19 +216,21 @@ class EchoTest(unittest.TestCase):
         self.assertEqual(serve.listen("mic", since=10 ** 10).wait(1), [note])  # эти фразы уже получены
 
     def agent_echo(self, user_at=None, coupling=0.15, user_level=0.15, interrupt=False, agent_s=2.4, out=False,
-                   agent_on_out=True, canceller=None):
-        """Агент говорит agent_s с 0.5 с; микрофон слышит его из динамиков (и пользователя).
+                   agent_on_out=True, canceller=None, user_s=0.6, said=None):
+        """Агент говорит agent_s с 0.5 с; микрофон слышит его из динамиков (и пользователя user_s секунд).
 
         Эхо на 10 дБ тише пользователя: при равной громкости AEC3 глушит и его. out - выход той же
         машины ещё и слушается (live, record): образец подавителю - звук выхода. canceller - подавитель
-        почти не сходится (Mac mini, гарнитура на столе, #92): срезает столько дБ.
+        почти не сходится (Mac mini, гарнитура на столе, #92): срезает столько дБ. said - как распознана фраза.
         Возвращает (ответ на say, фразы - время от начала звука).
         """
         agent = voiced(list(np.arange(0.0, agent_s - 0.5, 0.6)), agent_s, 120, seed=4)
         begin = int(0.5 * R)
         mic = bursts([], 5.0, seed=5)
         if user_at is not None:
-            mic += voiced([user_at], 5.0, 210, level=user_level, seed=5)
+            user = voiced([user_at], 5.0, 210, level=user_level, seed=5)
+            user[int((user_at + user_s) * R):] = 0
+            mic += user
         # эхо через комнату: задержка 40 мс, отражения и отзвук (room.py)
         mic[begin:begin + len(agent)] += Room(coupling=coupling, rt60_s=0.3, reverb_db=-6.0, seed=3).echo(agent)
         signals = {"mic": mic}
@@ -237,7 +239,8 @@ class EchoTest(unittest.TestCase):
             if agent_on_out:  # иначе say играет на другом устройстве, а слушается этот выход
                 sound[begin:begin + len(agent)] = agent
             signals["out"] = sound
-        serve = Daemon(self, env={} if canceller is None else {"BORMOTOGRAF_FAKE_CANCELLER": str(canceller)})
+        env = {"BORMOTOGRAF_FAKE_CANCELLER": canceller, fakemodels.SAID: said}
+        serve = Daemon(self, env={name: str(value) for name, value in env.items() if value is not None})
         serve.play(signals, 3.0, answer_at=0.5)
         if out:
             serve.listen("out", **RAW)
@@ -284,6 +287,15 @@ class EchoTest(unittest.TestCase):
             with self.subTest(**options):
                 self.assertEqual([event["who"] for event in phrases], ["mic"])
                 self.assertLess(phrases[0]["t"], 2.4)  # раньше 2.0 - начало с остатком эха (#269)
+
+    def test_short_stop_quieter_than_echo(self):
+        """Короткое слово намного тише голоса агента похоже на остаток эха: "стоп" всё равно слышно (#293)."""
+        quiet = {"user_at": 2.0, "user_s": 0.25, "user_level": 0.015, "coupling": 0.05}
+        scenarios = {"said": "Стоп.", **quiet}, {"said": "Ок.", **quiet}
+        stopped, other = self.agent_echoes(*scenarios, interrupt=True, agent_s=4.0)
+        self.assertEqual(stopped[1], {"ok": True, "interrupted": True})
+        self.assertEqual(stopped[2][0]["text"], "Стоп.")
+        self.assertEqual(other[1:], ({"ok": True}, []))
 
     def test_words_of_agent_dropped(self):
         """Подавитель пропустил эхо, но распознаны слова самого ответа (#92, лаптоп по --ssh)."""
