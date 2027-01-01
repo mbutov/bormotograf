@@ -88,6 +88,67 @@ class SpeakingTest(unittest.TestCase):
         self.assertEqual(answer(self.say(serve, level(0.1, 0.3))), PLAYED)
         self.assertEqual(heard.phrases(), [])
 
+    def interrupted_at(self, second, length_s=0.6, **env):
+        """Ответ на 6 с, в котором на second-й секунде слышен звук: подписчик, итог и сыгранное, с."""
+        serve = Daemon(self, env=env)
+        serve.play({"mic": bursts([second], 9.0, length_s=length_s)}, 3.0)
+        heard = serve.listen("mic", interrupt=True)
+        said = answer(self.say(serve, level(0.1, 6)))
+        return heard, said, len(serve.devices.played("out")) / R
+
+    def test_resumed_after_noise(self):
+        """Кашель оборвал ответ, слов не было: ответ продолжается почти с того же места (#291)."""
+        heard, said, played = self.interrupted_at(2.5, **{fakemodels.WORDLESS: "1"})
+        self.assertEqual(said, PLAYED)
+        self.assertEqual(heard.phrases(), [])
+        self.assertGreater(played, 6.2)  # последние слова до обрыва - ещё раз
+        self.assertLess(played, 8.0)
+
+    def test_nod_does_not_end_answer(self):
+        """"Угу" посреди ответа: он продолжается, а фраза приходит с пометкой (#291)."""
+        heard, said, played = self.interrupted_at(2.5, **{fakemodels.SAID: "Угу."})
+        self.assertEqual(said, PLAYED)
+        self.assertGreater(played, 5.9)
+        (nod,) = heard.phrases()
+        self.assertEqual((nod["text"], nod["aside"]), ("Угу.", True))
+
+    def test_short_stop_ends_answer(self):
+        """"Стоп" короче, чем нужно перебиванию: ответ обрывает сама фраза."""
+        heard, said, played = self.interrupted_at(2.0, 0.3, **{fakemodels.SAID: "Стоп."})
+        self.assertEqual(said, INTERRUPTED)
+        self.assertLess(played, 5.0)
+        self.assertNotIn("aside", heard.phrases()[0])
+
+    def test_unseen_line_replaces_answer(self):
+        """Пока ответ готовился, пользователь сказал ещё: ответ не звучит, новые строки - агенту (#292)."""
+        serve = Daemon(self)
+        serve.call("printed", line={"time": "10:00:01", "text": "Собери проект.", "until": 1.0})
+        sound = level(0.1, 0.2)
+        self.assertEqual(answer(self.say(serve, sound, seen="10:00:01")), PLAYED)
+        later = {"time": "10:00:04", "text": "И тесты.", "until": 4.0, "aside": False}
+        serve.call("printed", line=later)
+        said = answer(self.say(serve, sound, seen="10:00:01"))
+        self.assertEqual(said, {**INTERRUPTED, "lines": [later]})
+        self.assertEqual(answer(self.say(serve, sound, seen="10:00:04")), PLAYED)
+        self.assertEqual(answer(self.say(serve, sound)), PLAYED)  # без --seen - как раньше
+        self.assertIn("10:00:02", answer(self.say(serve, sound, seen="10:00:02"))["note"])
+        self.assertEqual(self.played(serve), [0.1])
+
+    def test_answer_waits_for_line(self):
+        """Фраза распознана, а chat её ещё держит: ответ ждёт строку, а не звучит (#292)."""
+        serve = Daemon(self)
+        serve.call("printed", line={"time": "10:00:01", "text": "Собери проект.", "until": 1.0})
+        serve.play({"mic": bursts([0.5], 3.0)}, 3.0)
+        heard = serve.listen("mic", interrupt=True)
+        (phrase,) = heard.wait(1)
+        saying = self.say(serve, level(0.1, 0.2), seen="10:00:01")
+        time.sleep(0.5)
+        self.assertIsNone(serve.playing())
+        line = {"time": "10:00:04", "text": phrase["text"], "until": phrase["t"], "aside": False}
+        serve.call("printed", line=line)
+        self.assertEqual(answer(saying), {**INTERRUPTED, "lines": [line]})
+        self.assertEqual(self.played(serve), [])
+
     def test_file_output(self):
         serve = Daemon(self)
         for name in ("ответ.wav", "ответ.ogg"):

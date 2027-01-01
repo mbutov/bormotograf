@@ -17,6 +17,8 @@ use crate::terminal;
 const RECONNECT: Duration = Duration::from_secs(90);
 /// Процесс упал ещё раз, пока к нему возвращались, - следующая попытка.
 const AGAIN: Duration = Duration::from_secs(1);
+/// Дольше фразу ради `say --seen` не держать.
+const TOLD: Duration = Duration::from_secs(1);
 /// Та же фраза, распознанная новым рабочим процессом, начинается не ровно тогда же: отметок часов в
 /// журнале уже больше. Две разные фразы так близко не начинаются (#270).
 const SAME_PHRASE_S: f64 = 0.3;
@@ -33,6 +35,8 @@ pub enum Event {
         /// Источник: mic или out.
         source: String,
         text: String,
+        /// Поддакивание посреди ответа агента ("угу"), а не указание.
+        is_aside: bool,
     },
 }
 
@@ -71,6 +75,15 @@ impl Phrases {
     /// Имя устройства источника.
     pub fn name(&self, source: &str) -> Option<&str> {
         self.names[source].as_str()
+    }
+
+    /// Сказать процессу, что фразы до начавшейся в until отданы агенту строкой text с временем time:
+    /// `say --seen` узнает, есть ли за ней ещё. Пустая строка - фразы не отданы и не будут.
+    pub fn printed(&self, time: &str, text: &str, until: f64, is_aside: bool) {
+        let line = json!({"time": time, "text": text, "until": until, "aside": is_aside});
+        let message = json!({"cmd": "printed", "ssh": self.message["ssh"], "line": line});
+        // не узнал - say сыграет ответ, как без --seen
+        let _ = self.daemon.info.ask(&message, Some(TOLD), || ());
     }
 
     /// Ждать следующего события, не дольше limit; None - его не было. Err - слушать больше нечего, с
@@ -172,11 +185,11 @@ impl Heard {
             return Ok(None); // новый рабочий распознал заново то, что уже пришло
         }
         self.last.insert(source.clone(), started);
-        let text = text.to_owned();
         Ok(Some(Event::Phrase {
             started,
             source,
-            text,
+            text: text.to_owned(),
+            is_aside: event["aside"] == true,
         }))
     }
 

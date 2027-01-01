@@ -13,6 +13,9 @@
   "out": {
    "required": false
   },
+  "seen": {
+   "required": false
+  },
   "speed": {
    "required": false
   },

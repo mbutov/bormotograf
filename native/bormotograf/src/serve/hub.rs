@@ -28,6 +28,7 @@ use super::said::{Said, repeats};
 use super::source::{Key, Kind, Recent, Source};
 use super::subscriber::Subscriber;
 use super::supervisor::Supervisor;
+use super::talk::{Talk, is_nod, is_stop};
 use super::voices::Voice;
 use super::{Limits, RATE, debug, lock, log, random_name};
 use crate::answer::marks;
@@ -43,6 +44,22 @@ const STOP_THERE_S: f64 = 0.5;
 /// кончается, а длинная речь приходит фразами раньше.
 const TURN_S: f64 = 10.0;
 const TURN_STEP: Duration = Duration::from_millis(20);
+/// Столько проверок подряд никто не говорит - значит, не говорит: между концом речи и её фразой
+/// разбор успевает показаться свободным.
+const QUIET_STEPS: usize = 3;
+/// Перебитый ответ молчит не меньше: в наушниках перебивание замечают раньше, чем начнётся фраза.
+const CUT_S: f64 = 0.5;
+
+/// Чем кончилось ожидание, пока пользователь говорит.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// Он сказал фразу, которой агент ещё не знал.
+    Phrase,
+    /// Слов не было: кашель, стук, поддакивание.
+    Nothing,
+    /// Шум не кончается.
+    Noise,
+}
 
 /// Что просит клиент.
 #[derive(Default)]
@@ -111,8 +128,7 @@ pub struct Hub {
     playing: Arc<Playing>,
     state: Mutex<State>,
     phrases: Sender<Cut>,
-    /// Когда агент, которого можно перебить, получил последнюю фразу пользователя, по машинам.
-    heard: Mutex<HashMap<Option<String>, f64>>,
+    pub talk: Talk,
 }
 
 impl Hub {
@@ -135,7 +151,7 @@ impl Hub {
             playing,
             state: Mutex::default(),
             phrases,
-            heard: Mutex::default(),
+            talk: Talk::default(),
         });
         let own = Arc::clone(&hub);
         std::thread::spawn(move || own.recognize_all(&cut));
@@ -384,26 +400,56 @@ impl Hub {
         self.playing.interrupt(host);
     }
 
-    /// Перед ответом на машине host: дождаться, пока пользователь договорит (#281). false - он сказал
-    /// фразу, которой агент, готовя этот ответ, ещё не знал.
+    /// Перед ответом на машине host: дождаться, пока пользователь договорит (#281), а если агент назвал
+    /// последнюю прочитанную строку (is_seen) - и пока chat напечатает сказанное (#292).
     ///
     /// Только если агента можно перебить: иначе сказанное поверх ответа и так отбрасывается.
-    pub fn wait_turn(&self, host: Option<&str>, is_gone: impl Fn() -> bool) -> bool {
+    pub fn wait_turn(&self, host: Option<&str>, is_seen: bool, is_gone: impl Fn() -> bool) -> Turn {
         let began = now();
-        let is_heard = || {
-            let heard = lock(&self.heard);
-            heard
-                .get(&host.map(str::to_owned))
-                .is_some_and(|at| *at >= began)
-        };
+        let turn = self.wait_quiet(host, began, 0.0, &is_gone);
+        let is_over = || is_gone() || now() - began > TURN_S;
+        while is_seen && self.talk.is_unprinted(host) && !is_over() {
+            std::thread::sleep(TURN_STEP);
+        }
+        turn
+    }
+
+    /// Ответ, начатый на машине host в began, перебит: словами или только звуком (#291).
+    pub fn wait_words(&self, host: Option<&str>, began: f64, is_gone: impl Fn() -> bool) -> Turn {
+        self.wait_quiet(host, began, CUT_S, is_gone)
+    }
+
+    /// Дождаться на машине host тишины, но не меньше least секунд, или фразы, отданной после since.
+    fn wait_quiet(
+        &self,
+        host: Option<&str>,
+        since: f64,
+        least: f64,
+        is_gone: impl Fn() -> bool,
+    ) -> Turn {
+        let began = now();
         let is_busy = || {
             let mut mics = self.mics_of(host).into_iter();
             mics.any(|mic| mic.is_busy() && self.is_interrupted_by(&mic.key))
         };
-        while is_busy() && !is_heard() && !is_gone() && now() - began < TURN_S {
+        let (mut quiet, mut was_busy) = (0, least > 0.0);
+        loop {
+            let is_quiet = !is_busy();
+            if self.talk.is_heard_since(host, since) {
+                return Turn::Phrase;
+            }
+            was_busy |= !is_quiet;
+            quiet = if is_quiet { quiet + 1 } else { 0 };
+            let waited = now() - began;
+            let is_over = waited >= least && quiet >= if was_busy { QUIET_STEPS } else { 1 };
+            if is_over || is_gone() {
+                return Turn::Nothing;
+            }
+            if waited > TURN_S {
+                return Turn::Noise;
+            }
             std::thread::sleep(TURN_STEP);
         }
-        !is_heard()
     }
 
     /// Агент начал играть ответ на машине host: образец - её микрофонам.
@@ -530,7 +576,7 @@ impl Hub {
             let keeps_sound = print.is_none() && key.kind == Kind::Mic;
             cut.source.remember(Recent {
                 t: cut.phrase.started,
-                event: event(cut, text),
+                event: self.event(cut, text),
                 print: print.cloned(),
                 sound: keeps_sound.then(|| cut.phrase.sound.as_slice().into()),
             });
@@ -572,10 +618,12 @@ impl Hub {
             }
             let text = &texts[&listener.asr];
             if !text.is_empty() {
-                listener.client.send(event(cut, text));
-                if listener.interrupt && cut.source.key.kind == Kind::Mic {
-                    lock(&self.heard).insert(cut.source.key.host.clone(), now());
+                let event = self.event(cut, text);
+                if listener.interrupt && cut.source.key.kind == Kind::Mic && event["aside"] != true
+                {
+                    self.heard(cut, text);
                 }
+                listener.client.send(event);
             }
         }
         debug(|| {
@@ -584,10 +632,27 @@ impl Hub {
         });
         Ok(())
     }
-}
 
-fn event(cut: &Cut, text: &str) -> Value {
-    json!({"t": cut.phrase.started, "who": cut.source.key.kind.name(), "text": text})
+    /// Фраза пользователя отдаётся агенту, которого можно перебить.
+    fn heard(&self, cut: &Cut, text: &str) {
+        let (host, started) = (cut.source.key.host.as_deref(), cut.phrase.started);
+        self.talk.heard(host, started);
+        // "стоп" короче, чем нужно перебиванию: ответ обрывает сама фраза
+        if is_stop(text) && self.said.is_during(host, started) {
+            self.interrupt(host, started);
+        }
+    }
+
+    /// Фраза - подписчикам; aside - поддакивание посреди ответа, а не указание (#291).
+    fn event(&self, cut: &Cut, text: &str) -> Value {
+        let (key, started) = (&cut.source.key, cut.phrase.started);
+        let mut event = json!({"t": started, "who": key.kind.name(), "text": text});
+        let is_mic = key.kind == Kind::Mic;
+        if is_mic && is_nod(text) && self.said.is_during(key.host.as_deref(), started) {
+            event["aside"] = true.into();
+        }
+        event
+    }
 }
 
 /// Микрофоны - раньше выхода: в macOS микрофон блютуз-наушников не отдаёт звука, если process tap на

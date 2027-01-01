@@ -29,6 +29,8 @@ pub struct Manner {
 pub struct Played {
     /// false - замолчал, не доиграв.
     pub whole: bool,
+    /// Когда зазвучал; None - не успел.
+    pub start: Option<f64>,
     /// Микрофон не выключился или не включился: агент должен узнать, а не думать, что обошлось.
     pub notes: Vec<String>,
 }
@@ -69,10 +71,12 @@ impl Playing {
         }
         *lock(&self.0) = Some((manner.host.clone(), stop));
         let mut last = Value::Null;
+        let mut began = None;
         let mut notes = Vec::new();
         for line in BufReader::new(child.stdout.take().ok_or("нет вывода")?).lines() {
             last = serde_json::from_str(&line.unwrap_or_default()).unwrap_or_default();
             if let Some(start) = last["start"].as_f64() {
+                began = Some(start);
                 hub.played(manner.host.as_deref(), start, &reference, text);
             }
             notes.extend(own::text_of(&last["note"]));
@@ -80,7 +84,11 @@ impl Playing {
         lock(&self.0).take();
         let status = child.wait().map_err(|e| e.to_string())?;
         match last["played"].as_bool() {
-            Some(whole) => Ok(Played { whole, notes }),
+            Some(whole) => Ok(Played {
+                whole,
+                start: began,
+                notes,
+            }),
             None => Err(own::text_of(&last["failed"]).unwrap_or_else(|| {
                 let code = process::code(status);
                 format!("помощник bormotograf вышел с кодом {code}")

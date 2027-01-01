@@ -16,6 +16,18 @@ const RESUME_WORDS: usize = 3;
 const PAUSED: &str = "пауза: фразы не отдаются, пока не скажете \"продолжаем\"";
 const RESUMED: &str = "пауза кончилась";
 
+/// Законченная мысль.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thought {
+    /// Начало первой фразы, по часам.
+    pub started: f64,
+    /// Начало последней.
+    pub until: f64,
+    pub text: String,
+    /// Только поддакивания посреди ответа агента.
+    pub is_aside: bool,
+}
+
 pub struct Thoughts {
     /// Столько тишины после фразы - мысль закончена.
     pause: Duration,
@@ -27,9 +39,7 @@ pub struct Thoughts {
 }
 
 struct Collected {
-    /// Начало первого куска, по часам.
-    started: f64,
-    text: String,
+    thought: Thought,
     since: Instant,
     /// Больше не ждать.
     is_whole: bool,
@@ -52,7 +62,8 @@ impl Thoughts {
     }
 
     /// Распознанная фраза; ответ - что сказать пользователю о паузе.
-    pub fn add(&mut self, started: f64, text: &str, now: Instant) -> Option<&'static str> {
+    pub fn add(&mut self, phrase: Thought, now: Instant) -> Option<&'static str> {
+        let text = phrase.text.as_str();
         let was_paused = self.is_paused;
         self.is_paused = match was_paused {
             true => !is_resume(text),
@@ -65,14 +76,16 @@ impl Thoughts {
         let is_whole = self.is_paused || self.pause.is_zero();
         match &mut self.collected {
             Some(collected) => {
-                collected.text.push(' ');
-                collected.text.push_str(text);
+                let thought = &mut collected.thought;
+                thought.text.push(' ');
+                thought.text.push_str(text);
+                thought.until = phrase.started;
+                thought.is_aside &= phrase.is_aside;
                 collected.is_whole |= is_whole;
             }
             None => {
                 self.collected = Some(Collected {
-                    started,
-                    text: text.to_owned(),
+                    thought: phrase,
                     since: now,
                     is_whole,
                 });
@@ -99,10 +112,14 @@ impl Thoughts {
         Some(more.min(LONGEST.saturating_sub(now - collected.since)))
     }
 
-    /// Законченная мысль: начало и текст.
-    pub fn take(&mut self) -> Option<(f64, String)> {
-        let collected = self.collected.take()?;
-        Some((collected.started, collected.text))
+    /// Законченная мысль.
+    pub fn take(&mut self) -> Option<Thought> {
+        self.collected.take().map(|collected| collected.thought)
+    }
+
+    /// Ничего не ждёт печати.
+    pub fn is_empty(&self) -> bool {
+        self.collected.is_none()
     }
 }
 
@@ -128,6 +145,15 @@ mod tests {
 
     const PAUSE: Duration = Duration::from_secs(1);
 
+    fn said(started: f64, text: &str) -> Thought {
+        Thought {
+            started,
+            until: started,
+            text: text.into(),
+            is_aside: false,
+        }
+    }
+
     fn after(start: Instant, seconds: f64) -> Instant {
         start + Duration::from_secs_f64(seconds)
     }
@@ -137,7 +163,7 @@ mod tests {
         let start = Instant::now();
         let mut thoughts = Thoughts::new(PAUSE, start);
         assert_eq!(thoughts.wait(start), None);
-        thoughts.add(10.0, "не будем ис", after(start, 1.0));
+        thoughts.add(said(10.0, "не будем ис"), after(start, 1.0));
         assert_eq!(
             thoughts.wait(after(start, 1.4)),
             Some(Duration::from_millis(600))
@@ -145,13 +171,30 @@ mod tests {
         thoughts.speech(true, after(start, 1.5)); // продолжает: ждать, пока договорит
         assert!(thoughts.wait(after(start, 4.0)) > Some(PAUSE));
         thoughts.speech(false, after(start, 5.0));
-        thoughts.add(12.0, "пользовать", after(start, 5.2));
+        thoughts.add(said(12.0, "пользовать"), after(start, 5.2));
         assert_eq!(thoughts.wait(after(start, 6.2)), Some(Duration::ZERO));
-        assert_eq!(
-            thoughts.take(),
-            Some((10.0, "не будем ис пользовать".into()))
-        );
+        let whole = Thought {
+            until: 12.0,
+            ..said(10.0, "не будем ис пользовать")
+        };
+        assert_eq!(thoughts.take(), Some(whole));
         assert_eq!(thoughts.wait(after(start, 9.0)), None);
+    }
+
+    #[test]
+    fn nod_with_words_is_not_aside() {
+        let start = Instant::now();
+        let mut thoughts = Thoughts::new(PAUSE, start);
+        let nod = |started| Thought {
+            is_aside: true,
+            ..said(started, "Угу.")
+        };
+        thoughts.add(nod(1.0), start);
+        thoughts.add(nod(2.0), start);
+        assert!(thoughts.take().unwrap().is_aside && thoughts.is_empty());
+        thoughts.add(nod(3.0), start);
+        thoughts.add(said(4.0, "Теперь тесты."), start);
+        assert!(!thoughts.take().unwrap().is_aside);
     }
 
     #[test]
@@ -159,10 +202,10 @@ mod tests {
         let start = Instant::now();
         let mut thoughts = Thoughts::new(PAUSE, start);
         thoughts.speech(true, start);
-        thoughts.add(1.0, "раз", start);
+        thoughts.add(said(1.0, "раз"), start);
         assert_eq!(thoughts.wait(after(start, 12.0)), Some(Duration::ZERO)); // шум вместо речи
         for second in 1..=30 {
-            thoughts.add(2.0, "и", after(start, f64::from(second)));
+            thoughts.add(said(2.0, "и"), after(start, f64::from(second)));
         }
         assert_eq!(thoughts.wait(after(start, 30.0)), Some(Duration::ZERO));
     }
@@ -172,7 +215,7 @@ mod tests {
         let start = Instant::now();
         let mut thoughts = Thoughts::new(Duration::ZERO, start);
         thoughts.speech(true, start);
-        thoughts.add(1.0, "раз", start);
+        thoughts.add(said(1.0, "раз"), start);
         assert_eq!(thoughts.wait(start), Some(Duration::ZERO));
     }
 
@@ -180,18 +223,26 @@ mod tests {
     fn paused_by_voice() {
         let start = Instant::now();
         let mut thoughts = Thoughts::new(PAUSE, start);
-        thoughts.add(1.0, "Запусти тесты.", start);
-        assert_eq!(thoughts.add(2.0, "Пауза.", start), Some(PAUSED));
+        thoughts.add(said(1.0, "Запусти тесты."), start);
+        assert_eq!(thoughts.add(said(2.0, "Пауза."), start), Some(PAUSED));
         assert_eq!(thoughts.wait(start), Some(Duration::ZERO));
-        assert_eq!(thoughts.take(), Some((1.0, "Запусти тесты. Пауза.".into())));
+        let taken = thoughts.take().unwrap();
+        assert_eq!((taken.started, taken.until), (1.0, 2.0));
+        assert_eq!(taken.text, "Запусти тесты. Пауза.");
         for nearby in ["Суп на плите", "Да", "Я завтра продолжу с этим разбираться"]
         {
-            assert_eq!(thoughts.add(3.0, nearby, start), None);
+            assert_eq!(thoughts.add(said(3.0, nearby), start), None);
             assert_eq!(thoughts.wait(start), None);
         }
-        assert_eq!(thoughts.add(4.0, "Всё, продолжаем.", start), Some(RESUMED));
-        assert_eq!(thoughts.take(), Some((4.0, "Всё, продолжаем.".into())));
-        assert_eq!(thoughts.add(5.0, "Сделай паузу между тестами", start), None);
+        assert_eq!(
+            thoughts.add(said(4.0, "Всё, продолжаем."), start),
+            Some(RESUMED)
+        );
+        assert_eq!(thoughts.take(), Some(said(4.0, "Всё, продолжаем.")));
+        assert_eq!(
+            thoughts.add(said(5.0, "Сделай паузу между тестами"), start),
+            None
+        );
         assert!(!thoughts.is_paused);
     }
 }

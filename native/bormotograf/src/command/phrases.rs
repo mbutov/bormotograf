@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::thoughts::Thoughts;
+use super::thoughts::{Thought, Thoughts};
 use super::{Options, warn};
 use crate::client::{Event, Phrases};
 use crate::entry::Entry;
@@ -16,6 +16,8 @@ use crate::{clock, own, process};
 const MIC_GAIN: &str = "BORMO_MIC_GAIN";
 /// Столько тишины после фразы - мысль закончена, если не сказано иначе (--pause).
 const PAUSE_S: f64 = 1.0;
+/// Метка поддакивания, сказанного посреди ответа: агенту это не указание.
+const ASIDE: &str = "поверх ответа";
 const GAINS: [&str; 3] = ["auto", "system", "off"];
 /// Команду останавливают, только пока она не печатает: строка есть и в stdout, и в файле.
 static PRINTING: Mutex<()> = Mutex::new(());
@@ -31,9 +33,14 @@ impl Talk {
     /// Напечатать собранную мысль.
     fn print(&mut self) -> Result<(), String> {
         match self.thoughts.take() {
-            Some((started, text)) => self.transcript.add(started, None, &text),
+            Some(thought) => self.add(&thought),
             None => Ok(()),
         }
+    }
+
+    fn add(&mut self, thought: &Thought) -> Result<(), String> {
+        let who = thought.is_aside.then_some(ASIDE);
+        self.transcript.add(thought.started, who, &thought.text)
     }
 }
 
@@ -93,12 +100,33 @@ pub fn chat(entry: &'static Entry, options: Options) -> Result<(), String> {
                     });
                 }
             }
-            Some(Event::Phrase { started, text, .. }) => {
-                if let Some(note) = talk.thoughts.add(started, &text, Instant::now()) {
+            Some(Event::Phrase {
+                started,
+                text,
+                is_aside,
+                ..
+            }) => {
+                let phrase = Thought {
+                    started,
+                    until: started,
+                    text,
+                    is_aside,
+                };
+                if let Some(note) = talk.thoughts.add(phrase, Instant::now()) {
                     warn(note);
                 }
+                if talk.thoughts.is_empty() {
+                    phrases.printed("", "", started, false); // пауза голосом
+                }
             }
-            None => talk.print()?,
+            None => {
+                if let Some(thought) = talk.thoughts.take() {
+                    // раньше строки: ответ на неё агент может попросить сразу
+                    let time = clock::time(thought.started);
+                    phrases.printed(&time, &thought.text, thought.until, thought.is_aside);
+                    talk.add(&thought)?;
+                }
+            }
         }
     }
 }
@@ -119,6 +147,7 @@ pub fn live(entry: &'static Entry, options: Options) -> Result<(), String> {
             started,
             source,
             text,
+            ..
         }) = phrases.next(None)?
         {
             transcript.add(started, Some(label(&source)), &text)?;
