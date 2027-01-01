@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import unittest
 import zipfile
@@ -19,6 +20,8 @@ from tests.bormo import Bormo
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "bormo" / "SKILL.md"
 TIMEOUT_S = 60
+# загрузка, которую повторяют, сдаётся после пауз в 1, 2, 4 и 8 секунд
+RETRIES_S = 15
 SYSTEMS = [f"{system}-{machine}" for system in ("linux", "macos", "windows") for machine in ("x86_64", "aarch64")]
 
 
@@ -93,6 +96,22 @@ class StandaloneTest(unittest.TestCase):
         self.assertGreater((self.home / "a.wav").stat().st_size, 1000)
         found = {path.name for path in (self.home / "models" / name.removesuffix(".whl")).iterdir()}
         self.assertIn(helper.library().name, found)
+
+    @unittest.skipUnless(sys.platform == "linux", "корневые сертификаты отдельным пакетом - только в Linux")
+    def test_missing_certificates_are_named(self):
+        """Без корневых сертификатов загрузка не повторяется, а ошибка называет пакет (#288)."""
+        bare = standalone.unpack(self.home / "bare", has_library=False)
+        name = "sherpa_onnx_core-1.0-py3-none-any.whl"
+        with hubserver.HubServer({name: b""}) as server:
+            url = server.url.replace("http://", "https://")
+            library = {system: hubserver.web(url, name, b"") for system in SYSTEMS}
+            catalog = hubserver.catalog(self.home / "catalog.json", library=library)
+            env = {**catalog, **fakemodels.env(), "NO_PROXY": "127.0.0.1", "BORMO_NO_SERVER": "1",
+                   "SSL_CERT_FILE": os.devnull, "SSL_CERT_DIR": str(self.home / "нет")}
+            started = time.monotonic()
+            error = self.refused("say", "-o", str(self.home / "a.wav"), "привет", program=bare, **env)
+        self.assertIn("ca-certificates", error)
+        self.assertLess(time.monotonic() - started, RETRIES_S)
 
     def test_library_is_the_locked_one(self):
         """Программа скачивает те же пакеты, что закреплены для установки с Python."""
