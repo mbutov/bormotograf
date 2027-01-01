@@ -20,11 +20,15 @@ use crate::{process, silero, text};
 const FAKE: &str = "BORMO_TEST_MODELS";
 const INTERRUPTED: &str = "пользователь перебил: ответ оборван или не начат, что он сказал - в bormo \
                            chat\n";
+const NOISE: &str = "ответ оборван: рядом шумно, а слов пользователя не разобрать\n";
+const NEWER: &str = "ответ не прозвучал: пока он готовился, пользователь сказал ещё. Дополнить ответ и \
+                     сказать снова:\n";
 /// Как часто смотреть, не наша ли очередь.
 const STEP: Duration = Duration::from_millis(100);
 
 pub fn run(entry: &Entry, options: Options) -> Result<(), String> {
     let (engine, voice) = resolve(options.text("engine"), options.text("voice"))?;
+    let seen = options.text("seen").map(seen_time).transpose()?;
     let text = given_text(options)?;
     if options.is_set("dry_run") {
         print(&(spoken(entry, engine, &text)? + "\n"));
@@ -41,7 +45,7 @@ pub fn run(entry: &Entry, options: Options) -> Result<(), String> {
         return Ok(());
     }
     let mut request = json!({"cmd": "say", "text": text, "engine": engine, "voice": voice,
-        "speed": options.number("speed"), "mute_mic": options.is_set("mute_mic")});
+        "speed": options.number("speed"), "mute_mic": options.is_set("mute_mic"), "seen": seen});
     for (name, key) in [("speaker", "speaker"), ("ssh", "ssh"), ("mic", "mic")] {
         request[name] = options.text(key).into();
     }
@@ -54,9 +58,35 @@ pub fn run(entry: &Entry, options: Options) -> Result<(), String> {
         print(&format!("внимание: {note}\n")); // агент должен знать, что микрофон не выключился (#141)
     }
     if answer["interrupted"] == true {
-        print(INTERRUPTED);
+        print(&interruption(&answer));
     }
     Ok(())
+}
+
+/// Почему ответ не дозвучал или не начат.
+fn interruption(answer: &Value) -> String {
+    let lines = answer["lines"].as_array().into_iter().flatten();
+    let text = |line: &Value, key: &str| line[key].as_str().unwrap_or_default().to_owned();
+    let lines = lines.map(|line| format!("[{}] {}\n", text(line, "time"), text(line, "text")));
+    let lines: String = lines.collect();
+    match (lines.as_str(), answer["noise"] == true) {
+        ("", true) => NOISE.into(),
+        ("", false) => INTERRUPTED.into(),
+        _ => format!("{NEWER}{lines}"),
+    }
+}
+
+/// --seen: время строки chat; агент может взять его вместе со скобками.
+fn seen_time(given: &str) -> Result<&str, String> {
+    let time = given.trim_matches(['[', ']', ' ']);
+    let parts: Vec<&str> = time.split(':').collect();
+    let is_number = |part: &&str| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_digit());
+    match parts.len() == 3 && parts.iter().all(is_number) {
+        true => Ok(time),
+        false => Err(format!(
+            "--seen {given}: нужно время строки bormo chat, ЧЧ:ММ:СС"
+        )),
+    }
 }
 
 /// Слова команды, а без них - stdin.
@@ -189,6 +219,25 @@ impl Drop for Ticket {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn why_interrupted() {
+        assert_eq!(interruption(&json!({"interrupted": true})), INTERRUPTED);
+        let noise = json!({"interrupted": true, "noise": true});
+        assert_eq!(interruption(&noise), NOISE);
+        let lines = json!([{"time": "10:20:30", "text": "И тесты."}]);
+        let newer = interruption(&json!({"interrupted": true, "lines": lines}));
+        assert!(newer.ends_with(":\n[10:20:30] И тесты.\n"), "{newer}");
+    }
+
+    #[test]
+    fn seen_time_checked() {
+        assert_eq!(seen_time("10:20:30"), Ok("10:20:30"));
+        assert_eq!(seen_time("[10:20:30]"), Ok("10:20:30"));
+        for wrong in ["", "10:20", "10:20:3", "вчера", "1:2:3:4"] {
+            assert!(seen_time(wrong).is_err(), "{wrong}");
+        }
+    }
 
     #[test]
     fn engine_by_voice() {

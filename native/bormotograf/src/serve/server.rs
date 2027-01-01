@@ -23,6 +23,7 @@ use super::playing::Playing;
 use super::source::{Key, Kind};
 use super::speaking::Speaking;
 use super::subscriber::Subscriber;
+use super::talk::Line;
 use super::{log, wait_until};
 use crate::connection::Connection;
 use crate::models;
@@ -36,6 +37,13 @@ const MAX_REQUEST: usize = 64 << 20;
 const IDLE_STEP: Duration = Duration::from_secs(1);
 /// Столько доигрывать и дораспознавать принятое.
 const FINISH: Duration = Duration::from_secs(600);
+
+/// `bormo chat` напечатал строку; ssh - машина, которую он слушает.
+#[derive(Deserialize)]
+struct Printed {
+    ssh: Option<String>,
+    line: Line,
+}
 
 #[derive(Deserialize)]
 struct Listen {
@@ -167,6 +175,13 @@ impl Server {
                 self.hearing.ask(caller, Request::Warm(asr));
             }
             "listen" => self.listen(connection, message),
+            "printed" => tell(match parsed::<Printed>(message) {
+                Ok(Printed { ssh, line }) => {
+                    self.hub.talk.printed(ssh.as_deref(), line);
+                    json!({"ok": true})
+                }
+                Err(e) => json!({"ok": false, "error": e}),
+            }),
             "say" | "recognize" | "transcribe" => {
                 let caller = Caller::new(Some(connection), self.activity.begin(false));
                 self.work(&command, caller, message);

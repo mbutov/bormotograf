@@ -32,6 +32,7 @@
   "--mic": [],
   "--mute-mic": [],
   "--out": [],
+  "--seen": [],
   "--speaker": [],
   "--speed": [],
   "--ssh": [],

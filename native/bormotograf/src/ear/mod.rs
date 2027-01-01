@@ -256,10 +256,15 @@ impl<W: Write> Ear<W> {
                 usable = subtraction.ready(&mut self.journal, usable);
             }
         }
-        let count = usable / FRAME * FRAME;
         let factor = self.journal.factor() as u64;
+        let first = self.journal.position() - self.waiting.len() as u64 * factor;
+        if self.subtraction.is_some() && !all {
+            let begin = self.journal.time_of(first.cast_signed());
+            let waiting = &self.waiting[..usable];
+            usable = self.lag.ready(waiting, begin, &mut self.said);
+        }
+        let count = usable / FRAME * FRAME;
         if count > 0 {
-            let first = self.journal.position() - self.waiting.len() as u64 * factor;
             let raw: Vec<f32> = self.waiting.drain(..count).collect();
             self.hear(first.cast_signed(), &raw)?;
         }

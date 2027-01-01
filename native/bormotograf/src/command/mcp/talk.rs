@@ -31,7 +31,7 @@ impl Server {
             return Err(format!("speed - больше 0 и до {SPEED_MAX}").into());
         }
         let mut options = vec![format!("--speed={speed}")];
-        options.extend(given.options(&["engine", "voice"]));
+        options.extend(given.options(&["engine", "voice", "seen"]));
         if given.is_set("mute_mic") {
             options.push("--mute-mic".into());
         }

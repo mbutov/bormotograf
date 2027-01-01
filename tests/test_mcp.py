@@ -344,10 +344,10 @@ class ToolsTest(McpCase):
 
     def test_say_text_via_stdin(self):
         """Текст - через stdin, а не аргументом: начало с "-" не примут за ключ (#163)."""
-        self.assertEqual(self.ok("say", text="-v это не ключ", voice="denis"), "сказано")
+        self.assertEqual(self.ok("say", text="-v это не ключ", voice="denis", seen="10:20:30"), "сказано")
         args, stdin = ast.literal_eval((self.tmp / "say.txt").read_text(encoding="utf-8"))
         self.assertEqual(stdin, "-v это не ключ")
-        self.assertEqual(args, ["say", "--speed=1", "--voice=denis"])
+        self.assertEqual(args, ["say", "--speed=1", "--voice=denis", "--seen=10:20:30"])
 
     def test_report_fields_as_single_arguments(self):
         """Поля формы - ключом с "=": текст с "-" в начале не примут за ключ (#227)."""

@@ -37,6 +37,7 @@ mod source;
 mod speaking;
 mod subscriber;
 mod supervisor;
+mod talk;
 mod voices;
 mod volume;
 

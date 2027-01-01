@@ -36,8 +36,13 @@ const OPENING_S: std::ops::Range<f64> = -0.5..0.6;
 /// Эхо кончается не позже чем через столько после ответа: отзвук и тишина в конце фразы.
 const OPENING_TAIL_S: f64 = 1.0;
 
+/// Поддакивание под самый конец ответа - уже ответ на него: "Сливаю?" - "Да".
+const LAST_WORDS_S: f64 = 1.5;
+
 struct Answer {
     start: f64,
+    /// Когда кончился бы, если бы не обрывался.
+    planned: f64,
     sound: Arc<[f32]>,
     text: Vec<char>,
     is_interrupted: bool,
@@ -62,6 +67,7 @@ impl Said {
         let text = text.chars().collect();
         answers.push(Answer {
             start,
+            planned: start + sound.len() as f64 / RATE,
             sound,
             text,
             is_interrupted: false,
@@ -95,6 +101,22 @@ impl Said {
                 answer.sound = answer.sound[..keep].into();
             }
         }
+    }
+
+    /// Ответ на машине host закончен, хотя и не дозвучал: дальше говорит пользователь.
+    pub fn ended(&self, host: Option<&str>) {
+        let mut answers = lock(&self.answers);
+        let answers = answers.get_mut(&host.map(str::to_owned));
+        for answer in answers.into_iter().flatten() {
+            answer.planned = answer.start + answer.length();
+        }
+    }
+
+    /// Момент t - посреди ответа, в том числе оборванного, который ещё продолжится.
+    pub fn is_during(&self, host: Option<&str>, t: f64) -> bool {
+        let answers = lock(&self.answers);
+        let mut answers = answers.get(&host.map(str::to_owned)).into_iter().flatten();
+        answers.any(|answer| (answer.start..answer.planned - LAST_WORDS_S).contains(&t))
     }
 
     /// Что говорил агент, пока звучала фраза: из ответов, на которые она хотя бы наполовину пришлась.
@@ -147,6 +169,13 @@ impl Said {
                 && end <= answer_end + OPENING_TAIL_S
         })
     }
+}
+
+/// Слова ответа после доли share его звука.
+pub fn words_after(text: &str, share: f64) -> String {
+    let text: Vec<char> = text.chars().collect();
+    let first = (text.len() as f64 * share) as usize;
+    whole_words(&text, first, text.len())
 }
 
 /// Буквы first..last, крайние слова - целиком.
@@ -327,6 +356,25 @@ mod tests {
         assert!(said.is_opening(None, t + 0.2, t + 2.4));
         said.interrupted(None, t + 1.5);
         assert!(!said.is_opening(None, t + 0.2, t + 2.4));
+    }
+
+    #[test]
+    fn during_answer() {
+        let (said, t) = (Said::default(), now());
+        said.add(None, t, silence(10.0), "");
+        assert!(said.is_during(None, t + 3.0) && !said.is_during(None, t - 0.1));
+        assert!(!said.is_during(None, t + 9.0)); // отвечает на последние слова
+        said.cut(None, t + 2.0);
+        assert!(said.is_during(None, t + 3.0)); // ответ ещё продолжится
+        said.ended(None);
+        assert!(!said.is_during(None, t + 3.0));
+    }
+
+    #[test]
+    fn rest_of_words() {
+        assert_eq!(words_after("Сначала соберу проект", 0.5), "соберу проект");
+        assert_eq!(words_after("Проект", 1.0), "Проект");
+        assert_eq!(words_after("Да", 0.0), "Да");
     }
 
     #[test]

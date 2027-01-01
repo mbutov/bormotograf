@@ -4,10 +4,12 @@ import os
 import re
 import signal
 import sys
+import time
 import unittest
 
 import numpy as np
 
+from tests import fakemodels
 from tests.bormo import Bormo
 from tests.daemon import available, temporary, until
 from tests.signals import bursts
@@ -65,6 +67,28 @@ class PhrasesTest(Listening):
                 self.listen("chat", "--pause", "0", *options, count=1)
                 said = self.bormo.ok("say", "а" * 60)
                 self.assertIn(told, said) if told else self.assertEqual(said, "")
+
+    def test_answer_to_old_line(self):
+        """say --seen: после учтённой строки была ещё одна - ответ не звучит, строка в его выводе (#292)."""
+        self.mic = bursts([6.0, 8.5], SECONDS)  # команда уже слушает
+        _, lines = self.listen("chat", count=2)
+        said = self.bormo.ok("say", "--seen", lines[0][1:9], "ответ")
+        self.assertIn(lines[1], said)
+        self.assertEqual(self.bormo.played(), 0)
+        began = time.monotonic()
+        self.assertEqual(self.bormo.ok("say", "--seen", lines[1][1:9], "ответ"), "")
+        self.assertLess(time.monotonic() - began, 5)  # обе строки напечатаны: ждать нечего
+        self.assertGreater(self.bormo.played(), 0)
+        refused = self.bormo("say", "--seen", "вчера", "ответ")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("ЧЧ:ММ:СС", refused.stderr)
+
+    def test_nod_marked(self):
+        """Поддакивание посреди ответа - строка с пометкой (#291)."""
+        process, _ = self.listen("chat", "--pause", "0", count=1, **{fakemodels.SAID: "Угу."})
+        self.assertEqual(self.bormo.ok("say", "а" * 80), "")
+        lines = [process.stdout.readline() for _ in range(3)]
+        self.assertTrue(any(re.fullmatch(r"\[\d\d:\d\d:\d\d поверх ответа\] Угу\.\n", line) for line in lines), lines)
 
     def test_live(self):
         for env in ({}, OWN):
