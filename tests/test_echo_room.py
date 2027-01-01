@@ -51,21 +51,34 @@ def kept_db(out, near, a_b, max_lag_s=0.03):
 
 
 def barge_in(raw, ref):
-    """Когда разбор звука (native/bormotograf/src/ear) заметил бы перебивание, если агент звучит с начала raw.
-    Время от начала или None."""
+    """Когда разбор звука заметил бы перебивание, если агент звучит с начала raw. Время от начала или None."""
+    return next(iter(heard(raw, ref)[0]), None)
+
+
+def heard(raw, ref, starts=(0.0,)):
+    """Что услышал бы разбор звука (native/bormotograf/src/ear), если агент произносит ref с моментов starts от
+    начала raw: когда перебит ответ и когда начались фразы пользователя."""
     begin = time.time() - len(raw) / R
-    barges = []
+    barges, phrases = [], []
+
+    def on_event(kind, value, _):
+        if kind == "barge":
+            barges.append(value - begin)
+        elif kind == "phrase" and not value["echo"]:
+            phrases.append(value["started"] - begin)
+
     with tempfile.TemporaryDirectory() as tmp:
         writer = journalwriter.Writer(tmp)
         for k in range(0, len(raw) - FRAME + 1, FRAME):
             writer.write(raw[k:k + FRAME], begin + (k + FRAME) / R)
         writer.close()
-        ear = Ear(tmp, lambda kind, value, _: barges.append(value - begin) if kind == "barge" else None)
+        ear = Ear(tmp, on_event)
         ear.state(None, True, False)
-        ear.said(begin, ref)
+        for start in starts:
+            ear.said(begin + start, ref)
         ear.listen()
         ear.finish()
-    return barges[0] if barges else None
+    return barges, phrases
 
 
 class RoomEchoTest(unittest.TestCase):
@@ -185,6 +198,20 @@ class RoomEchoTest(unittest.TestCase):
                 with self.subTest(name, delay_s=delay_s, stall_s=stall_s):
                     ref, raw = self.late_echo(ROOMS[name], delay_s, stall_s)
                     self.assertIsNone(barge_in(raw, ref))
+
+    def test_next_answers_not_heard(self):
+        """Отметка начала у каждого ответа дрожит на миллисекунды: подавитель не подстраивается к каждому
+        заново, ответ не обрывается своим голосом, и его начало не приходит фразой пользователя (#290)."""
+        ref, late_s = self.unlike(), (0.002, -0.005, 0.003, -0.02, 0.004, -0.002, 0.002)
+        starts = [0.5 + k * (len(ref) / R + 1) for k in range(len(late_s))]
+        for name in ("комната с отзвуком", "динамик ноутбука", "громкий динамик"):
+            with self.subTest(name):
+                echo = ROOMS[name].echo(ref)
+                raw = ROOMS[name].noise(int((starts[-1] + len(ref) / R + 1) * R))
+                for start, late in zip(starts, late_s, strict=True):
+                    at = int((start + late) * R)
+                    raw[at:at + len(echo)] += echo
+                self.assertEqual(heard(raw.astype(np.float32), ref, starts), ([], []))
 
     def test_user_barge_in_after_stall(self):
         """Звук запнулся, а потом заговорил пользователь: его слышно."""
