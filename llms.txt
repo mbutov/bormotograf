@@ -17,6 +17,8 @@ sherpa-onnx.
 <https://docs.astral.sh/uv/getting-started/installation/>.
 Установщик для людей, который ставит и uv, и модели,
 описан на <https://mbutov.github.io/bormotograf/#install>.
+Без uv и Python - готовая программа из выпуска на GitHub (с версии 0.23.0, без
+голосов Silero): <https://mbutov.github.io/bormotograf/#install-program>.
 Обновить - `bormo update [ВЕРСИЯ]`.
 Что не меняется несовместимо в выпусках 1.x (команды, ключи, форматы вывода,
 инструменты MCP): <https://mbutov.github.io/bormotograf/#compatibility>.

@@ -2,16 +2,16 @@
 //! подключения к агентам командой новой версии: старая не знает её скилла (#168).
 //!
 //! Silero, если он стоит, сохраняется. Саму установку делает install.rs: в Windows - после выхода
-//! этой команды. О новой версии при запуске напоминает notice.rs, срок проверки ему задаёт
+//! этой команды. Программу без Python обновляет archive.rs, архивом с GitHub (#237). О новой версии при запуске напоминает notice.rs, срок проверки ему задаёт
 //! `--check-period`.
 
+pub mod archive;
 pub mod install;
 
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use super::agents::skill::{self, Packaged};
 use super::{Options, notice};
 use crate::client::shared;
 use crate::entry::Entry;
@@ -19,7 +19,7 @@ use crate::terminal::{self, print};
 use crate::uv::{TORCH, Uv};
 use crate::version::{self, Releases, Version};
 use crate::{config, disk, silero};
-use install::Job;
+use install::{Following, Job};
 
 const PACKAGE: &str = "bormotograf";
 const RELEASES: &str = "https://github.com/mbutov/bormotograf/releases";
@@ -43,9 +43,10 @@ pub fn run(entry: &Entry, options: Options) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
     };
-    let python = entry.python.as_ref().ok_or_else(|| {
-        format!("вышла {PACKAGE} {target}, программа без Python сама не обновляется: {RELEASES}")
-    })?;
+    let following = Following::new(entry, &target, !options.is_set("no_agents"));
+    let Some(python) = &entry.python else {
+        return archive::install(&target, &following);
+    };
     let uv = Uv::find().filter(|uv| is_uv_tool(uv, &python.program));
     let uv = uv.ok_or_else(|| {
         format!(
@@ -54,15 +55,8 @@ pub fn run(entry: &Entry, options: Options) -> Result<ExitCode, String> {
         )
     })?;
     shared::stop(false); // в Windows его файлы заняты, обновить их нельзя
-    let has_agents = !options.is_set("no_agents");
-    let is_older = Version::parse(&target) < Version::parse(current);
-    let packaged = Packaged::of(entry);
-    let newer = match has_agents && is_older {
-        true => skill::newer(&target, packaged.as_ref()),
-        false => Vec::new(),
-    };
     let args = arguments(&target, silero::has(&python.packages, "torch"));
-    Job::new(uv, args, target, has_agents, newer).start()
+    Job::new(uv, args, target, following).start()
 }
 
 enum Choice {

@@ -189,6 +189,46 @@ bormo devices             # какие устройства звука видн�
   и `pip install bormotograf` в своё окружение,
   но обновлять тогда придётся ими же.
 
+<a id="install-program"></a>
+
+### Готовой программой, без Python
+
+С версии 0.23.0 к каждому [выпуску](https://github.com/mbutov/bormotograf/releases)
+приложены архивы с готовой программой: один файл `bormo`, ни Python, ни uv не
+нужны.
+Голосов Silero в ней нет: им нужен Python, с ними - обычная установка.
+
+Linux и macOS:
+
+```bash
+V=0.23.0 S=linux-x86_64    # система: linux-x86_64, linux-aarch64 или macos
+mkdir -p ~/.local/bin
+curl -fsSL https://github.com/mbutov/bormotograf/releases/download/$V/bormotograf-$V-$S.tar.gz |
+    tar xz -C ~/.local/bin --strip-components=1 bormotograf-$V-$S/bormo
+~/.local/bin/bormo setup
+```
+
+Windows (PowerShell):
+
+```powershell
+$V = "0.23.0"; $S = "windows-x86_64"    # или windows-aarch64
+curl.exe -fsSLO "https://github.com/mbutov/bormotograf/releases/download/$V/bormotograf-$V-$S.zip"
+tar -xf "bormotograf-$V-$S.zip"
+& ".\bormotograf-$V-$S\bormo.exe" setup
+```
+
+* bormo уже стоит через uv - сначала убрать его: `uv tool uninstall bormotograf`.
+  Модели и настройки останутся.
+* Программа не подписана, поэтому скачивать её лучше командой, а не браузером:
+  скачанную браузером macOS и Windows останавливают.
+* Библиотеку sherpa-onnx (около 10 МБ, в Windows - 17 МБ) программа при первом
+  запуске скачивает с PyPI сама, вместе с моделями, и сверяет её сумму.
+  Если PyPI недоступен - положить файлы библиотеки в каталог `lib` рядом с
+  программой.
+* Суммы архивов - в `SHA256SUMS` выпуска.
+  Что архив собран на GitHub из исходников bormo, проверяет
+  `gh attestation verify АРХИВ --repo mbutov/bormotograf`.
+
 <a id="versions"></a>
 
 ### Версии и обновление
@@ -216,7 +256,10 @@ bormo update 0.1.0    # или определённую
     ```
 
 * Не проверять в одном запуске - переменная `BORMO_NO_UPDATE_CHECK=1`.
-* `bormo update` ставит пакет с PyPI через uv.
+* [Готовую программу](#install-program) `bormo update` заменяет на месте:
+  скачивает архив выпуска, сверяет сумму, пробует запустить новую программу.
+  Если что-то не вышло, остаётся прежняя.
+* Остальное - про установку через uv: `bormo update` ставит пакет с PyPI.
   Если Silero уже стоит, он остаётся и после обновления.
   Перед установкой `bormo update` останавливает [фоновый процесс](#say-server).
   В Windows запущенный `bormo.exe` нельзя заменить,
@@ -2041,6 +2084,8 @@ uv sync
   запуск от имени приложения "Бормотограф".
   Исполняемый файл лежит в пакете `bormotograf_native`, а не среди команд
   окружения: туда его переносит `native/build_native.py`.
+  Он же - [готовая программа](#install-program): архивы для выпуска собирает из
+  пакетов `native/archive.py`.
   Тесты - `cargo test` в `native/`.
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.

@@ -77,12 +77,17 @@ pub struct Output {
 
 /// Выполнить команду с input на входе не дольше timeout; Err - не запустилась или не закончила.
 pub fn output(line: &[String], input: Vec<u8>, timeout: Duration) -> Result<Output, String> {
-    let mut child = command(line)?
+    answer(&mut command(line)?, input, timeout)
+}
+
+/// То же, но команда уже приготовлена.
+pub fn answer(command: &mut Command, input: Vec<u8>, timeout: Duration) -> Result<Output, String> {
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("{}: {e}", line[0]))?;
+        .map_err(|e| format!("{}: {e}", command.get_program().to_string_lossy()))?;
     if let Some(mut pipe) = child.stdin.take() {
         std::thread::spawn(move || pipe.write_all(&input)); // не дочитала - скажет её код
     }

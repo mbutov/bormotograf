@@ -192,17 +192,21 @@ fn age(path: &Path) -> Option<Duration> {
     path.metadata().ok()?.modified().ok()?.elapsed().ok()
 }
 
-/// Распаковать, не выходя из каталога target; ссылок и устройств в архивах моделей не бывает.
 fn unpack(archive: &Path, target: &Path) -> std::io::Result<()> {
     let packed = std::io::BufReader::new(File::open(archive)?);
-    let mut entries = tar::Archive::new(bzip2::bufread::MultiBzDecoder::new(packed));
+    untar(bzip2::bufread::MultiBzDecoder::new(packed), target)
+}
+
+/// Распаковать, не выходя из каталога target; ссылок и устройств в архивах bormo и моделей не бывает.
+pub fn untar(archive: impl std::io::Read, target: &Path) -> std::io::Result<()> {
+    let mut entries = tar::Archive::new(archive);
     for entry in entries.entries()? {
         let mut entry = entry?;
         let kind = entry.header().entry_type();
         if !(kind.is_file() || kind.is_dir()) || !entry.unpack_in(target)? {
             let name = entry.path()?.display().to_string();
             return Err(std::io::Error::other(format!(
-                "архив модели с недопустимым элементом {name}"
+                "архив с недопустимым элементом {name}"
             )));
         }
     }

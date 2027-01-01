@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 pub use catalog::HubModel;
 pub use place::{home, hub_cache, journals, offline};
+pub use store::{Staging, untar};
 
 use catalog::{Catalog, Packed, Voice};
 use store::Store;
