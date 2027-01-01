@@ -41,8 +41,9 @@ const LAST_WORDS_S: f64 = 1.5;
 
 struct Answer {
     start: f64,
-    /// Когда кончился бы, если бы не обрывался.
-    planned: f64,
+    /// До этого момента поддакивание - не ответ на сказанное: у оборванного ответа, который ещё
+    /// продолжится, конца нет.
+    nods_until: f64,
     sound: Arc<[f32]>,
     text: Vec<char>,
     is_interrupted: bool,
@@ -65,9 +66,12 @@ impl Said {
         let mut answers = lock(&self.answers);
         let answers = answers.entry(host.map(str::to_owned)).or_default();
         let text = text.chars().collect();
+        for answer in answers.iter_mut() {
+            answer.nods_until = answer.nods_until.min(start); // продолжился или сменился другим
+        }
         answers.push(Answer {
             start,
-            planned: start + sound.len() as f64 / RATE,
+            nods_until: start + sound.len() as f64 / RATE - LAST_WORDS_S,
             sound,
             text,
             is_interrupted: false,
@@ -99,6 +103,7 @@ impl Said {
                 let letters = answer.text.len() * keep / answer.sound.len().max(1);
                 answer.text.truncate(letters);
                 answer.sound = answer.sound[..keep].into();
+                answer.nods_until = f64::INFINITY;
             }
         }
     }
@@ -108,7 +113,8 @@ impl Said {
         let mut answers = lock(&self.answers);
         let answers = answers.get_mut(&host.map(str::to_owned));
         for answer in answers.into_iter().flatten() {
-            answer.planned = answer.start + answer.length();
+            let end = answer.start + answer.length() - LAST_WORDS_S;
+            answer.nods_until = answer.nods_until.min(end);
         }
     }
 
@@ -116,7 +122,7 @@ impl Said {
     pub fn is_during(&self, host: Option<&str>, t: f64) -> bool {
         let answers = lock(&self.answers);
         let mut answers = answers.get(&host.map(str::to_owned)).into_iter().flatten();
-        answers.any(|answer| (answer.start..answer.planned - LAST_WORDS_S).contains(&t))
+        answers.any(|answer| (answer.start..answer.nods_until).contains(&t))
     }
 
     /// Что говорил агент, пока звучала фраза: из ответов, на которые она хотя бы наполовину пришлась.
@@ -365,9 +371,13 @@ mod tests {
         assert!(said.is_during(None, t + 3.0) && !said.is_during(None, t - 0.1));
         assert!(!said.is_during(None, t + 9.0)); // отвечает на последние слова
         said.cut(None, t + 2.0);
-        assert!(said.is_during(None, t + 3.0)); // ответ ещё продолжится
+        assert!(said.is_during(None, t + 9.0)); // ответ ещё продолжится
+        said.add(None, t + 12.0, silence(8.0), "");
+        assert!(said.is_during(None, t + 11.9) && said.is_during(None, t + 15.0));
+        assert!(!said.is_during(None, t + 19.0));
+        said.cut(None, t + 14.0);
         said.ended(None);
-        assert!(!said.is_during(None, t + 3.0));
+        assert!(!said.is_during(None, t + 15.0));
     }
 
     #[test]

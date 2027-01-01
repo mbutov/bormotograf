@@ -88,10 +88,10 @@ class SpeakingTest(unittest.TestCase):
         self.assertEqual(answer(self.say(serve, level(0.1, 0.3))), PLAYED)
         self.assertEqual(heard.phrases(), [])
 
-    def interrupted_at(self, second, length_s=0.6, **env):
-        """Ответ на 6 с, в котором на second-й секунде слышен звук: подписчик, итог и сыгранное, с."""
+    def interrupted_at(self, *seconds, length_s=0.6, **env):
+        """Ответ на 6 с, в котором на этих секундах слышен звук: подписчик, итог и сыгранное, с."""
         serve = Daemon(self, env=env)
-        serve.play({"mic": bursts([second], 9.0, length_s=length_s)}, 3.0)
+        serve.play({"mic": bursts(seconds, seconds[-1] + 7, length_s=length_s)}, 3.0)
         heard = serve.listen("mic", interrupt=True)
         said = answer(self.say(serve, level(0.1, 6)))
         return heard, said, len(serve.devices.played("out")) / R
@@ -112,9 +112,15 @@ class SpeakingTest(unittest.TestCase):
         (nod,) = heard.phrases()
         self.assertEqual((nod["text"], nod["aside"]), ("Угу.", True))
 
+    def test_nods_in_pause_do_not_end_answer(self):
+        """Ещё одно "угу", пока оборванный ответ молчит, - тоже поддакивание."""
+        heard, said, _ = self.interrupted_at(3.7, 5.0, **{fakemodels.SAID: "Угу."})
+        self.assertEqual(said, PLAYED)
+        self.assertEqual({phrase.get("aside") for phrase in heard.phrases()}, {True})
+
     def test_short_stop_ends_answer(self):
         """"Стоп" короче, чем нужно перебиванию: ответ обрывает сама фраза."""
-        heard, said, played = self.interrupted_at(2.0, 0.3, **{fakemodels.SAID: "Стоп."})
+        heard, said, played = self.interrupted_at(2.0, length_s=0.3, **{fakemodels.SAID: "Стоп."})
         self.assertEqual(said, INTERRUPTED)
         self.assertLess(played, 5.0)
         self.assertNotIn("aside", heard.phrases()[0])

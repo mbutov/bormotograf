@@ -65,7 +65,7 @@ class PhrasesTest(Listening):
         for options, told in (((), "перебил"), (("--no-interrupt",), "")):
             with self.subTest(options=options):
                 self.listen("chat", "--pause", "0", *options, count=1)
-                said = self.bormo.ok("say", "а" * 60)
+                said = self.bormo.ok("say", "а" * 100)  # 5 с: фраза придётся и на середину ответа
                 self.assertIn(told, said) if told else self.assertEqual(said, "")
 
     def test_answer_to_old_line(self):
@@ -85,8 +85,9 @@ class PhrasesTest(Listening):
 
     def test_nod_marked(self):
         """Поддакивание посреди ответа - строка с пометкой (#291)."""
+        self.mic = bursts(list(np.arange(3.0, SECONDS - 1, 6.0)), SECONDS)
         process, _ = self.listen("chat", "--pause", "0", count=1, **{fakemodels.SAID: "Угу."})
-        self.assertEqual(self.bormo.ok("say", "а" * 80), "")
+        self.assertEqual(self.bormo.ok("say", "а" * 200), "")  # 10 с: "угу" придётся не под самый конец
         lines = [process.stdout.readline() for _ in range(3)]
         self.assertTrue(any(re.fullmatch(r"\[\d\d:\d\d:\d\d поверх ответа\] Угу\.\n", line) for line in lines), lines)
 

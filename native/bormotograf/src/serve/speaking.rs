@@ -280,7 +280,8 @@ fn resume_at(sound: &Sound, played: f64) -> usize {
     let at = |seconds: f64| (seconds.max(0.0) * f64::from(sound.rate)) as usize;
     let size = at(QUIET_S).max(1);
     let last = at(played - STEP_BACK_S.start).min(sound.samples.len().saturating_sub(size));
-    let first = at(played - STEP_BACK_S.end).min(last);
+    // отступать не больше чем на половину: иначе частые "угу" не дали бы ответу продвинуться
+    let first = at(played - STEP_BACK_S.end.min(played / 2.0)).min(last);
     let loudness = |from: usize| -> f32 {
         sound.samples[from..from + size]
             .iter()
@@ -290,13 +291,7 @@ fn resume_at(sound: &Sound, played: f64) -> usize {
     let places = (first..=last).step_by((size / 4).max(1));
     places
         .min_by(|a, b| loudness(*a).total_cmp(&loudness(*b)))
-        .map_or(0, |quiet| {
-            if first == 0 && played < STEP_BACK_S.end {
-                0
-            } else {
-                quiet
-            }
-        })
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -314,7 +309,8 @@ mod tests {
         let from = resume_at(&sound, 3.0);
         assert!((33600..35200).contains(&from), "{from}");
         assert_eq!(resume_at(&sound, 0.0), 0);
-        assert_eq!(resume_at(&sound, 1.0), 0); // только начал - с начала
+        assert_eq!(resume_at(&sound, 0.2), 0); // только начал - с начала
+        assert!(resume_at(&sound, 1.4) >= 11200); // продвинулся хотя бы на половину
         assert!(resume_at(&sound, 60.0) < 16000 * 4);
     }
 }
