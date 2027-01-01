@@ -128,6 +128,7 @@ class SpeakingTest(unittest.TestCase):
         heard, said, played = self.interrupted_at(2.0, length_s=0.3, **{fakemodels.SAID: "Стоп."})
         self.assertEqual(said, INTERRUPTED)
         self.assertLess(played, 5.0)
+        heard.wait(1)  # фраза приходит сразу после того, как оборвала ответ
         self.assertNotIn("aside", heard.phrases()[0])
 
     def test_unseen_line_replaces_answer(self):
