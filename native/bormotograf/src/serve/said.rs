@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::{RATE, lock};
 use crate::stream::now;
+use crate::text;
 
 /// Сыгранное помнить столько.
 const KEEP_S: f64 = 120.0;
@@ -17,15 +18,29 @@ const TAIL_S: f64 = 0.5;
 const MARGIN_S: f64 = 1.0;
 /// Столько слов фразы микрофона из слов агента - это его голос.
 const REPEAT_SHARE: f64 = 0.6;
+/// В длинной фразе хватает и такой доли: столько слов агента разом пользователь не повторит.
+const LONG_SHARE: f64 = 0.5;
+const LONG: usize = 8;
 /// Искажённое эхо: слово агента с другим окончанием ("готова" - "готово" 0,83).
 const SIMILAR: f64 = 0.8;
 /// Короткие слова ("да", "нет", "так") - только точно.
 const SIMILAR_MIN: usize = 4;
+/// Числительное в другом падеже: окончание не длиннее, а общее начало не короче стольких букв
+/// ("пятая" - "пятую", но не "три" - "тридцать"). Короткие ("три", "сто") - только точно:
+/// "три" - начало и у "триста".
+const NUMBER_ENDING: usize = 3;
+const NUMBER_STEM: usize = 3;
+/// Фраза началась вместе с ответом, с: отозваться на него человек так быстро не успевает. Раньше ответа -
+/// потому что нарезчик берёт в фразу и звук до речи.
+const OPENING_S: std::ops::Range<f64> = -0.5..0.6;
+/// Эхо кончается не позже чем через столько после ответа: отзвук и тишина в конце фразы.
+const OPENING_TAIL_S: f64 = 1.0;
 
 struct Answer {
     start: f64,
     sound: Arc<[f32]>,
     text: Vec<char>,
+    is_interrupted: bool,
 }
 
 impl Answer {
@@ -45,7 +60,12 @@ impl Said {
         let mut answers = lock(&self.answers);
         let answers = answers.entry(host.map(str::to_owned)).or_default();
         let text = text.chars().collect();
-        answers.push(Answer { start, sound, text });
+        answers.push(Answer {
+            start,
+            sound,
+            text,
+            is_interrupted: false,
+        });
         answers.retain(|answer| answer.start + answer.length() >= now() - KEEP_S);
     }
 
@@ -99,6 +119,34 @@ impl Said {
         }
         parts.join(" ")
     }
+
+    /// Пользователь перебил ответ в момент t. Отметить сразу, а не когда звук смолкнет (cut): фраза, которой
+    /// перебили, на медленной машине приходит раньше.
+    pub fn interrupted(&self, host: Option<&str>, t: f64) {
+        let mut answers = lock(&self.answers);
+        let answers = answers.get_mut(&host.map(str::to_owned));
+        let last = answers.and_then(|answers| answers.iter_mut().rfind(|answer| answer.start <= t));
+        if let Some(answer) = last {
+            answer.is_interrupted = true;
+        }
+    }
+
+    /// Фраза - эхо начала ответа (#286): началась вместе с ним, кончилась не позже него, а ответ никто
+    /// не перебил.
+    ///
+    /// Подавитель в эту секунду ещё не подстроился, и слова искажены до неузнаваемости: "тесты прошли" -
+    /// "сейчас посмотрю". Годится, только если ответ можно перебить: иначе он не оборван и тогда, когда
+    /// пользователь говорил.
+    pub fn is_opening(&self, host: Option<&str>, start: f64, end: f64) -> bool {
+        let answers = lock(&self.answers);
+        let mut answers = answers.get(&host.map(str::to_owned)).into_iter().flatten();
+        answers.any(|answer| {
+            let answer_end = answer.start + answer.length();
+            !answer.is_interrupted
+                && OPENING_S.contains(&(start - answer.start))
+                && end <= answer_end + OPENING_TAIL_S
+        })
+    }
 }
 
 /// Буквы first..last, крайние слова - целиком.
@@ -115,19 +163,64 @@ fn whole_words(text: &[char], first: usize, last: usize) -> String {
 }
 
 /// Фраза почти целиком из слов агента: его голос, прошедший мимо подавителя.
+///
+/// Число распознаватель пишет цифрами, а в ответе оно словами, или наоборот (#283): ответ
+/// известен и так, как написан, и так, как прочитан.
 pub fn repeats(phrase: &str, said: &str) -> bool {
     let phrase = words(phrase);
-    let known: HashSet<Vec<char>> = words(said).into_iter().collect();
-    let repeated = phrase.iter().filter(|word| is_known(word, &known)).count();
-    !phrase.is_empty() && !known.is_empty() && repeated as f64 >= REPEAT_SHARE * phrase.len() as f64
+    let known: HashSet<Vec<char>> = [words(said), words(&text::for_piper(said))]
+        .concat()
+        .into_iter()
+        .collect();
+    let is_repeated = |word: &&Vec<char>| is_known(word, &known) || is_known_number(word, &known);
+    let repeated = phrase.iter().filter(is_repeated).count();
+    let share = if phrase.len() < LONG {
+        REPEAT_SHARE
+    } else {
+        LONG_SHARE
+    };
+    !phrase.is_empty() && !known.is_empty() && repeated as f64 >= share * phrase.len() as f64
 }
 
+/// Слова текста; число с окончанием ("145-я") - одно слово.
 fn words(text: &str) -> Vec<Vec<char>> {
-    let text = text.to_lowercase().replace('ё', "е");
-    text.split(|letter: char| !letter.is_alphanumeric() && letter != '_')
-        .filter(|word| !word.is_empty())
-        .map(|word| word.chars().collect())
-        .collect()
+    let letters: Vec<char> = text.to_lowercase().replace('ё', "е").chars().collect();
+    let is_ending = |at: usize| {
+        let near = |at: Option<usize>| at.and_then(|at| letters.get(at));
+        letters[at] == '-'
+            && near(at.checked_sub(1)).is_some_and(char::is_ascii_digit)
+            && near(Some(at + 1)).is_some_and(|letter| letter.is_alphabetic())
+    };
+    let is_letter =
+        |at: usize| letters[at].is_alphanumeric() || letters[at] == '_' || is_ending(at);
+    let mut found = vec![Vec::new()];
+    for (at, letter) in letters.iter().enumerate() {
+        match (is_letter(at), found.last_mut()) {
+            (true, Some(word)) => word.push(*letter),
+            _ => found.push(Vec::new()),
+        }
+    }
+    found.retain(|word| !word.is_empty());
+    found
+}
+
+/// Число цифрами, все слова которого агент сказал; окончание у него бывает другим ("145-я" -
+/// "сто сорок пятую").
+fn is_known_number(word: &[char], known: &HashSet<Vec<char>>) -> bool {
+    if !word.first().is_some_and(char::is_ascii_digit) {
+        return false;
+    }
+    let read = words(&text::for_piper(&word.iter().collect::<String>()));
+    let is_said = |word: &Vec<char>| {
+        known.contains(word) || known.iter().any(|other| is_same_number(word, other))
+    };
+    !read.is_empty() && read.iter().all(is_said)
+}
+
+fn is_same_number(a: &[char], b: &[char]) -> bool {
+    let stem = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+    let is_long = a.len().min(b.len()) > NUMBER_STEM;
+    is_long && stem >= NUMBER_STEM && a.len().max(b.len()) - stem <= NUMBER_ENDING
 }
 
 /// Слово агента и в искажённом эхе: распознаватель меняет окончания. Длинное - похоже не меньше
@@ -192,6 +285,48 @@ mod tests {
         // а ответ пользователя словами агента - не эхо
         assert!(!repeats("Да, сделай отчёт", "Сделать отчёт за неделю?"));
         assert!(!repeats("Нет", "Нету данных.")); // короткие слова - только точно
+    }
+
+    #[test]
+    fn agent_numbers_recognized() {
+        let answer = "Принято. Следующая, сто сорок четвёртая. Если ключи";
+        assert!(repeats("Принято следующая - 144-я.", answer));
+        assert!(repeats("Следующая 144-ю", answer));
+        assert!(!repeats("144-я, исправляем", answer)); // ответ пользователя
+        assert!(!repeats("Следующая 145-я", answer));
+        assert!(repeats("сто сорок четвёртая", "Готова #144-я"));
+        for user in ["3", "30", "5", "60"] {
+            let answer = "Осталось триста тридцать два теста, пятнадцать и шесть.";
+            assert_eq!(repeats(user, answer), user == "30", "{user}");
+        }
+        let answer = "Следующая, сто сорок пятая. Свой копировщик регистрирует объект, а его поля \
+                      заполняет позже, отложенной задачей.";
+        let echo = "Ещё 145-я копировщик регистрирует объект, а его полис выполняет после \
+                    отложенной задачи.";
+        assert!(repeats(echo, answer));
+        assert!(!repeats(
+            "Нет, для 145-й копировщик не трогай, а запиши всё это в документацию",
+            answer
+        ));
+    }
+
+    #[test]
+    fn opening_of_answer() {
+        let (said, t) = (Said::default(), now());
+        said.add(
+            None,
+            t,
+            silence(5.0),
+            "Тесты прошли, осталось обновить документацию.",
+        );
+        assert!(said.is_opening(None, t + 0.2, t + 2.4));
+        assert!(!said.is_opening(None, t + 0.8, t + 2.4)); // пользователь отозвался на ответ
+        assert!(!said.is_opening(None, t + 0.2, t + 7.0)); // говорит дольше ответа
+        assert!(!said.is_opening(Some("laptop"), t + 0.2, t + 2.4));
+        said.cut(None, t + 3.0); // звук оборвался не из-за пользователя
+        assert!(said.is_opening(None, t + 0.2, t + 2.4));
+        said.interrupted(None, t + 1.5);
+        assert!(!said.is_opening(None, t + 0.2, t + 2.4));
     }
 
     #[test]

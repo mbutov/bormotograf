@@ -137,6 +137,8 @@ pub struct Source {
     progress: Progress,
     ear: Mutex<Option<Arc<Ear>>>,
     volume: Mutex<Option<Volume>>,
+    /// Сейчас говорят: фраза началась и ещё не отрезана.
+    speech: AtomicBool,
     stopping: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
@@ -181,6 +183,7 @@ impl Source {
             progress: Progress::new(position),
             ear: Mutex::default(),
             volume: Mutex::default(),
+            speech: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             thread: Mutex::default(),
         }
@@ -387,6 +390,7 @@ impl Source {
             typing: self.key.has("typing"),
             silent_s: if is_mic { SILENT_S } else { 0.0 },
         };
+        self.speech.store(false, SeqCst); // начатую фразу новый разбор услышит сам
         let mut own = lock(&self.ear); // сыгранное агентом - до того, как спросят ещё
         if self.stopping.load(SeqCst) {
             return Ok(None);
@@ -439,11 +443,14 @@ impl Source {
     fn hear(self: &Arc<Self>, event: Event) {
         match event {
             Event::Position { safe } => self.progress.read(safe, &self.path()),
-            Event::Speech(is_speech) => self.hub.speech(&self.key, is_speech),
+            Event::Speech(is_speech) => {
+                self.speech.store(is_speech, SeqCst);
+                self.hub.speech(&self.key, is_speech);
+            }
             Event::Phrase(phrase) => self.cut(phrase),
             Event::Barge(t) => {
                 debug(|| format!("mic: пользователь перебил агента, t={t:.2}"));
-                self.hub.interrupt(self.key.host.as_deref());
+                self.hub.interrupt(self.key.host.as_deref(), t);
             }
             // выключили мы сами на время подсказки (say --mute-mic) - не предупреждать
             Event::Silent(_) if marks::is_muted(&self.hub.home) => {}
@@ -468,6 +475,11 @@ impl Source {
                 phrase,
             });
         }
+    }
+
+    /// Говорят или сказанное ещё распознаётся.
+    pub fn is_busy(&self) -> bool {
+        self.speech.load(SeqCst) || self.progress.is_waiting()
     }
 
     /// Фраза отдана или отброшена.

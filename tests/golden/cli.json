@@ -12,7 +12,9 @@
    "system",
    "off"
   ],
+  "--no-interrupt": [],
   "--out": [],
+  "--pause": [],
   "--raw-mic": [],
   "--ssh": [],
   "--typing": [],

@@ -3,22 +3,47 @@
 use std::fs::File;
 use std::io::Write;
 use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::thoughts::Thoughts;
 use super::{Options, warn};
 use crate::client::{Event, Phrases};
 use crate::entry::Entry;
 use crate::{clock, own, process};
 
 const MIC_GAIN: &str = "BORMO_MIC_GAIN";
+/// Столько тишины после фразы - мысль закончена, если не сказано иначе (--pause).
+const PAUSE_S: f64 = 1.0;
 const GAINS: [&str; 3] = ["auto", "system", "off"];
 /// Команду останавливают, только пока она не печатает: строка есть и в stdout, и в файле.
 static PRINTING: Mutex<()> = Mutex::new(());
+/// Разговор, который ведёт chat: остановили посреди мысли - напечатать, что уже услышано.
+static TALK: Mutex<Option<Talk>> = Mutex::new(None);
+
+struct Talk {
+    thoughts: Thoughts,
+    transcript: Transcript,
+}
+
+impl Talk {
+    /// Напечатать собранную мысль.
+    fn print(&mut self) -> Result<(), String> {
+        match self.thoughts.take() {
+            Some((started, text)) => self.transcript.add(started, None, &text),
+            None => Ok(()),
+        }
+    }
+}
 
 /// Ctrl+C и TERM - обычный конец `chat` и `live`.
 pub fn exit_when_stopped() {
     process::on_stop(|| {
+        let mut talk = TALK.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(talk) = talk.as_mut() {
+            let _ = talk.print(); // читателя уже может не быть
+        }
         let _printing = PRINTING.lock().unwrap_or_else(PoisonError::into_inner);
         std::process::exit(0);
     });
@@ -31,19 +56,49 @@ pub fn chat(entry: &'static Entry, options: Options) -> Result<(), String> {
         own::ask(&["model", "speakers"]).map(drop)?;
     }
     let mut request = request(&["mic"], options)?;
-    request["interrupt"] = options.is_set("interrupt").into();
+    let pause = options.number("pause").unwrap_or(PAUSE_S);
+    let pause = Duration::try_from_secs_f64(pause)
+        .map_err(|_| format!("--pause {pause}: сколько секунд тишины ждать, 0 - нисколько"))?;
+    let is_speech_shown = options.is_set("speech_events");
+    request["interrupt"] = (!options.is_set("no_interrupt")).into();
     request["voice"] = voice.into();
-    request["speech"] = options.is_set("speech_events").into();
-    let mut transcript = Transcript::new(options.text("out"))?;
+    request["speech"] = (is_speech_shown || !pause.is_zero()).into();
+    let transcript = Transcript::new(options.text("out"))?;
     let mut phrases = Phrases::subscribe(entry, request)?;
     let given = options.text("ssh").or(options.text("mic"));
     let name = phrases.name("mic").or(given).unwrap_or("микрофон");
     warn(&format!("слушаю: {name}"));
+    let talk = || TALK.lock().unwrap_or_else(PoisonError::into_inner);
+    *talk() = Some(Talk {
+        thoughts: Thoughts::new(pause, Instant::now()),
+        transcript,
+    });
     loop {
-        match phrases.next()? {
-            Event::Speech(true) => warn("речь"),
-            Event::Speech(false) => warn("тишина"),
-            Event::Phrase { started, text, .. } => transcript.add(started, None, &text)?,
+        let limit = talk()
+            .as_ref()
+            .and_then(|talk| talk.thoughts.wait(Instant::now()));
+        let event = phrases.next(limit)?;
+        let mut talk = talk();
+        let Some(talk) = talk.as_mut() else {
+            return Ok(());
+        };
+        match event {
+            Some(Event::Speech(is_speaking)) => {
+                talk.thoughts.speech(is_speaking, Instant::now());
+                if is_speech_shown {
+                    warn(if is_speaking {
+                        "речь"
+                    } else {
+                        "тишина"
+                    });
+                }
+            }
+            Some(Event::Phrase { started, text, .. }) => {
+                if let Some(note) = talk.thoughts.add(started, &text, Instant::now()) {
+                    warn(note);
+                }
+            }
+            None => talk.print()?,
         }
     }
 }
@@ -60,11 +115,11 @@ pub fn live(entry: &'static Entry, options: Options) -> Result<(), String> {
         warn(&format!("{}: {name}", label(source)));
     }
     loop {
-        if let Event::Phrase {
+        if let Some(Event::Phrase {
             started,
             source,
             text,
-        } = phrases.next()?
+        }) = phrases.next(None)?
         {
             transcript.add(started, Some(label(&source)), &text)?;
         }

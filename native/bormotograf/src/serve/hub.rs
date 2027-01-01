@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
@@ -31,11 +32,17 @@ use super::voices::Voice;
 use super::{Limits, RATE, debug, lock, log, random_name};
 use crate::answer::marks;
 use crate::personal::SAID;
+use crate::stream::now;
 
 /// Перебили: звук здесь смолкает не позже (буфер устройства выбрасывается).
 const STOP_HERE_S: f64 = 0.2;
 /// А на другой машине - не позже чем через столько: ещё и сеть.
 const STOP_THERE_S: f64 = 0.5;
+
+/// Не дольше столько ответ ждёт, пока пользователь договорит: шум принимается за речь и не
+/// кончается, а длинная речь приходит фразами раньше.
+const TURN_S: f64 = 10.0;
+const TURN_STEP: Duration = Duration::from_millis(20);
 
 /// Что просит клиент.
 #[derive(Default)]
@@ -69,6 +76,7 @@ struct Subscription {
 struct Listener {
     client: Arc<Subscriber>,
     asr: Option<String>,
+    interrupt: bool,
     voice: Option<Arc<Voice>>,
 }
 
@@ -103,6 +111,8 @@ pub struct Hub {
     playing: Arc<Playing>,
     state: Mutex<State>,
     phrases: Sender<Cut>,
+    /// Когда агент, которого можно перебить, получил последнюю фразу пользователя, по машинам.
+    heard: Mutex<HashMap<Option<String>, f64>>,
 }
 
 impl Hub {
@@ -125,6 +135,7 @@ impl Hub {
             playing,
             state: Mutex::default(),
             phrases,
+            heard: Mutex::default(),
         });
         let own = Arc::clone(&hub);
         std::thread::spawn(move || own.recognize_all(&cut));
@@ -364,12 +375,35 @@ impl Hub {
         }
     }
 
-    /// Пользователь на машине host перебил агента: ответу - замолчать.
+    /// Пользователь на машине host перебил агента в момент t: ответу - замолчать.
     ///
     /// Образец голоса агента обрежет stopped, когда звук на самом деле смолкнет: иначе хвост ответа
     /// остался бы в микрофоне невычтенным.
-    pub fn interrupt(&self, host: Option<&str>) {
+    pub fn interrupt(&self, host: Option<&str>, t: f64) {
+        self.said.interrupted(host, t);
         self.playing.interrupt(host);
+    }
+
+    /// Перед ответом на машине host: дождаться, пока пользователь договорит (#281). false - он сказал
+    /// фразу, которой агент, готовя этот ответ, ещё не знал.
+    ///
+    /// Только если агента можно перебить: иначе сказанное поверх ответа и так отбрасывается.
+    pub fn wait_turn(&self, host: Option<&str>, is_gone: impl Fn() -> bool) -> bool {
+        let began = now();
+        let is_heard = || {
+            let heard = lock(&self.heard);
+            heard
+                .get(&host.map(str::to_owned))
+                .is_some_and(|at| *at >= began)
+        };
+        let is_busy = || {
+            let mut mics = self.mics_of(host).into_iter();
+            mics.any(|mic| mic.is_busy() && self.is_interrupted_by(&mic.key))
+        };
+        while is_busy() && !is_heard() && !is_gone() && now() - began < TURN_S {
+            std::thread::sleep(TURN_STEP);
+        }
+        !is_heard()
     }
 
     /// Агент начал играть ответ на машине host: образец - её микрофонам.
@@ -449,6 +483,13 @@ impl Hub {
         if self.is_only_recorded(&source.key) {
             return Ok(());
         }
+        if kind == Kind::Mic
+            && self.is_interrupted_by(&source.key)
+            && self.said.is_opening(host, start, end)
+        {
+            debug(|| format!("mic: фраза с {start:.2} - начало ответа агента, отброшена"));
+            return Ok(());
+        }
         let text = self.engines.recognize(&phrase.sound, None)?;
         if kind == Kind::Mic && repeats(&text, &self.said.text(host, start, end)) {
             debug(|| format!("mic: слова агента, отброшена, {SAID}{text}"));
@@ -500,6 +541,7 @@ impl Hub {
         let listeners = listeners.map(|subscription| Listener {
             client: Arc::clone(&subscription.client),
             asr: subscription.asr.clone(),
+            interrupt: subscription.interrupt,
             voice: subscription.voice.clone(),
         });
         listeners.collect()
@@ -531,6 +573,9 @@ impl Hub {
             let text = &texts[&listener.asr];
             if !text.is_empty() {
                 listener.client.send(event(cut, text));
+                if listener.interrupt && cut.source.key.kind == Kind::Mic {
+                    lock(&self.heard).insert(cut.source.key.host.clone(), now());
+                }
             }
         }
         debug(|| {

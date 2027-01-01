@@ -25,7 +25,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 pub use call::Trouble;
-pub use follow::{Event, Phrases};
+pub use follow::{Event, Phrases, SPEECH_STUCK};
 
 use call::Info;
 use private::Private;

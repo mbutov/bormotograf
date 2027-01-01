@@ -142,6 +142,7 @@ dependencies = [
  "ogg",
  "opusic-sys",
  "pulseaudio",
+ "realfft",
  "rmcp",
  "rtrb",
  "rubato",

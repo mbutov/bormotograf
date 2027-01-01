@@ -57,6 +57,11 @@ impl State {
 }
 
 impl Progress {
+    /// Есть отрезанные, но ещё не отданные фразы.
+    pub fn is_waiting(&self) -> bool {
+        !lock(&self.state).waiting.is_empty()
+    }
+
     pub fn new(position: u64) -> Self {
         Self {
             state: Mutex::new(State {

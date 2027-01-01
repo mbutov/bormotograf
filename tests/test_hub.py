@@ -266,9 +266,9 @@ class EchoTest(unittest.TestCase):
             {"out": True, "agent_on_out": False},  # say играет на другом устройстве: эхо агента - не перебивание
             {"canceller": 3},  # эхо, которое подавитель не срезал: микрофон не громче ожидаемого эха (#92)
         )
-        for options, said, _ in self.agent_echoes(*scenarios, interrupt=True, agent_s=4.0):
+        for options, said, phrases in self.agent_echoes(*scenarios, interrupt=True, agent_s=4.0):
             with self.subTest(**options):
-                self.assertEqual(said, {"ok": True})
+                self.assertEqual((said, phrases), ({"ok": True}, []))
 
     def test_user_interrupts_agent(self):
         scenarios = {}, {"coupling": 0.0066, "user_level": 0.021}, {"out": True}, {"canceller": 3}

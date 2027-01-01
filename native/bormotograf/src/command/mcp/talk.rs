@@ -46,7 +46,7 @@ impl Server {
         Ok(match (out, answer.trim()) {
             (Some(out), _) => format!("записано в {}", out.display()),
             (None, "") => "сказано".into(),
-            (None, answer) => answer.into(), // перебили (listen с interrupt) - так и скажет
+            (None, answer) => answer.into(), // перебили посреди listen - так и скажет
         })
     }
 
@@ -78,8 +78,8 @@ impl Server {
     /// Открытый микрофон с этими параметрами; другой открытый - закрыть.
     fn listener(&self, given: &Arguments) -> Result<Arc<Stream>, Refusal> {
         let mut options = given.options(&["voice"]);
-        if given.is_set("interrupt") {
-            options.push("--interrupt".into());
+        if !given.is_set("interrupt") {
+            options.push("--no-interrupt".into());
         }
         let mic = given.text("mic");
         let mut state = self.open_state()?;
@@ -99,7 +99,8 @@ impl Server {
             return Ok(Arc::clone(&open.stream));
         }
         state.stop_listener();
-        let mut line = vec!["--speech-events".to_owned()];
+        // куски реплики собирает wait_lines: у вызовов listen разный pause
+        let mut line = vec!["--speech-events".to_owned(), "--pause=0".to_owned()];
         line.extend(given.options(&["mic"]));
         line.extend_from_slice(&options);
         let stream = Arc::new(Stream::start(self.entry, "chat", &line)?);

@@ -18,7 +18,8 @@ use crate::{process, silero, text};
 
 /// Подмена моделей в тестах: ставить torch незачем.
 const FAKE: &str = "BORMO_TEST_MODELS";
-const INTERRUPTED: &str = "пользователь перебил: ответ оборван, что он сказал - в bormo chat\n";
+const INTERRUPTED: &str = "пользователь перебил: ответ оборван или не начат, что он сказал - в bormo \
+                           chat\n";
 /// Как часто смотреть, не наша ли очередь.
 const STEP: Duration = Duration::from_millis(100);
 
