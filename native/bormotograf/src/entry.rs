@@ -1,7 +1,8 @@
 //! Откуда запущен bormo: его версия, программа, библиотека и Python, если запустил он (#236, #237).
 //!
 //! Точка входа на Python (src/bormotograf/cli.py) кладёт это в переменную BORMO_ENTRY. Нет её -
-//! программа `bormo` работает сама: версия - своя, библиотека - рядом с ней.
+//! программа `bormo` работает сама: версия - своя, библиотека - рядом с ней, а нет её там -
+//! скачана в каталог моделей.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -9,7 +10,8 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 use sha1::Digest;
 
-use crate::disk;
+use crate::fetch::Failure;
+use crate::{disk, models};
 
 pub const VARIABLE: &str = "BORMO_ENTRY";
 /// Модуль Python - точка входа команды bormo.
@@ -83,19 +85,16 @@ impl Entry {
         })
     }
 
-    /// Библиотека sherpa-onnx: ею считают модели.
-    pub fn library(&self) -> Result<&Path, String> {
-        self.library.as_deref().ok_or_else(|| match self.python {
-            Some(_) => "нет библиотеки sherpa-onnx (пакет sherpa-onnx-core): переустановите \
-                        bormotograf"
-                .into(),
-            None => format!(
-                "нет библиотеки sherpa-onnx: {LIBRARY} ожидалась в {}",
-                library_places(&disk::resolved(&self.program))
-                    .map(|place| place.display().to_string())
-                    .join(" или ")
-            ),
-        })
+    /// Библиотека sherpa-onnx: ею считают модели. Программа без Python её скачает.
+    pub fn library(&self) -> Result<PathBuf, Failure> {
+        match (&self.library, &self.python) {
+            (Some(library), _) => Ok(library.clone()),
+            (None, Some(_)) => Err(Failure::Refused(
+                "нет библиотеки sherpa-onnx (пакет sherpa-onnx-core): переустановите bormotograf"
+                    .into(),
+            )),
+            (None, None) => Ok(models::library()?.join(LIBRARY)),
+        }
     }
 
     /// Команда, которая запускает bormo ещё раз.
@@ -218,7 +217,8 @@ mod tests {
         assert_ne!(entry.runtime(), empty);
         assert_eq!(version(&packages, "torch").as_deref(), Some("2.9"));
         assert_eq!(version(&packages, "tor"), None);
-        assert!(entry.library().unwrap_err().contains("переустановите"));
+        let problem = entry.library().unwrap_err().reason();
+        assert!(problem.contains("переустановите"));
         assert_eq!(entry.command_line(), ["py", "-P", "-m", "bormotograf.cli"]);
         std::fs::remove_dir_all(packages).unwrap();
     }
@@ -253,7 +253,6 @@ mod tests {
         assert_eq!(entry.runtime(), before);
         std::fs::write(&program, "22").unwrap();
         assert_ne!(entry.runtime(), before);
-        assert!(entry.library().unwrap_err().contains(LIBRARY));
         assert_eq!(entry.command_line(), [program.to_string_lossy()]);
         std::fs::remove_dir_all(folder).unwrap();
     }

@@ -71,6 +71,10 @@ pub struct Catalog {
     /// Детектор речи: этой версии на Hugging Face нет, а пороги подобраны под неё.
     pub vad: WebFile,
     pub silero: WebFile,
+    /// Пакеты с библиотекой sherpa-onnx, по системе и процессору ("linux-x86_64"): те же, что в
+    /// uv.lock. Программе без Python больше неоткуда её взять (#237).
+    #[serde(default)]
+    pub library: BTreeMap<String, WebFile>,
 }
 
 impl Voice {
@@ -108,6 +112,7 @@ mod tests {
             &catalog.vad,
             &catalog.silero,
         ];
+        files.extend(catalog.library.values());
         for model in catalog.asr.values() {
             hubs.push(&model.hub);
             files.push(&model.archive);

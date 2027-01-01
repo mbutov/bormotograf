@@ -12,14 +12,75 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::PACKAGE;
-use crate::command::agents::skill::{Installed, Packaged};
+use crate::command::agents::skill::{self, Installed, Packaged};
+use crate::entry::Entry;
 use crate::uv::Uv;
+use crate::version::Version;
 use crate::{process, terminal, terminal::print};
 
 const CHANGES: &str = "https://mbutov.github.io/bormotograf/changes/";
 /// Обновить подключения к агентам: дольше не ждать.
 const AGENTS: Duration = Duration::from_secs(600);
 const BORMO: &str = if cfg!(windows) { "bormo.exe" } else { "bormo" };
+
+/// Что сделать после установки.
+#[derive(Deserialize, Serialize)]
+pub struct Following {
+    /// Обновить подключения к агентам.
+    has_agents: bool,
+    /// Откат: копии скилла новее поставленной версии и правили ли каждую. Решено до установки: в
+    /// старом пакете нет отпечатков более новых выпусков (#176).
+    newer: Vec<(Installed, bool)>,
+}
+
+impl Following {
+    pub fn new(entry: &Entry, target: &str, has_agents: bool) -> Self {
+        let is_older = Version::parse(target) < Version::parse(&entry.version);
+        let newer = match has_agents && is_older {
+            true => skill::newer(target, Packaged::of(entry).as_ref()),
+            false => Vec::new(),
+        };
+        Self { has_agents, newer }
+    }
+}
+
+/// Сказать, что версия target поставлена, и обновить подключения к агентам её программой bormo;
+/// packaged - её скилл.
+pub fn follow(
+    following: &Following,
+    target: &str,
+    bormo: Option<&Path>,
+    packaged: impl FnOnce() -> Option<Packaged>,
+) {
+    print(&format!(
+        "готово: {PACKAGE} {target}, что нового - {CHANGES}\n"
+    ));
+    if following.has_agents
+        && let Some(bormo) = bormo
+        && let Err(reason) = update_agents(bormo)
+    {
+        terminal::note(&format!(
+            "подключения к агентам не обновлены ({reason}): bormo agents --update"
+        ));
+    }
+    if !following.newer.is_empty() {
+        replace_newer(&following.newer, target, packaged().as_ref());
+    }
+}
+
+/// Откат: копии скилла новее поставленной версии - её скиллом. Сама она более новых копий не
+/// трогает, а поправить её нельзя.
+fn replace_newer(newer: &[(Installed, bool)], target: &str, packaged: Option<&Packaged>) {
+    for (copy, is_edited) in newer {
+        let line = match packaged {
+            Some(packaged) => copy
+                .replace(&packaged.text, target, *is_edited)
+                .unwrap_or_else(|failure| failure),
+            None => copy.left(target),
+        };
+        print(&(line + "\n"));
+    }
+}
 
 /// Что поставить и что сделать потом.
 #[derive(Deserialize, Serialize)]
@@ -31,30 +92,19 @@ pub struct Job {
     target: String,
     /// Каталог программ uv.
     programs: Option<PathBuf>,
-    /// Обновить подключения к агентам.
-    has_agents: bool,
-    /// Откат: копии скилла новее target и правили ли каждую. Решено до установки: в старом пакете
-    /// нет отпечатков более новых выпусков (#176).
-    newer: Vec<(Installed, bool)>,
+    following: Following,
     /// Процесс update: установка начнётся после его выхода.
     pid: u32,
 }
 
 impl Job {
-    pub fn new(
-        uv: Uv,
-        args: Vec<String>,
-        target: String,
-        has_agents: bool,
-        newer: Vec<(Installed, bool)>,
-    ) -> Self {
+    pub fn new(uv: Uv, args: Vec<String>, target: String, following: Following) -> Self {
         Self {
             programs: uv.programs(),
             uv: uv.0,
             args,
             target,
-            has_agents,
-            newer,
+            following,
             pid: std::process::id(),
         }
     }
@@ -104,38 +154,11 @@ impl Job {
             terminal::note(&format!("uv завершился с кодом {code}, команда: {command}"));
             return Ok(u8::try_from(code).unwrap_or(1));
         }
-        let target = &self.target;
-        print(&format!(
-            "готово: {PACKAGE} {target}, что нового - {CHANGES}\n"
-        ));
-        if self.has_agents
-            && let Some(programs) = &self.programs
-            && let Err(reason) = update_agents(&programs.join(BORMO))
-        {
-            terminal::note(&format!(
-                "подключения к агентам не обновлены ({reason}): bormo agents --update"
-            ));
-        }
-        if !self.newer.is_empty() {
-            self.replace_newer(uv.tools());
-        }
+        let bormo = self.programs.as_ref().map(|folder| folder.join(BORMO));
+        follow(&self.following, &self.target, bormo.as_deref(), || {
+            Packaged::load(&package(&uv.tools()?.join(PACKAGE))?)
+        });
         Ok(0)
-    }
-
-    /// Откат: копии скилла новее поставленной версии - скиллом из её пакета. Сама она более новых
-    /// копий не трогает, а поправить её нельзя.
-    fn replace_newer(&self, tools: Option<PathBuf>) {
-        let package = tools.and_then(|tools| package(&tools.join(PACKAGE)));
-        let packaged = package.and_then(|package| Packaged::load(&package));
-        for (copy, is_edited) in &self.newer {
-            let line = match &packaged {
-                Some(packaged) => copy
-                    .replace(&packaged.text, &self.target, *is_edited)
-                    .unwrap_or_else(|failure| failure),
-                None => copy.left(&self.target),
-            };
-            print(&(line + "\n"));
-        }
     }
 }
 
@@ -145,6 +168,7 @@ fn update_agents(bormo: &Path) -> Result<(), String> {
     let command = command.args(["agents", "--update"]);
     let started = command
         .env("BORMO_NO_UPDATE_CHECK", "1")
+        .env_remove(crate::entry::VARIABLE)
         .stdin(Stdio::null())
         .spawn();
     let mut bormo = started.map_err(|e| e.to_string())?;

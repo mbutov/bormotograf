@@ -1,20 +1,28 @@
 """bormo без Python: одна программа с библиотекой рядом (#237)."""
 
+import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
+import tomllib
 import unittest
+import zipfile
 from pathlib import Path
 
 from commandline import clean_environment
 
 from bormotograf.core import helper
-from tests import fakemodels, standalone
+from tests import fakemodels, hubserver, standalone
 from tests.bormo import Bormo
 
 SKILL = Path(__file__).resolve().parents[1] / "skills" / "bormo" / "SKILL.md"
 TIMEOUT_S = 60
+# загрузка, которую повторяют, сдаётся после пауз в 1, 2, 4 и 8 секунд
+RETRIES_S = 15
+SYSTEMS = [f"{system}-{machine}" for system in ("linux", "macos", "windows") for machine in ("x86_64", "aarch64")]
 
 
 @unittest.skipUnless(helper.path() and helper.library(), "нет помощника bormotograf или sherpa-onnx-core")
@@ -63,12 +71,60 @@ class StandaloneTest(unittest.TestCase):
         self.assertEqual({path.name for path in self.program.parent.iterdir()}, {self.program.name, "lib"})
         self.assertFalse((self.program.parent.parent / "share").exists())
 
-    def test_library_is_missed(self):
+    def test_library_is_downloaded(self):
+        """Рядом с программой библиотеки нет - один раз скачана; подменённая не распаковывается."""
         bare = standalone.unpack(self.home / "bare", has_library=False)
-        problem = self.refused("say", "-o", str(self.home / "a.wav"), "привет", program=bare,
-                               **fakemodels.env())
-        self.assertIn("нет библиотеки sherpa-onnx", problem)
-        self.assertIn(str(Path("bare", "lib")), problem)
+        packed = io.BytesIO()
+        with zipfile.ZipFile(packed, "w") as package:
+            for file in helper.library().parent.iterdir():
+                package.write(file, f"sherpa_onnx/lib/{file.name}")
+        name = "sherpa_onnx_core-1.0-py3-none-any.whl"
+        with hubserver.HubServer({name: packed.getvalue()}) as server:
+            library = {system: hubserver.web(server.url, name, packed.getvalue()) for system in SYSTEMS}
+            catalog = hubserver.catalog(self.home / "catalog.json", library=library)
+            # без фонового процесса: его пришлось бы останавливать
+            env = {**catalog, **fakemodels.env(), "NO_PROXY": "127.0.0.1", "BORMO_NO_SERVER": "1"}
+            say = ("say", "-o", str(self.home / "a.wav"), "привет")
+            server.broken = True
+            self.assertIn("сумма", self.refused(*say, program=bare, **env))
+            self.assertFalse((self.home / "a.wav").exists())
+            server.broken = False
+            self.ok(*say, program=bare, **env)
+            count = len(server.requests)
+            self.ok(*say, program=bare, **env)
+            self.assertEqual(len(server.requests), count)
+        self.assertGreater((self.home / "a.wav").stat().st_size, 1000)
+        found = {path.name for path in (self.home / "models" / name.removesuffix(".whl")).iterdir()}
+        self.assertIn(helper.library().name, found)
+
+    @unittest.skipUnless(sys.platform == "linux", "корневые сертификаты отдельным пакетом - только в Linux")
+    def test_missing_certificates_are_named(self):
+        """Без корневых сертификатов загрузка не повторяется, а ошибка называет пакет (#288)."""
+        bare = standalone.unpack(self.home / "bare", has_library=False)
+        name = "sherpa_onnx_core-1.0-py3-none-any.whl"
+        with hubserver.HubServer({name: b""}) as server:
+            url = server.url.replace("http://", "https://")
+            library = {system: hubserver.web(url, name, b"") for system in SYSTEMS}
+            catalog = hubserver.catalog(self.home / "catalog.json", library=library)
+            env = {**catalog, **fakemodels.env(), "NO_PROXY": "127.0.0.1", "BORMO_NO_SERVER": "1",
+                   "SSL_CERT_FILE": os.devnull, "SSL_CERT_DIR": str(self.home / "нет")}
+            started = time.monotonic()
+            error = self.refused("say", "-o", str(self.home / "a.wav"), "привет", program=bare, **env)
+        self.assertIn("ca-certificates", error)
+        self.assertLess(time.monotonic() - started, RETRIES_S)
+
+    def test_library_is_the_locked_one(self):
+        """Программа скачивает те же пакеты, что закреплены для установки с Python."""
+        root = SKILL.parents[2]
+        catalog = json.loads((root / "native/bormotograf/src/models/catalog.json").read_text(encoding="utf-8"))
+        lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+        core = next(package for package in lock["package"] if package["name"] == "sherpa-onnx-core")
+        locked = {wheel["url"]: wheel["hash"] for wheel in core["wheels"]}
+        self.assertEqual(set(catalog["library"]), set(SYSTEMS))
+        for system, package in catalog["library"].items():
+            with self.subTest(system=system):
+                self.assertEqual(locked.get(package["url"]), f"sha256:{package['sha256']}")
+                self.assertEqual(package["name"], package["url"].rsplit("/", 1)[1])
 
     def test_skill_is_inside(self):
         (self.home / ".claude").mkdir()

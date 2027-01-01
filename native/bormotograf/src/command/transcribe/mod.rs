@@ -19,6 +19,7 @@ use super::{Options, said};
 use crate::client::{Daemon, Trouble as Silence};
 use crate::disk::{self, Temporary};
 use crate::entry::Entry;
+use crate::fetch::Failure;
 use crate::files;
 use crate::process;
 use crate::serve::engines::{Engines, Step};
@@ -221,7 +222,8 @@ impl Work<'_> {
     fn engines(&mut self) -> Result<&Engines, String> {
         if self.engines.is_none() {
             process::lower_priority();
-            let library = self.entry.library()?.to_string_lossy().into_owned();
+            let library = self.entry.library().map_err(Failure::reason)?;
+            let library = library.to_string_lossy().into_owned();
             self.engines = Some(Engines::new(library, Vec::new(), String::new())?);
         }
         self.engines.as_ref().ok_or("нет моделей".into())

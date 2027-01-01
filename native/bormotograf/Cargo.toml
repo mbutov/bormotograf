@@ -44,6 +44,8 @@ sha1 = "0.11.0"
 base64 = "0.23.1"
 # архивы моделей с GitHub: tar.bz2, распаковка на чистом Rust
 bzip2 = "0.6.1"
+# и свои архивы выпусков (#237), tar.gz: тот же распаковщик, что у zip
+flate2 = { version = "1.2.0", default-features = false, features = ["zlib-rs", "runtime_detection"] }
 tar = { version = "0.4.47", default-features = false }
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # MCP-сервер `bormo mcp` (#236): официальный SDK протокола

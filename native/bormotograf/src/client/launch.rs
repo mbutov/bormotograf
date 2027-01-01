@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 use serde_json::json;
 
 use crate::entry::{self, Entry};
+use crate::fetch::Failure;
 use crate::{answer, models, own, process, silero};
 
 /// Без работы процесс выходит через столько минут.
@@ -41,7 +42,8 @@ pub fn idle_minutes(given: Option<f64>) -> Result<f64, String> {
 /// Команда рабочего процесса.
 pub fn worker(entry: &Entry, idle: Option<f64>) -> Result<Vec<String>, String> {
     let silero = json!(silero::program(entry)).to_string();
-    let library = entry.library()?.to_string_lossy();
+    let library = entry.library().map_err(Failure::reason)?;
+    let library = library.to_string_lossy();
     let packages = entry.python.as_ref().map(|python| python.packages.clone());
     let packages = packages.unwrap_or_default();
     let journals = models::journals().map_err(|e| format!("каталог журналов звука: {e}"))?;

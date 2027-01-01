@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 pub use catalog::HubModel;
 pub use place::{home, hub_cache, journals, offline};
+pub use store::{Staging, untar};
 
 use catalog::{Catalog, Packed, Voice};
 use store::Store;
@@ -67,6 +68,16 @@ pub fn get(kind: &str, name: Option<&str>) -> Result<Value, Failure> {
         name: name.map(str::to_owned),
         timeout: crate::fetch::DEFAULT_TIMEOUT,
     })
+}
+
+/// Каталог с библиотекой sherpa-onnx для этой системы; нет его - скачать.
+pub fn library() -> Result<PathBuf, Failure> {
+    let catalog = Catalog::load().map_err(Failure::Refused)?;
+    let system = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let package = catalog.library.get(&system).ok_or_else(|| {
+        Failure::Refused(format!("для {system} нет готовой библиотеки sherpa-onnx"))
+    })?;
+    Store::open(crate::fetch::DEFAULT_TIMEOUT)?.libraries(package)
 }
 
 /// Каталоги моделей и что из них уже есть: ответ команды `model list`.

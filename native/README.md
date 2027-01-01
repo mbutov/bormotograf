@@ -21,7 +21,8 @@
 Исполняемый файл `bormotograf` лежит в пакете `bormotograf_native`, а не среди
 команд окружения: там `bormo` и `bormotograf` - команды самого bormotograf.
 Отдельно не ставится: его ставит `bormotograf` сам.
-Новая версия выходит, только когда он менялся, вместе с bormotograf той же
-версии; следующие выпуски bormotograf ставят её, пока помощник не изменится.
+Выходит вместе с bormotograf, той же версии.
+Он же - готовая программа `bormo` без Python: архивы в
+[выпусках](https://github.com/mbutov/bormotograf/releases).
 Исходники - каталог `native/` репозитория
 [mbutov/bormotograf](https://github.com/mbutov/bormotograf).

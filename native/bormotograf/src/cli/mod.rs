@@ -111,7 +111,10 @@ fn execute(call: &Call) -> Result<ExitCode, String> {
     }
     failure::record_panics(&entry.version, &call.recorded);
     #[cfg(windows)]
-    command::update::install::sweep();
+    {
+        command::update::install::sweep();
+        command::update::archive::sweep();
+    }
     if name != "update" {
         notice::tell(&entry.version, name);
     }

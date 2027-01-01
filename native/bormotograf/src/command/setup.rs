@@ -72,6 +72,9 @@ impl Wanted {
     }
 
     fn fetch(&self, entry: &Entry) -> Result<(), Failure> {
+        if entry.python.is_none() {
+            entry.library()?;
+        }
         for name in &self.recognizers {
             models::get("asr", Some(name))?;
         }

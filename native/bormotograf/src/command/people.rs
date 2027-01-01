@@ -9,6 +9,7 @@ use crate::disk;
 use crate::ear::segmenter::{Heard, Segmenter};
 use crate::ear::{FRAME, RATE};
 use crate::entry::Entry;
+use crate::fetch::Failure;
 use crate::serve::engines::Engines;
 use crate::speakers::records::{self, Voices};
 use crate::speakers::reference::Reference;
@@ -157,7 +158,8 @@ fn add(entry: &Entry, name: &str, path: &Path) -> Result<(), String> {
             "в записи {seconds:.0} с речи, нужно не меньше {ADD_MIN_S:.0} с"
         ));
     }
-    let library = entry.library()?.to_string_lossy().into_owned();
+    let library = entry.library().map_err(Failure::reason)?;
+    let library = library.to_string_lossy().into_owned();
     let engines = Engines::new(library, Vec::new(), String::new())?;
     let print_of_voice = speakers::voice_of(&pieces, |sound| engines.print(sound))?;
     let mut reference = Reference::load()?;

@@ -1,8 +1,10 @@
 //! Бормотограф.app: приложение, которое macOS спрашивает о разрешениях вместо терминала (#110).
 //!
 //! Собирается из этого помощника в ~/Library/Application Support/bormotograf, фоновый процесс и
-//! запись экрана запускаются через него (host.rs). Подпись - ad hoc, своя у каждой сборки: после
-//! обновления помощника macOS спросит заново, поэтому версия в приложении - его, а не bormo.
+//! запись экрана запускаются через него (host.rs). Подпись - ad hoc, и разрешения macOS выдаёт
+//! этой самой сборке: пересобранное приложение она спросит заново. Поэтому у приложения свой номер,
+//! а обновление bormo его не трогает: внутри остаётся помощник, с которым оно собрано, и нужна от
+//! него только команда host (#237).
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,13 @@ const APP: &str = "Бормотограф.app";
 const NAME: &str = "bormotograf";
 const ICON: &[u8] = include_bytes!("../../assets/Bormotograf.icns");
 const SIGN: Duration = Duration::from_secs(60);
+/// Номер приложения. Сменить - собрать его у всех заново, и macOS снова спросит разрешения: только
+/// ради исправления команды host, описания или иконки, со словами об этом в docs/changes.md.
+macro_rules! revision {
+    () => {
+        "1.0"
+    };
+}
 /// LSUIElement - без значка в Dock. Без описания микрофона macOS не даст его вовсе.
 const PLIST: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -39,11 +48,11 @@ const PLIST: &str = concat!(
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>"#,
-    env!("CARGO_PKG_VERSION"),
+    revision!(),
     r#"</string>
 	<key>CFBundleVersion</key>
 	<string>"#,
-    env!("CARGO_PKG_VERSION"),
+    revision!(),
     r#"</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
@@ -78,6 +87,14 @@ pub fn outside() -> Option<&'static Path> {
     built.as_deref()
 }
 
+/// Отпечаток того, что сменилось бы вместе с номером.
+fn digest() -> String {
+    let mut hash = Sha256::new();
+    hash.update(PLIST);
+    hash.update(ICON);
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 struct App {
     helper: PathBuf,
     root: PathBuf,
@@ -90,9 +107,9 @@ impl App {
         Ok(Self { helper, root })
     }
 
-    /// Готовое приложение; его нет или помощник, описание или иконка сменились - собрать.
+    /// Готовое приложение; его нет или сменились номер, описание или иконка - собрать.
     fn built(&self) -> Result<PathBuf, String> {
-        let digest = self.digest()?;
+        let digest = digest();
         if self.is_fresh(&digest) {
             return Ok(self.program());
         }
@@ -122,15 +139,6 @@ impl App {
     /// Не внутри приложения: лишний файл ломает подпись.
     fn stamp(&self) -> PathBuf {
         self.root.join(format!("{APP}.sha256"))
-    }
-
-    fn digest(&self) -> Result<String, String> {
-        let helper = std::fs::read(&self.helper).map_err(|e| e.to_string())?;
-        let mut hash = Sha256::new();
-        hash.update(helper);
-        hash.update(PLIST);
-        hash.update(ICON);
-        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
     }
 
     fn is_fresh(&self, digest: &str) -> bool {
@@ -192,27 +200,31 @@ mod tests {
     use crate::disk::tests::temp_dir;
 
     #[test]
-    fn built_once_and_after_change() {
+    fn outlives_new_helper() {
         let root = temp_dir("app");
         let helper = root.join("helper");
         std::fs::copy("/usr/bin/true", &helper).unwrap();
-        let (own, app) = (root.join("свой"), root.join("свой").join(APP));
-        let build = || {
-            let (helper, root) = (helper.clone(), own.clone());
-            App { helper, root }.built().unwrap()
+        let own = root.join("свой");
+        let app = App {
+            helper: helper.clone(),
+            root: own.clone(),
         };
-        let program = build();
-        let line = ["/usr/bin/codesign", "--verify", &app.to_string_lossy()].map(str::to_owned);
+        let program = app.built().unwrap();
+        let bundle = own.join(APP).to_string_lossy().into_owned();
+        let line = ["/usr/bin/codesign", "--verify", &bundle].map(str::to_owned);
         assert_eq!(process::run(&line, SIGN), Ok(()));
-        std::fs::write(app.join("метка"), "").unwrap();
-        assert_eq!(build(), program);
-        assert!(app.join("метка").exists());
+        let first = std::fs::read(&program).unwrap();
 
-        // остаток умершей сборки и другой помощник
-        std::fs::create_dir(own.join(format!(".{APP}.old.{}", u32::MAX))).unwrap();
+        // другой помощник: приложение прежнее, и подпись у него прежняя
         std::fs::copy("/usr/bin/false", &helper).unwrap();
-        build();
-        assert!(!app.join("метка").exists());
+        assert_eq!(app.built().unwrap(), program);
+        assert_eq!(std::fs::read(&program).unwrap(), first);
+
+        // другое приложение и остаток умершей сборки
+        std::fs::write(app.stamp(), "прежний отпечаток").unwrap();
+        std::fs::create_dir(own.join(format!(".{APP}.old.{}", u32::MAX))).unwrap();
+        app.built().unwrap();
+        assert_ne!(std::fs::read(&program).unwrap(), first);
         let left = std::fs::read_dir(&own).unwrap().flatten();
         let left = left.filter(|entry| entry.file_name().to_string_lossy().starts_with(".Б"));
         assert_eq!(left.count(), 0);

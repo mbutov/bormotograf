@@ -21,6 +21,9 @@ const BLOCK: usize = 1 << 16;
 const PARTIAL: u16 = 206;
 const RANGE_NOT_SATISFIABLE: u16 = 416;
 
+/// Ответ rustls-platform-verifier, когда в системе нет ни одного корневого сертификата.
+const NO_CERTIFICATES: &str = "No CA certificates were loaded";
+
 /// Шифрование соединений.
 #[expect(
     deprecated,
@@ -67,7 +70,7 @@ impl Network {
     }
 
     /// Ответ на GET, начиная с байта from; код ответа не проверяется.
-    fn get(&self, url: &str, from: u64) -> Result<Response<ureq::Body>, String> {
+    fn get(&self, url: &str, from: u64) -> Result<Response<ureq::Body>, Failure> {
         let mut request = self.agent.get(url);
         if let Some(token) = &self.token {
             request = request.header("Authorization", format!("Bearer {token}"));
@@ -75,12 +78,12 @@ impl Network {
         if from > 0 {
             request = request.header("Range", format!("bytes={from}-"));
         }
-        request.call().map_err(|e| format!("{e} ({url})"))
+        request.call().map_err(|e| refused(&e, url))
     }
 
     /// Ответ целиком, для JSON.
     pub fn text(&self, url: &str, meter: &Meter) -> Result<Vec<u8>, String> {
-        let response = self.get(url, 0)?;
+        let response = self.get(url, 0).map_err(Failure::text)?;
         if !response.status().is_success() {
             return Err(format!("ответ {} ({url})", response.status()));
         }
@@ -105,12 +108,25 @@ impl Network {
         if let Some(token) = &self.token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
-        let response = request.call().map_err(|e| format!("{e} ({url})"))?;
+        let response = request.call().map_err(|e| refused(&e, url).text())?;
         if response.status().is_client_error() || response.status().is_server_error() {
             return Err(format!("ответ {} ({url})", response.status()));
         }
         Ok(response.headers().clone())
     }
+}
+
+/// Соединение не состоялось. Без корневых сертификатов не состоится и следующее: в минимальных
+/// системах Linux их ставят отдельным пакетом.
+fn refused(error: &ureq::Error, url: &str) -> Failure {
+    let text = format!("{error} ({url})");
+    if text.contains(NO_CERTIFICATES) {
+        return Failure::Final(format!(
+            "в системе нет корневых сертификатов, без них не проверить сервер: \
+             поставьте пакет ca-certificates ({url})"
+        ));
+    }
+    Failure::Passing(text)
 }
 
 /// Скачать url в target и сверить. Начало файла, уже лежащее в target, не скачивается снова.
@@ -204,7 +220,7 @@ fn attempt(
     have: u64,
     meter: &Meter,
 ) -> Result<(), Failure> {
-    let response = network.get(url, have).map_err(Failure::Passing)?;
+    let response = network.get(url, have)?;
     let status = response.status();
     if status.as_u16() == RANGE_NOT_SATISFIABLE {
         restart(target, have, meter)?;
