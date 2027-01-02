@@ -92,6 +92,8 @@ def formula(release):
 class Bormotograf < Formula
   desc "{SUMMARY}"
   homepage "{SITE}"
+  # из имени архива Linux Homebrew вычитал бы версию 86.64
+  version "{release.version}"
   license "Apache-2.0"
 
   on_macos do

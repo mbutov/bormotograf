@@ -51,6 +51,7 @@ class PackagesTest(unittest.TestCase):
 
     def test_formula(self):
         formula = self.read("brew/bormotograf.rb")
+        self.assertIn(f'  version "{VERSION}"\n', formula)
         for name, digest in self.sums.items():
             if "windows" in name:
                 self.assertNotIn(name, formula)
