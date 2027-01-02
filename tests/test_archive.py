@@ -33,14 +33,15 @@ WHEELS = {"manylinux2014_x86_64.manylinux_2_17_x86_64": "linux-x86_64.tar.gz",
           "win_amd64": "windows-x86_64.zip", "win_arm64": "windows-aarch64.zip"}
 
 
-def _archive():
-    spec = importlib.util.spec_from_file_location("bormo_archive", ROOT / "native" / "archive.py")
+def load(name, path):
+    """Сценарий path как модуль name."""
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-archive = _archive()
+archive = load("bormo_archive", ROOT / "native" / "archive.py")
 
 
 def own_version():
@@ -189,6 +190,20 @@ class ArchiveUpdateTest(unittest.TestCase):
         self.assertIn("404", self.refused())  # выпуск есть, а архивов в нём ещё нет
         self.files[f"download/{self.fresh}/SHA256SUMS"] = b""
         self.assertIn("в SHA256SUMS нет", self.refused())
+
+    def test_package_manager_updates_its_own(self):
+        """Программу, поставленную менеджером пакетов, bormo не трогает, а называет его команду."""
+        self.releases(OLDER, self.fresh, "0.21.0")
+        for folder, command, older in (
+                ("Cellar/bormotograf/0.22.0/bin", "brew upgrade bormotograf", "только последнюю версию"),
+                ("WinGet/Packages/mbutov.Bormotograf_x/bormotograf-0.22.0", "winget upgrade --id mbutov.Bormotograf",
+                 "--version 0.21.0"),
+                ("node_modules/@bormotograf/linux-x64", f"npm install -g bormotograf@{self.fresh}",
+                 "npm install -g bormotograf@0.21.0")):
+            with self.subTest(folder=folder):
+                self.program = standalone.unpack(self.home / folder, has_library=False)
+                self.assertIn(command, self.refused())
+                self.assertIn(older, self.refused("0.21.0"))
 
     @unittest.skipIf(sys.platform == "win32" or os.geteuid() == 0, "права каталога не мешают")
     def test_folder_is_closed(self):

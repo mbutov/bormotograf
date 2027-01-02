@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{NAME, scan, settings, skill};
+use crate::command::update::manager;
 use crate::personal::home;
 use crate::programs;
 
@@ -172,7 +173,7 @@ fn opencode_folder() -> PathBuf {
 /// Полный путь к bormo: тот, что запущен, или из PATH; иначе просто bormo.
 fn program(started: &Path) -> String {
     let is_bormo = started.file_stem().is_some_and(|name| name == NAME);
-    let found = is_bormo.then(|| started.to_owned());
+    let found = is_bormo.then(|| manager::lasting(started));
     let found = found.or_else(|| programs::which(NAME));
     found.map_or(NAME.into(), |path| path.display().to_string())
 }

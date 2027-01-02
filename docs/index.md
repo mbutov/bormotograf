@@ -217,6 +217,14 @@ tar -xf "bormotograf-$V-$S.zip"
 & ".\bormotograf-$V-$S\bormo.exe" setup
 ```
 
+Той же программой bormo ставят менеджеры пакетов:
+
+* Homebrew (macOS, Linux) - `brew install mbutov/tap/bormotograf`.
+* winget (Windows) - `winget install --id mbutov.Bormotograf -e`.
+* npm (везде, где есть Node.js) - `npm install -g bormotograf`.
+
+После установки - `bormo setup`: скачать модели.
+
 * bormo уже стоит через uv - сначала убрать его: `uv tool uninstall bormotograf`.
   Модели и настройки останутся.
 * Программа не подписана, поэтому скачивать её лучше командой, а не браузером:
@@ -261,6 +269,11 @@ bormo update 0.1.0    # или определённую
 * [Готовую программу](#install-program) `bormo update` заменяет на месте:
   скачивает архив выпуска, сверяет сумму, пробует запустить новую программу.
   Если что-то не вышло, остаётся прежняя.
+* Программу из Homebrew, winget или npm обновляет тот, кто её поставил:
+  `bormo update` называет нужную команду.
+  Новая версия появляется в winget позже, чем в остальных: её проверяют
+  сотрудники Microsoft.
+  После обновления - `bormo agents --update`: обновить скилл у агентов.
 * Остальное - про установку через uv: `bormo update` ставит пакет с PyPI.
   Если Silero уже стоит, он остаётся и после обновления.
   Перед установкой `bormo update` останавливает [фоновый процесс](#say-server).
@@ -2104,6 +2117,13 @@ uv sync
   Он же - [готовая программа](#install-program): архивы для выпуска собирает из
   пакетов `native/archive.py`.
   Тесты - `cargo test` в `native/`.
+* [packaging](https://github.com/mbutov/bormotograf/tree/main/packaging) -
+  пакеты Homebrew, winget и npm из архивов выпуска:
+  `python packaging/packages.py АРХИВЫ КАТАЛОГ`.
+  npm и Homebrew публикует `release.yml`, если у репозитория заданы переменные
+  `NPM_PUBLISH` и `BREW_PUBLISH` со значением `true`.
+  Манифесты winget отправляют после выпуска запросом в
+  [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs).
 * [SKILL.md](https://github.com/mbutov/bormotograf/blob/main/skills/bormo/SKILL.md) -
   скилл для агентов.
 * [.claude-plugin](https://github.com/mbutov/bormotograf/tree/main/.claude-plugin),

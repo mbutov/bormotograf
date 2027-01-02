@@ -2,7 +2,7 @@
 # токенов: bormotograf и пакеты нативного помощника bormotograf-native из
 # native/ под каждую платформу), server.json в реестре MCP (вход по токену
 # GitHub Actions, без логина владельца) и GitHub Release с теми же пакетами,
-# архивами готовой программы,
+# архивами готовой программы, из них же - пакеты npm и формула Homebrew,
 # расширением Claude Desktop (bormotograf.mcpb, сборка из mcpb/) и описанием
 # версии из docs/changes.md.
 # На PyPI доверенные издатели: репозиторий mbutov/bormotograf, workflow
@@ -217,6 +217,67 @@ jobs:
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+
+  # Пакеты npm: программа под каждую систему и bormotograf, который её запускает (#237).
+  # Доверенный издатель (репозиторий, release.yml, окружение npm) настроен у каждого пакета
+  # на npmjs.com; пока этого нет, переменной NPM_PUBLISH у репозитория нет, и задание пропускается.
+  npm:
+    needs: github
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && vars.NPM_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: archives/
+      - run: python3 packaging/packages.py archives packages
+      # bormotograf - последним: его версия ссылается на остальные. Повтор после сбоя:
+      # уже опубликованные пропускаются
+      - run: |
+          for folder in packages/npm/*-* packages/npm/darwin packages/npm/bormotograf; do
+            package="$(node -p "require('./$folder/package.json').name")@$GITHUB_REF_NAME"
+            npm view "$package" version 2>/dev/null | grep -q . || npm publish "./$folder"
+          done
+
+  # Формула Homebrew в mbutov/homebrew-tap. Ключ HOMEBREW_TAP_KEY открывает только этот репозиторий.
+  brew:
+    needs: github
+    if: ${{ !cancelled() && !failure() && needs.github.result == 'success' && vars.BREW_PUBLISH == 'true' }}
+    runs-on: ubuntu-latest
+    environment: brew
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mbutov/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_KEY }}
+          path: tap
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archives
+          path: archives/
+      - run: |
+          python3 packaging/packages.py archives packages
+          mkdir -p tap/Formula
+          cp packages/brew/bormotograf.rb tap/Formula/
+          cd tap
+          git add Formula
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "bormotograf $GITHUB_REF_NAME"
+          git push
 
   # сайт: корень - документация этого выпуска (#128); выкладка разрешена только с main -
   # site.yml запускается там, он берёт последнюю метку. Выпуск ждёт его результата:

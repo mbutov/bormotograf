@@ -11,10 +11,11 @@ use fancy_regex::Regex;
 use serde_json::Value;
 
 use crate::client::{self, launch};
+use crate::command::update::manager::Manager;
 use crate::command::{agents, devices, failure};
 use crate::entry::{self, Entry, Python};
 use crate::stream::now;
-use crate::{clock, models, personal, platform};
+use crate::{clock, disk, models, personal, platform};
 
 /// Столько последних строк журнала фонового процесса и не больше стольких байт.
 const LOG_LINES: usize = 200;
@@ -150,7 +151,8 @@ fn system(entry: &Entry) -> String {
 /// Как поставлен bormo.
 fn installed(entry: &Entry) -> &'static str {
     let Some(python) = &entry.python else {
-        return "программа без Python";
+        let manager = Manager::of(&disk::resolved(&entry.program));
+        return manager.map_or("программа без Python", Manager::title);
     };
     let python = python.program.to_string_lossy().replace('\\', "/");
     if python.contains("/uv/tools/") {

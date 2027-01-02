@@ -19,6 +19,9 @@ sherpa-onnx.
 описан на <https://mbutov.github.io/bormotograf/#install>.
 Без uv и Python - готовая программа из выпуска на GitHub (с версии 0.23.0, без
 голосов Silero): <https://mbutov.github.io/bormotograf/#install-program>.
+Она же - в Homebrew (`brew install mbutov/tap/bormotograf`), winget
+(`winget install --id mbutov.Bormotograf -e`) и npm
+(`npm install -g bormotograf`).
 Обновить - `bormo update [ВЕРСИЯ]`.
 Что не меняется несовместимо в выпусках 1.x (команды, ключи, форматы вывода,
 инструменты MCP): <https://mbutov.github.io/bormotograf/#compatibility>.

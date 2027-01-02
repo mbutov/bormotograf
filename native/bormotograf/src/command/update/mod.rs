@@ -2,11 +2,13 @@
 //! подключения к агентам командой новой версии: старая не знает её скилла (#168).
 //!
 //! Silero, если он стоит, сохраняется. Саму установку делает install.rs: в Windows - после выхода
-//! этой команды. Программу без Python обновляет archive.rs, архивом с GitHub (#237). О новой версии при запуске напоминает notice.rs, срок проверки ему задаёт
-//! `--check-period`.
+//! этой команды. Программу без Python обновляет archive.rs, архивом с GitHub, а если её поставил
+//! менеджер пакетов - он сам, его команду называет manager.rs (#237). О новой версии при запуске
+//! напоминает notice.rs, срок проверки ему задаёт `--check-period`.
 
 pub mod archive;
 pub mod install;
+pub mod manager;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -20,6 +22,7 @@ use crate::uv::{TORCH, Uv};
 use crate::version::{self, Releases, Version};
 use crate::{config, disk, silero};
 use install::{Following, Job};
+use manager::Manager;
 
 const PACKAGE: &str = "bormotograf";
 const RELEASES: &str = "https://github.com/mbutov/bormotograf/releases";
@@ -43,6 +46,12 @@ pub fn run(entry: &Entry, options: Options) -> Result<ExitCode, String> {
             return Ok(ExitCode::SUCCESS);
         }
     };
+    if entry.python.is_none()
+        && let Some(manager) = Manager::of(&disk::resolved(&entry.program))
+    {
+        let newest = releases.last_key_value().map(|(_, name)| name);
+        return Err(manager.advice(&target, newest == Some(&target)));
+    }
     let following = Following::new(entry, &target, !options.is_set("no_agents"));
     let Some(python) = &entry.python else {
         return archive::install(&target, &following);
