@@ -25,11 +25,13 @@ enum Cleaner {
 }
 
 impl Cleaner {
-    fn new() -> Self {
-        match fake::canceller_db() {
-            Some(db) => Self::Weak(10_f32.powf(-db / 20.0)),
-            None => Self::Real(Box::new(Canceller::new())),
-        }
+    fn new(source: &Source) -> Self {
+        let canceller = match (fake::canceller_db(), source) {
+            (Some(db), _) => return Self::Weak(10_f32.powf(-db / 20.0)),
+            (None, Source::Said) => Canceller::over_agent(),
+            (None, Source::Out(_)) => Canceller::new(),
+        };
+        Self::Real(Box::new(canceller))
     }
 }
 
@@ -65,8 +67,8 @@ impl Subtraction {
             None => return None,
         };
         Some(Self {
+            cleaner: Cleaner::new(&source),
             source,
-            cleaner: Cleaner::new(),
             next: None,
         })
     }

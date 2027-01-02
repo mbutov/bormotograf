@@ -458,7 +458,7 @@ impl Source {
         }
     }
 
-    /// Фраза отрезана: в очередь на распознавание, эхо - отбросить.
+    /// Фраза отрезана: в очередь на распознавание, эхо без звука - отбросить.
     fn cut(self: &Arc<Self>, phrase: Phrase) {
         if let (Some(volume), Some(level)) = (&*lock(&self.volume), phrase.level) {
             volume.observe(level, phrase.peak);
@@ -468,7 +468,7 @@ impl Source {
             let (kind, started, echo) = (self.kind(), phrase.started, phrase.echo);
             format!("{kind}: фраза с {started:.2}, {length:.1} с, эхо: {echo}")
         });
-        if !phrase.echo {
+        if !phrase.echo || !phrase.sound.is_empty() {
             self.hub.recognize_later(Cut {
                 serial: self.progress.cut(phrase.first),
                 source: Arc::clone(self),

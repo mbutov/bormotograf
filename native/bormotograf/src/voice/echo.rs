@@ -10,6 +10,8 @@
 //! * `clean M\n` и M отсчётов: микрофон без эха, M - половина N;
 //! * `error ПРИЧИНА\n`.
 //!
+//! Подавитель - как в разговоре с агентом (Canceller::over_agent).
+//!
 //! `recording N\n` вместо `phrase` - запись целиком, любой длины, своим подавителем: так же
 //! очищает микрофон расшифровка файла (recording/mod.rs), а команда нужна, чтобы проверить его в
 //! разных комнатах (tests/test_echo_room.py).
@@ -18,7 +20,7 @@
 
 use std::io::{BufRead, Write};
 
-use sonora::config::{EchoCanceller, HighPassFilter};
+use sonora::config::{EchoCanceller, EchoCanceller3Config, HighPassFilter};
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 use super::exchange;
@@ -30,6 +32,8 @@ const RATE: u32 = 16000;
 const WARM_FRAMES: usize = 1000;
 /// Собеседник тише, дБ, - вычитать нечего.
 const QUIET_DB: f64 = -50.0;
+/// Полос у подавителя 65, последняя - 8 кГц.
+const LAST_BAND: i32 = 64;
 /// Подавитель работает кадрами по 10 мс.
 pub const FRAME: usize = 160;
 
@@ -37,7 +41,7 @@ pub const FRAME: usize = 160;
 pub fn run(args: &[String]) -> Result<(), String> {
     Options::new("echo", args).nothing_else()?;
     serve(
-        &mut Canceller::new(),
+        &mut Canceller::over_agent(),
         &mut std::io::stdin().lock(),
         &mut std::io::stdout().lock(),
     )
@@ -118,7 +122,28 @@ pub struct Canceller {
 }
 
 impl Canceller {
+    /// Для звука собеседников: звонка и записи.
     pub fn new() -> Self {
+        Self::tuned(EchoCanceller3Config::default())
+    }
+
+    /// Для разговора с агентом: короткое слово поверх его голоса остаётся целым.
+    ///
+    /// Обычно верхние частоты глушатся вслед за полосой около 2 кГц, и "стоп" становится "оп":
+    /// глухие согласные - выше. На записях с ноутбука "стоп" распознавалось 1 раз из 10, с этими
+    /// настройками - 9, а эхо осталось таким же тихим.
+    pub fn over_agent() -> Self {
+        let mut config = EchoCanceller3Config::default();
+        let suppressor = &mut config.suppressor;
+        suppressor.high_frequency_suppression.limiting_gain_band = LAST_BAND;
+        suppressor.normal_tuning.mask_hf.enr_transparent = 0.5;
+        suppressor.normal_tuning.mask_hf.enr_suppress = 1.0;
+        suppressor.nearend_tuning.mask_hf.enr_transparent = 1.0;
+        suppressor.nearend_tuning.mask_hf.enr_suppress = 2.0;
+        Self::tuned(config)
+    }
+
+    fn tuned(suppression: EchoCanceller3Config) -> Self {
         let mono = StreamConfig::new(RATE, 1);
         let config = Config {
             echo_canceller: Some(EchoCanceller::default()),
@@ -130,6 +155,7 @@ impl Canceller {
                 .config(config)
                 .capture_config(mono)
                 .render_config(mono)
+                .echo_canceller3_config(suppression)
                 .build(),
         }
     }
