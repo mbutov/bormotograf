@@ -7,6 +7,8 @@ use crate::client::SPEECH_STUCK;
 
 /// Мысль без конца не копится: шум и разговор рядом не кончаются.
 const LONGEST: Duration = Duration::from_secs(30);
+/// Столько тишины после фразы, оборванной посреди мысли: подбирая слова, молчат 1,6-3,3 с (#289).
+const CUT_PAUSE: Duration = Duration::from_secs(3);
 /// Фразы, после которых chat ничего не отдаёт. "Подожди" среди них нет: так говорят и самому агенту.
 const PAUSES: [&str; 4] = ["пауза", "на паузу", "поставь на паузу", "сделай паузу"];
 /// А после короткой фразы с таким словом - снова отдаёт: "продолжаем", "давай продолжим".
@@ -29,7 +31,7 @@ pub struct Thought {
 }
 
 pub struct Thoughts {
-    /// Столько тишины после фразы - мысль закончена.
+    /// Столько тишины после законченной фразы - закончена и мысль.
     pause: Duration,
     collected: Option<Collected>,
     is_speaking: bool,
@@ -106,6 +108,7 @@ impl Thoughts {
         }
         let quiet = match self.is_speaking {
             true => SPEECH_STUCK,
+            false if is_cut(&collected.thought.text) => self.pause.max(CUT_PAUSE),
             false => self.pause,
         };
         let more = quiet.saturating_sub(now - self.changed);
@@ -121,6 +124,13 @@ impl Thoughts {
     pub fn is_empty(&self) -> bool {
         self.collected.is_none()
     }
+}
+
+/// Фраза оборвана: распознавание ставит в конце законченной точку, вопросительный или
+/// восклицательный знак.
+fn is_cut(text: &str) -> bool {
+    let text = text.trim_end_matches(['"', '\u{bb}', ')']);
+    text.ends_with("...") || !text.ends_with(['.', '?', '!'])
 }
 
 fn is_pause(text: &str) -> bool {
@@ -166,19 +176,39 @@ mod tests {
         thoughts.add(said(10.0, "не будем ис"), after(start, 1.0));
         assert_eq!(
             thoughts.wait(after(start, 1.4)),
-            Some(Duration::from_millis(600))
+            Some(Duration::from_millis(2600))
         );
         thoughts.speech(true, after(start, 1.5)); // продолжает: ждать, пока договорит
         assert!(thoughts.wait(after(start, 4.0)) > Some(PAUSE));
         thoughts.speech(false, after(start, 5.0));
-        thoughts.add(said(12.0, "пользовать"), after(start, 5.2));
+        thoughts.add(said(12.0, "пользовать."), after(start, 5.2));
         assert_eq!(thoughts.wait(after(start, 6.2)), Some(Duration::ZERO));
         let whole = Thought {
             until: 12.0,
-            ..said(10.0, "не будем ис пользовать")
+            ..said(10.0, "не будем ис пользовать.")
         };
         assert_eq!(thoughts.take(), Some(whole));
         assert_eq!(thoughts.wait(after(start, 9.0)), None);
+    }
+
+    #[test]
+    fn cut_phrase_waits_longer() {
+        let start = Instant::now();
+        let wait = |pause, text: &str| {
+            let mut thoughts = Thoughts::new(pause, start);
+            thoughts.add(said(1.0, text), start);
+            thoughts.wait(start)
+        };
+        for whole in ["Да.", "Запускать?", "Стоп!", "Он сказал \"готово.\""]
+        {
+            assert_eq!(wait(PAUSE, whole), Some(PAUSE), "{whole}");
+        }
+        for cut in ["Сделай так, чтобы", "Я хотел сказать, что...", "Во-первых,"]
+        {
+            assert_eq!(wait(PAUSE, cut), Some(CUT_PAUSE), "{cut}");
+        }
+        assert_eq!(wait(CUT_PAUSE * 2, "и"), Some(CUT_PAUSE * 2));
+        assert_eq!(wait(Duration::ZERO, "и"), Some(Duration::ZERO));
     }
 
     #[test]

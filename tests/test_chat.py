@@ -55,10 +55,18 @@ class PhrasesTest(Listening):
         """Фразы с короткой паузой между ними - одной строкой, с временем первой (#282)."""
         starts = [start + part for start in np.arange(1.0, SECONDS - 4, 5.0) for part in (0.0, 1.4)]
         self.mic = bursts(starts, SECONDS)
-        _, lines = self.listen("chat", count=3)
+        _, lines = self.listen("chat", count=3, **{fakemodels.SAID: "Готово."})
         for line in lines[1:]:  # первую мысль команда могла застать на середине
-            self.assertRegex(line, r"^\[\d\d:\d\d:\d\d\] фраза \d\.\d фраза \d\.\d\n$")
+            self.assertRegex(line, r"^\[\d\d:\d\d:\d\d\] Готово\. Готово\.\n$")
         self.assertNotIn("# речь", self.said())
+
+    def test_cut_phrase_continued(self):
+        """После фразы без точки в конце chat ждёт продолжения дольше секунды (#294)."""
+        starts = [start + part for start in np.arange(1.0, SECONDS - 4, 9.0) for part in (0.0, 2.8)]
+        self.mic = bursts(starts, SECONDS)
+        _, lines = self.listen("chat", count=3, **{fakemodels.SAID: "сделай так, чтобы"})
+        for line in lines[1:]:
+            self.assertRegex(line, r"^\[\d\d:\d\d:\d\d\] сделай так, чтобы сделай так, чтобы\n$")
 
     def test_interrupted_unless_forbidden(self):
         """Агента можно перебить без ключей (#279)."""
@@ -71,7 +79,7 @@ class PhrasesTest(Listening):
     def test_answer_to_old_line(self):
         """say --seen: после учтённой строки была ещё одна - ответ не звучит, строка в его выводе (#292)."""
         self.mic = bursts([6.0, 8.5], SECONDS)  # команда уже слушает
-        _, lines = self.listen("chat", count=2)
+        _, lines = self.listen("chat", count=2, **{fakemodels.SAID: "Готово."})
         said = self.bormo.ok("say", "--seen", lines[0][1:9], "ответ")
         self.assertIn(lines[1], said)
         self.assertEqual(self.bormo.played(), 0)
