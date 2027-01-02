@@ -17,6 +17,17 @@ from bormotograf.core import helper
 from tests.answering import PLAY_BUFFER_S, play
 
 ANSWER_S = 60
+STOP_WAITS = 4  # коротких ожиданий подряд от команды "стоп" до тишины: в answering.py, answer и play
+
+
+def wait_lateness():
+    """На сколько секунд опаздывает короткое ожидание: в macOS на GitHub - на 0,1, обычно - на доли мс (#295)."""
+    step_s, late = 0.02, []
+    for _ in range(5):
+        began = time.monotonic()
+        time.sleep(step_s)
+        late.append(time.monotonic() - began - step_s)
+    return max(late)
 
 
 @unittest.skipUnless(fakedevices.supported([helper.path()] if helper.path() else []),
@@ -89,14 +100,15 @@ class HelperDevicesTest(unittest.TestCase):
         self.assertEqual(len(self.fake.played("headset")), 0)
 
     def test_play_interrupted(self):
-        stop = threading.Event()
-        threading.Timer(0.5, stop.set).start()
+        stop, stops = threading.Event(), []
+        late_s = STOP_WAITS * wait_lateness()
         t0 = time.monotonic()
+        threading.Timer(0.5, lambda: (stops.append(time.monotonic() - t0), stop.set())).start()
         self.assertTrue(play(np.zeros(16000 * 5, np.float32), 16000, stop=stop))
-        self.assertLess(time.monotonic() - t0, 0.5 + PLAY_BUFFER_S + 0.3)
+        self.assertLess(time.monotonic() - t0, stops[0] + PLAY_BUFFER_S + late_s + 0.3)
         played = len(self.fake.played("headset")) / 16000
         self.assertGreater(played, 0.3)
-        self.assertLess(played, 0.5 + PLAY_BUFFER_S)
+        self.assertLess(played, stops[0] + PLAY_BUFFER_S + late_s)
 
     def test_unknown_output_reported(self):
         with self.assertRaises(SystemExit) as error:
