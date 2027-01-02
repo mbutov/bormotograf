@@ -34,6 +34,12 @@ runs:
     # помощник - из каталога команд в пакет bormotograf_native (#119)
     - run: uv run --no-project python native/build_native.py dist/*.whl
       shell: bash
+    # Windows: программе без Python не нужно ничего ставить рядом (#296)
+    - name: Среда C - внутри программы
+      if: runner.os == 'Windows'
+      run: |
+        ! grep -qai vcruntime140 "native/target/${{ inputs.target }}/release/bormotograf.exe"
+      shell: bash
     - name: Размер пакета
       run: ls -l dist/
       shell: bash

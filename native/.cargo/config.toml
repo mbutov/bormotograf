@@ -1,0 +1,3 @@
+# Windows: среда C - внутри программы, чтобы ей не нужен был VCRUNTIME140.dll (#296)
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
